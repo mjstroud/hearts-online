@@ -592,6 +592,25 @@ describe('settings', () => {
     expect((await res.json()).settings).toMatchObject({ autoPlayLast: false, autoFinish: true });
   });
 
+  it('lets the host switch restaurant mode on and off mid-game, and nobody else', () => {
+    const { id, host, users } = table(['person', 'person', 'person', 'cat']);
+    expect(loadGame(id)!.settings.restaurant).toBe(false);
+    expect(refusal(() => performAction(id, users[1], { type: 'settings', settings: { restaurant: true } }))).toMatchObject({ status: 403 });
+    performAction(id, host, { type: 'settings', settings: { restaurant: true } });
+    expect(loadGame(id)!.settings.restaurant).toBe(true);
+    expect(getGameView(id, users[1])!.settings.restaurant).toBe(true);
+    expect(refusal(() => performAction(id, host, { type: 'settings', settings: { restaurant: 'yes' } } as never))).toMatchObject({ status: 400 });
+    performAction(id, host, { type: 'settings', settings: { restaurant: false } });
+    expect(loadGame(id)!.settings.restaurant).toBe(false);
+  });
+
+  it('reads the restaurant switch from the settings form only when the form had it', () => {
+    expect(settingsFromForm({ lookForm: '1', restaurant: 'on' })).toEqual({ restaurant: true });
+    expect(settingsFromForm({ lookForm: '1' })).toEqual({ restaurant: false });
+    // An old settings page, open since before the switch existed, leaves it alone.
+    expect(settingsFromForm({ watchesForm: '1', paceForm: '1' })).not.toHaveProperty('restaurant');
+  });
+
   it('reads the pace switches from the settings form only when the form had them', () => {
     expect(settingsFromForm({ paceForm: '1', autoFinish: 'on' })).toEqual({ autoPlayLast: false, autoFinish: true });
     expect(settingsFromForm({ paceForm: '1', autoPlayLast: 'on', autoFinish: 'on' })).toEqual({ autoPlayLast: true, autoFinish: true });
