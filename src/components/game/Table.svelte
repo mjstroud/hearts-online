@@ -24,6 +24,7 @@
   import type { ChatControls, ChatShow } from '../../lib/chat-client';
   import type { TauntShow } from '../../lib/taunt-client';
   import type { GameAction, GameView } from '../../lib/types';
+  import { finalHandChip } from '../../lib/diner';
   import { signed } from '../../lib/ui';
   import Avatar from '../Avatar.svelte';
   import PlayingCard from '../PlayingCard.svelte';
@@ -625,13 +626,14 @@
       </div>
       <div class="chips">
         {#if view.mode === 'playtest'}<span class="badge sky">⚗ Playtest</span>{/if}
-        {#if view.endAfterHand}<span class="badge gold" title="The host is ending the game when this hand is finished">⚑ Final hand</span>{/if}
+        {#if view.endAfterHand}<span class="badge gold" title="The host is ending the game when this hand is finished">⚑ {finalHandChip(view.settings.restaurant)}</span>{/if}
         <span class="badge num">Hand {t.handNumber}</span>
         <span class="badge" class:gold={t.phase === 'passing'}>⇄ {t.passLabel}</span>
       </div>
     </div>
 
-    <div class="arena" class:five={n === 5} bind:this={arenaEl}>
+    <!-- Restaurant mode's colours come with the view, so the server draws them and a host's switch shows at once. -->
+    <div class="arena" class:five={n === 5} class:diner={view.settings.restaurant} bind:this={arenaEl}>
       <div class="felt">
         {#if washFx}{#key washFx.id}<div class="fx" style={FX[washFx.kind][0]}></div>{/key}{/if}
 
@@ -1056,6 +1058,19 @@
     overflow: hidden;
   }
 
+  /* Restaurant mode, for this table only: smooth mint laminate in a still chrome rim (from the edge in: a dark
+     line, a highlight, steel, a dark line). Darker green inks keep the writing on it at 7:1 or more. The cards
+     stay as they are. */
+  .diner {
+    --felt-bg: radial-gradient(ellipse at 50% 35%, #e2f2e9, #d3eadf 70%, #c9e4d6);
+    --felt-shadow:
+      inset 0 0 0 1px #7b858e, inset 0 0 0 2px #f3f6f8, inset 0 0 0 5px #c3cad0, inset 0 0 0 6px #8c969f,
+      0 30px 70px -24px rgb(0 0 0 / 0.85);
+    --felt-ink: #24443a;
+    --felt-strong: #102a21;
+    --felt-arrow: #b8282f;
+  }
+
   /* Nudged down a touch: the top seat's plaque takes more room than yours. */
   .center {
     position: absolute;
@@ -1251,10 +1266,11 @@
     color: var(--felt-strong);
   }
 
+  /* Gold, or the diner's red, which reads better on its mint. */
   .big-arrow {
     font-size: 30px;
     line-height: 1;
-    color: var(--gold);
+    color: var(--felt-arrow, var(--gold));
   }
 
   .crib {

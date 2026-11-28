@@ -23,6 +23,15 @@
   const previewPlayers = $derived(Math.min(Math.max(count, MIN_PLAYERS), MAX_PLAYERS));
   const s = $derived(view.settings);
 
+  // Restaurant mode's tent card loads only at a restaurant table (the host can switch it on while you wait).
+  // If it can't (an old tab after a deploy, its file gone), the invite is just as it always was.
+  let Tent = $state.raw<(typeof import('./TentCard.svelte'))['default'] | null>(null);
+  let tentGone = $state(false);
+  let tent: Promise<unknown> | undefined;
+  $effect(() => {
+    if (s.restaurant) tent ??= import('./TentCard.svelte').then((m) => (Tent = m.default), () => (tentGone = true));
+  });
+
   // Only phones (and a few desktop browsers) have a share sheet, and the server can't tell, so look after mount.
   let canShare = $state(false);
   onMount(() => (canShare = typeof navigator.share === 'function'));
@@ -65,6 +74,10 @@
 
   <div class="grid">
     <section class="panel panel-pad stack invite">
+      {#if s.restaurant && !tentGone}
+        <!-- Its room is kept while it loads, so the code and buttons below don't jump. -->
+        <div class="tent-slot">{#if Tent}<Tent name={view.name} code={view.joinCode} />{/if}</div>
+      {/if}
       <div class="stack" style="--gap: 4px">
         <h2 class="panel-title">Invite the family</h2>
         <p class="muted">Share the code or link. Anyone with an account can use it to take a seat.</p>
@@ -190,6 +203,10 @@
 
   .rules {
     grid-column: 1;
+  }
+
+  .tent-slot {
+    height: 112px;
   }
 
   .code {
