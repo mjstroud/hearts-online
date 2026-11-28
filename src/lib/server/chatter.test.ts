@@ -8,6 +8,7 @@ import { startHand } from '../engine/hand';
 import type { TableEvent } from '../engine/table-events';
 import { MIN_SHOW_MS, SHOT_MS, STAGGER_MS } from '../moments';
 import { TAUNTS, type TauntEvent, tauntById } from '../taunts';
+import type { CatPersonality } from './cats';
 
 // A throwaway database, set before the server modules open it.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-chatter-test-'));
@@ -16,6 +17,7 @@ const { sql } = await import('./db');
 const { createGame, createPlaytest, deleteGame, endGame, getPlayers, joinGame, loadGame, performAction, scheduleBots } = await import('./games');
 const { subscribe } = await import('./hub');
 const { catHit, catsReact, hitReaction, reactionTo } = await import('./chatter');
+const { CATS, DEFAULT_CAT, withTraits } = await import('./cats');
 const { normalizeSettings } = await import('../engine/rules');
 
 /** The chatter's dice: whatever a test scripts, in order, then 1, which no chance passes. */
@@ -28,18 +30,19 @@ const dice: Rng = (max) => {
 };
 
 const g = globalThis as {
-  __heartsChatter?: { off?: boolean; rng?: Rng };
+  __heartsChatter?: { off?: boolean; rng?: Rng; cats?: (username: string) => CatPersonality };
   __heartsCatTimers?: Map<string, unknown>;
   __heartsBotTimers?: Map<string, ReturnType<typeof setTimeout>>;
 };
 const catTimers = () => g.__heartsCatTimers!;
 
 // vitest.setup.ts turns the chatter off for every other test file; here it's on, with scripted dice.
+// Cats sit down at random, so every one is pinned to the Phase 4a cat unless a test says otherwise.
 beforeEach(() => {
   vi.useFakeTimers({ now: 1_000_000 });
   script = [];
   asked = [];
-  g.__heartsChatter = { rng: dice };
+  g.__heartsChatter = { rng: dice, cats: () => DEFAULT_CAT };
 });
 afterEach(() => {
   vi.clearAllTimers();
@@ -196,6 +199,7 @@ describe('a cat at the table reacts, lightly', () => {
     deal(b.id);
     const tabs = [listen(a.id, a.host), listen(b.id, b.host)];
     const react = (id: string) => {
+      asked = [];
       script = [0, 0, 0];
       catsReact(id, [ev('queen', 1)]);
     };
@@ -204,20 +208,49 @@ describe('a cat at the table reacts, lightly', () => {
     vi.advanceTimersByTime(700);
     for (const tab of tabs) expect(tab.taunts()).toEqual([{ taunt: 'sob', from: cat, to: null }]);
 
-    // Again at the first table, too soon: it rolls, but the cooldown stops it at the last moment.
+    // Again at the first table, too soon: the cat is passed over before any dice roll, so nothing waits.
     react(a.id);
-    vi.advanceTimersByTime(700);
-    expect(tabs[0].taunts()).toHaveLength(1);
+    expect(asked).toEqual([]);
+    expect(catTimers().has(a.id)).toBe(false);
     // The cooldown began when the first went out (+0.7s), not when it was planned, so it lasts until
-    // +15.7s: one landing at exactly +15.7s is still held back, one after it isn't.
-    vi.advanceTimersByTime(13_600);
+    // +15.7s: a moment at exactly +15.7s is still passed over, one after it isn't.
+    vi.advanceTimersByTime(15_000);
     react(a.id);
-    vi.advanceTimersByTime(700);
-    expect(tabs[0].taunts()).toHaveLength(1);
+    expect(asked).toEqual([]);
+    vi.advanceTimersByTime(1);
     react(a.id);
+    expect(asked).toEqual([4, 2, 801]);
     vi.advanceTimersByTime(700);
     expect(tabs[0].taunts()).toHaveLength(2);
     expect(tabs[1].taunts()).toHaveLength(1);
+  });
+
+  it('passes over a cat still cooling down, so another cat can still have its say', () => {
+    const { id, host, users } = table(['person', 'cat', 'person', 'cat']);
+    deal(id);
+    const tab = listen(id, host);
+    script = [0, 0, 0];
+    catsReact(id, [ev('queen', 1)]);
+    vi.advanceTimersByTime(700);
+    expect(tab.taunts()).toEqual([{ taunt: 'sob', from: users[1], to: null }]);
+
+    // Cooling down, it says nothing about its own moment or a throw, and takes up no slot...
+    asked = [];
+    script = [0, 0, 0];
+    catsReact(id, [ev('jack', 1)]);
+    catHit(id, users[1], host, 'tomato');
+    expect(asked).toEqual([]);
+    expect(catTimers().has(id)).toBe(false);
+    // ...so the other cat can answer the next one. At a person's Q♠ it's the only cat looking on: no roll to choose.
+    catsReact(id, [ev('queen', 0)]);
+    expect(asked).toEqual([8, 801]);
+    vi.advanceTimersByTime(700);
+    expect(tab.taunts().at(-1)).toEqual({ taunt: 'laugh', from: users[3], to: null });
+
+    // With both cooling down, there's nobody left to look on.
+    asked = [];
+    catsReact(id, [ev('queen', 2)]);
+    expect(asked).toEqual([]);
   });
 
   it('never from a seat on autopilot, which is a person’s; a cat may still laugh at its Q♠', () => {
@@ -251,22 +284,35 @@ describe('a cat at the table reacts, lightly', () => {
     ]);
   });
 
-  it('depends on the moment alone: other hidden hands, the same reaction', () => {
+  describe('depends on the moment alone: other hidden hands, the same reaction', () => {
     const swapped = [DEAL[0], DEAL[2], DEAL[1], DEAL[3]];
-    const sent = [DEAL, swapped].map((hands) => {
-      const { id, users } = table(['person', 'cat', 'person', 'cat']);
-      deal(id, hands);
-      const tab = listen(id, users[0]);
-      asked = [];
-      script = [0, 1, 300];
-      catsReact(id, [ev('queen', 1)]);
-      vi.advanceTimersByTime(999);
-      const early = tab.taunts().length;
-      vi.advanceTimersByTime(1);
-      return { asked, early, taunts: tab.taunts().map((t) => ({ ...t, from: t.from === users[1] })) };
+    /** A cat's Q♠ at two tables alike but for who holds which hidden cards, every cat being `who`. */
+    const twice = (who: CatPersonality) => {
+      g.__heartsChatter = { rng: dice, cats: () => who };
+      return [DEAL, swapped].map((hands) => {
+        const { id, users } = table(['person', 'cat', 'person', 'cat']);
+        deal(id, hands);
+        const tab = listen(id, users[0]);
+        asked = [];
+        script = [0, 1, 300];
+        catsReact(id, [ev('queen', 1)]);
+        vi.advanceTimersByTime(999);
+        const early = tab.taunts().length;
+        vi.advanceTimersByTime(1);
+        return { asked, early, taunts: tab.taunts().map((t) => ({ ...t, from: t.from === users[1] })) };
+      });
+    };
+
+    it('for the Phase 4a cat', () => {
+      const sent = twice(DEFAULT_CAT);
+      expect(sent[0]).toEqual({ asked: [4, 2, 801], early: 0, taunts: [{ taunt: 'shock', from: true, to: null }] });
+      expect(sent[1]).toEqual(sent[0]);
     });
-    expect(sent[0]).toEqual({ asked: [4, 2, 801], early: 0, taunts: [{ taunt: 'shock', from: true, to: null }] });
-    expect(sent[1]).toEqual(sent[0]);
+
+    it.each(Object.entries(CATS))('for %s', (_, who) => {
+      const sent = twice(who);
+      expect(sent[1]).toEqual(sent[0]);
+    });
   });
 });
 
@@ -575,12 +621,14 @@ describe('the moves that set it off', () => {
 });
 
 describe('what a cat can say', () => {
-  it('is always on the taunt list: an emote to nobody, or a throw back at whoever threw', () => {
-    const players = [
-      { seat: 0, userId: 10, isBot: false },
-      { seat: 1, userId: 11, isBot: true },
-      { seat: 2, userId: 12, isBot: true },
-    ];
+  const players = [
+    { seat: 0, userId: 10, username: 'chat-person', isBot: false },
+    { seat: 1, userId: 11, username: 'bot-1', isBot: true },
+    { seat: 2, userId: 12, username: 'bot-2', isBot: true },
+  ];
+
+  /** Everything the cats say when each of them is `who`, checked as it goes. */
+  function sayings(who: CatPersonality): Set<string> {
     const said = new Set<string>();
     for (const roll of [0, 1, 2]) {
       // Every chance passes; the choices go through each option.
@@ -588,7 +636,7 @@ describe('what a cat can say', () => {
       for (const seat of [0, 1]) {
         const events = [...(['trick', 'queen', 'jack', 'sun', 'moon'] as const).map((kind) => ev(kind, seat)), broke(seat)];
         for (const event of events) {
-          const r = reactionTo(event, players, always);
+          const r = reactionTo(event, players, always, { cats: () => who });
           if (!r) continue;
           expect(tauntById(r.taunt)?.kind).toBe('emote');
           expect(r.to).toBeNull();
@@ -596,7 +644,8 @@ describe('what a cat can say', () => {
         }
       }
       for (const thrown of TAUNTS.filter((t) => t.kind === 'throw').map((t) => t.id)) {
-        const r = hitReaction(11, 10, thrown, always)!;
+        const r = hitReaction(11, 10, thrown, always, who);
+        if (!r) continue;
         expect(r.cat).toBe(11);
         if (r.to !== null) expect(r).toEqual({ cat: 11, taunt: thrown, to: 10 });
         else expect(tauntById(r.taunt)?.kind).toBe('emote');
@@ -604,6 +653,111 @@ describe('what a cat can say', () => {
       }
     }
     expect([...said].every((id) => tauntById(id))).toBe(true);
-    expect(said.size).toBeGreaterThanOrEqual(8);
+    return said;
+  }
+
+  it('is always on the taunt list: an emote to nobody, or a throw back at whoever threw', () => {
+    expect(sayings(DEFAULT_CAT).size).toBeGreaterThanOrEqual(8);
+    for (const who of Object.values(CATS)) sayings(who);
+  });
+});
+
+describe('each cat’s personality', () => {
+  /** Made up for these tests, nothing like the owner's cats: chattier, with picks of its own. */
+  const CHATTY = withTraits({
+    oneIn: { involved: 2, throwBack: 2 },
+    onlooker: 3,
+    says: { queen: { own: ['laugh', 'laugh', 'devil'], other: ['clap'] } },
+    hit: { rose: ['sleepy'] },
+    throwsBack: ['tomato', 'fish'],
+  });
+
+  /** A table where the cat at seat 1 is CHATTY and the one at seat 3 the Phase 4a cat. */
+  function pinned() {
+    const t = table(['person', 'cat', 'person', 'cat']);
+    const chatty = getPlayers(t.id)[1].username;
+    g.__heartsChatter = { rng: dice, cats: (username) => (username === chatty ? CHATTY : DEFAULT_CAT) };
+    deal(t.id);
+    return { ...t, tab: listen(t.id, t.host) };
+  }
+
+  it('sets how often a cat speaks up about its own moment, and what it says', () => {
+    const { id, users, tab } = pinned();
+    // A 1 in 2, then three to choose from (two of them a laugh).
+    script = [0, 2, 0];
+    catsReact(id, [ev('queen', 1)]);
+    expect(asked).toEqual([2, 3, 801]);
+    vi.advanceTimersByTime(700);
+    // The other cat is still the Phase 4a cat.
+    asked = [];
+    script = [0, 0, 0];
+    catsReact(id, [ev('queen', 3)]);
+    expect(asked).toEqual([4, 2, 801]);
+    vi.advanceTimersByTime(700);
+    expect(tab.taunts()).toEqual([
+      { taunt: 'devil', from: users[1], to: null },
+      { taunt: 'sob', from: users[3], to: null },
+    ]);
+  });
+
+  it('weights which cat looks on at a person’s Q♠, and what it says', () => {
+    const { id, users, tab } = pinned();
+    // The table's 1 in 8, then four shares: the chatty cat's three, then the other's one.
+    script = [0, 2, 0];
+    catsReact(id, [ev('queen', 0)]);
+    expect(asked).toEqual([8, 4, 801]);
+    // Once its cooldown is over, the same again with the last share.
+    vi.advanceTimersByTime(700 + 15_001);
+    asked = [];
+    script = [0, 3, 0];
+    catsReact(id, [ev('queen', 0)]);
+    expect(asked).toEqual([8, 4, 801]);
+    vi.advanceTimersByTime(700);
+    expect(tab.taunts()).toEqual([
+      { taunt: 'clap', from: users[1], to: null },
+      { taunt: 'laugh', from: users[3], to: null },
+    ]);
+  });
+
+  it('sets how a cat takes a hit', () => {
+    const { id, host, users, tab } = pinned();
+    // A rose: a 1 in 2, then its one answer. (How long a reply waits is the hit tests' business.)
+    script = [0, 0];
+    catHit(id, users[1], host, 'rose');
+    expect(asked).toEqual([2, expect.any(Number)]);
+    vi.advanceTimersByTime(30_000);
+    // A fish, which this cat throws back: a 1 in 2, then a 1 in 2 to throw it.
+    asked = [];
+    script = [0, 0, 0];
+    catHit(id, users[1], host, 'fish');
+    expect(asked).toEqual([2, 2, expect.any(Number)]);
+    vi.advanceTimersByTime(30_000);
+    expect(tab.taunts()).toEqual([
+      { taunt: 'sleepy', from: users[1], to: null },
+      { taunt: 'fish', from: users[1], to: host },
+    ]);
+  });
+
+  it('leaves out of the onlookers a cat with no word for that moment, or no share', () => {
+    const seats = [
+      { seat: 0, userId: 10, username: 'chat-person', isBot: false },
+      { seat: 1, userId: 11, username: 'shy', isBot: true },
+      { seat: 2, userId: 12, username: 'mum', isBot: true },
+      { seat: 3, userId: 13, username: 'plain', isBot: true },
+    ];
+    const kinds: Record<string, CatPersonality> = {
+      shy: withTraits({ onlooker: 0 }),
+      mum: withTraits({ says: { queen: { other: [] } } }),
+    };
+    const cats = (username: string) => kinds[username] ?? DEFAULT_CAT;
+    // At a person's Q♠ only the plain cat is left: the table's 1 in 8, and no roll to choose.
+    script = [0];
+    expect(reactionTo(ev('queen', 0), seats, dice, { cats })).toEqual({ cat: 13, taunt: 'laugh', to: null });
+    expect(asked).toEqual([8]);
+    // At a shot, the second cat has its word again.
+    asked = [];
+    script = [0, 0, 0];
+    expect(reactionTo(ev('sun', 0), seats, dice, { cats })).toEqual({ cat: 12, taunt: 'shock', to: null });
+    expect(asked).toEqual([8, 2, 2]);
   });
 });
