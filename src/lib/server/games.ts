@@ -67,12 +67,12 @@ export interface SeatedPlayer {
   username: string;
   displayName: string;
   isBot: boolean;
-  /** The person's profile photo, if they have one. */
+  /** Their profile photo, if they have one (a cat's comes from a site admin). */
   avatarId: string | null;
 }
 
-/** A seated player's photo URL. The cats never have one. */
-const playerAvatar = (p: SeatedPlayer) => (p.isBot ? null : avatarSrc(p.avatarId));
+/** A seated player's photo URL, or null. Site admins add the cats' photos. */
+const playerAvatar = (p: SeatedPlayer) => avatarSrc(p.avatarId);
 
 interface GameRow {
   id: string;
@@ -142,7 +142,7 @@ export function getPlayers(gameId: string): SeatedPlayer[] {
     username: r.username,
     displayName: r.display_name,
     isBot: !!r.is_bot,
-    avatarId: r.is_bot ? null : r.avatar_id,
+    avatarId: r.avatar_id,
   }));
 }
 

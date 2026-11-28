@@ -32,3 +32,6 @@ export function avatarSrc(id: string | null | undefined): string | null {
 
 /** The upload and removal endpoint for the signed-in person's own photo. */
 export const AVATAR_API = '/api/account/avatar';
+
+/** The same for a cat's photo, by username (bot-3), for site admins. */
+export const catAvatarApi = (username: string) => `/api/admin/cats/${encodeURIComponent(username)}/avatar`;

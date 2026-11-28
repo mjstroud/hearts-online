@@ -24,7 +24,7 @@ export interface PlayerView {
   online: boolean;
   /** A computer player is sitting in for this person until they come back. */
   autopilot: boolean;
-  /** Profile photo URL (from avatarSrc), or null for initials. Always null for the cats. */
+  /** Profile photo URL (from avatarSrc), or null for initials (a cat's emoji). Site admins add the cats' photos. */
   avatar: string | null;
 }
 

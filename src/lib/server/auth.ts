@@ -18,7 +18,7 @@ export interface User {
   username: string;
   displayName: string;
   isBot: boolean;
-  /** The current profile photo (see avatarSrc), or null. Always null for the cats. */
+  /** The current profile photo (see avatarSrc), or null. Site admins add the cats' photos. */
   avatarId: string | null;
   /** The version of the Terms and Privacy Policy they last agreed to, or null if they never have. */
   termsVersion: number | null;
@@ -39,7 +39,7 @@ const toUser = (r: UserRow): User => ({
   username: r.username,
   displayName: r.display_name,
   isBot: !!r.is_bot,
-  avatarId: r.is_bot ? null : r.avatar_id,
+  avatarId: r.avatar_id,
   termsVersion: r.terms_version ?? null,
 });
 
@@ -262,6 +262,35 @@ export function listAccounts(): AccountSummary[] {
     resetUntil: r.reset_until,
     avatarId: r.avatar_id,
   }));
+}
+
+export interface CatSummary {
+  id: number;
+  /** bot-1 to bot-7. The admin page and routes pick a cat by this, never by display name or id. */
+  username: string;
+  displayName: string;
+  avatarId: string | null;
+}
+
+type CatRow = { id: number; username: string; display_name: string; avatar_id: string | null };
+
+const toCat = (r: CatRow): CatSummary => ({ id: r.id, username: r.username, displayName: r.display_name, avatarId: r.avatar_id });
+
+/**
+ * The cats, for the admin page. Only is_bot = 1: the dev-only long-name bots (is_bot = 2) are
+ * computer players too, but they aren't cats and never get photos.
+ */
+export function listCats(): CatSummary[] {
+  const rows = sql('SELECT id, username, display_name, avatar_id FROM users WHERE is_bot = 1 ORDER BY id').all() as CatRow[];
+  return rows.map(toCat);
+}
+
+/** One cat by username (bot-3), or null for anyone else, so a person's account can never be picked by mistake. */
+export function findCat(username: string): CatSummary | null {
+  const row = sql('SELECT id, username, display_name, avatar_id FROM users WHERE username = ? AND is_bot = 1').get(username) as
+    | CatRow
+    | undefined;
+  return row ? toCat(row) : null;
 }
 
 /** Make a one-time reset link for a person's account (valid 24 hours). Any older link for them stops working. */
