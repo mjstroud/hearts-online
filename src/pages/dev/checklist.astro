@@ -10,8 +10,10 @@ import { devToolsEnabled } from '../../lib/server/env';
 if (!devToolsEnabled()) return new Response(null, { status: 404 });
 const signedIn = !!Astro.locals.user;
 
-const sections: { title: string; items: string[] }[] = [
+// `key` names a section's ticks on the phone, so a new section can go anywhere without moving old ticks.
+const sections: { key: string; title: string; items: string[] }[] = [
   {
+    key: '0',
     title: 'Upright',
     items: [
       'The whole table fits across the screen. Long names end in “…”, and nothing sits on top of anything else.',
@@ -23,6 +25,7 @@ const sections: { title: string; items: string[] }[] = [
     ],
   },
   {
+    key: '1',
     title: 'Sideways',
     items: [
       'Turn the phone sideways. The whole table and your cards fit on the screen without scrolling, and the top bar has scrolled out of the way.',
@@ -32,11 +35,27 @@ const sections: { title: string; items: string[] }[] = [
     ],
   },
   {
+    key: 'chat',
+    title: 'Chat',
+    items: [
+      'Tap 💬 next to the game’s name. Upright, the chat comes up from the bottom of the screen. Tap the “Message the table” box: the keyboard doesn’t cover the box or Send, and nothing zooms in.',
+      'Type something and tap Send. It shows at once, the box empties, and the keyboard stays up for the next one. Send another with the keyboard’s own send (or return) key, straight after the last letter.',
+      'Turn the phone sideways with the chat still open and type again: the box and Send stay above the keyboard (the chat’s top bar and its × make room until the keyboard goes down). Hide the keyboard (Done above it on an iPhone, one swipe back on Android), then close the chat with ×: the whole table and your cards fit the screen again.',
+      'Turn the phone upright. On your turn (the cats wait for you), tap Cat chat in the Playtest controls under your cards, then scroll straight back up to the table. About five seconds later a cat’s message shows beside its picture for a moment, without covering any card’s corner, and 💬 shows 1. (Nothing by the picture? Open the chat, check it says “Bubbles on”, and try again.)',
+      'Open the chat: the cat’s message is there and the 1 goes. Tap the table above the chat to close it.',
+      'Tap Cat chat again and lock the phone straight away. Unlock it after ten seconds or so: 💬 shows 1, and the message is in the chat.',
+      'In the Playtest controls, tap Slow, then Finish trick until you hold two cards. Play one, then straight away tap 💬, tap the box and keep typing for about ten seconds: the last trick plays itself behind the chat, and nothing pops up over it or takes the keyboard away. Close the chat with ×: the hand’s scores show then. (A hand can end early once no points are left to take. If it does, try the next one.)',
+      'Open the chat with the keyboard down and go back (on Android, swipe in from the side of the screen or tap ◁; on an iPhone in Safari, swipe in from the left edge): the chat closes and you’re still at the table. Go back once more: now you leave the game.',
+    ],
+  },
+  {
+    key: '2',
     title: 'Alerts and the app',
     items: [
       'Under the table, tap “Alert me when it’s my turn” and allow notifications. Switch to another app: when it’s your turn, an alert arrives. (On an iPhone this only works in the app from your home screen.)',
       'Menu (your picture, top right) → Get the app. Add it to your home screen, open it from there, and play a card. There are no browser bars.',
       'Account → change your photo. It shows on your plaque at the table.',
+      'In the app, tap 💬: the box and Send sit clear of the line at the bottom of the screen. Tap the box, then × with the keyboard still up: the chat closes and the table is back where it was.',
     ],
   },
 ];
@@ -88,7 +107,7 @@ const sections: { title: string; items: string[] }[] = [
             </h2>
             {s.items.map((item, j) => (
               <label class="tick">
-                <input type="checkbox" data-id={`${i}.${j}`} />
+                <input type="checkbox" data-id={`${s.key}.${j}`} />
                 <span>{item}</span>
               </label>
             ))}
@@ -97,7 +116,7 @@ const sections: { title: string; items: string[] }[] = [
       }
 
       <section class="panel panel-pad stack" style="--gap: 8px">
-        <h2>5. Send it over</h2>
+        <h2>{sections.length + 2}. Send it over</h2>
         <p class="muted">
           Screenshot anything that looked wrong, and this box too: it says what your phone told the site about itself. Send them to
           whoever runs the site.
