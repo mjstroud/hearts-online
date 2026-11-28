@@ -1,6 +1,6 @@
 # Roadmap
 
-Updated 2026-11-28, checked against the code and the git history. Phases 1 to 3 are live, and so is the [phone pass](#phone-pass-before-phase-4) (`release-2026-11-27.1`, polished in `.2`). Phase 4 was planned on 2026-11-26 after a read of the code it touches, and its [code pointers](#phase-4-code-pointers) cover the sideways layout. Every open question is answered (see [Decisions](#decisions)). Phase 4 is live: 4a (taunts) as `release-2026-11-27.4` and 4b (chat, migration v9) as `release-2026-11-28.1`, with back closing the chat added in `.2` (see [Phase 4](#phase-4-talk-and-tease)). Neither needed a budget rise. Phase 5 (personality) is next.
+Updated 2026-11-28, checked against the code and the git history. Phases 1 to 3 are live, and so is the [phone pass](#phone-pass-before-phase-4) (`release-2026-11-27.1`, polished in `.2`). Phase 4 was planned on 2026-11-26 after a read of the code it touches, and its [code pointers](#phase-4-code-pointers) cover the sideways layout. Every open question is answered (see [Decisions](#decisions)). Phase 4 is live: 4a (taunts) as `release-2026-11-27.4` and 4b (chat, migration v9) as `release-2026-11-28.1`, with back closing the chat added in `.2` (see [Phase 4](#phase-4-talk-and-tease)). Neither needed a budget rise. Phase 5 (personality) started on 2026-11-28 without new graphics, which moved to an [art pass](#art-pass-when-the-owners-designs-are-ready) once the owner has designed them.
 
 Sizes are in Claude Code working sessions:
 
@@ -344,13 +344,33 @@ Planned 2026-11-26 after a read of the code it touches (see [Phase 4 code pointe
 
 ### Phase 5: Personality
 
-- **S:** cat photos. An admin uploads them into the existing photo storage, so they stay out of the public repo, and the "cats never have photos" checks (see [Code pointers](#code-pointers)) are lifted.
-- **M:** a cartoony SVG set for moments, empty states and a link-preview image. It ships as one cached file, within budget, and loads only when needed.
-- **M: taunts, drawn.** The Phase 4 emotes and throwables swap their emoji for cartoony art from that set, and the throws get a fuller, poker-style flight. How they work (the list, the cooldown, waiting out big moments) stays as Phase 4 built it.
-- **M: cat personalities.** Each cat gets its own taunts and its own chattiness, building on Phase 4's light chatter. Key them by username (`bot-1` to `bot-7`), not display name. Goes well with the photos.
+Started 2026-11-28 after a read of the code it touches. The owner hasn't designed the graphics yet, so everything that needs new drawings moved to the [art pass](#art-pass-when-the-owners-designs-are-ready), and Phase 5 builds the rest in three releases (see [Decisions](#decisions), 24–28).
+
+**Release 5a: the cats and the throws (no migration)**
+
+- **S: cat photos.** An admin uploads them on /admin (with a JSON endpoint) into the existing photo storage, so they stay out of the public repo, and the "cats never have photos" checks (see [Code pointers](#code-pointers)) are lifted. A cat without a photo keeps its 🐱. The owner uploads the photos on the dev site and on the real site, since each has its own database.
+- **S: cat personalities, the plumbing.** One server-only table keyed by username (`bot-1` to `bot-7`), not display name, with today's behaviour as every cat's default. Once the owner has described each cat, only that table changes: its own taunts and its own chattiness, building on Phase 4's light chatter. Never how a cat plays its cards, which would shift season stats. Ground rule 7 still holds: face-up moments only.
+- **S: the poker-style throw.** Thrown taunts get a fuller flight with today's emoji: a lob with a spin, a squash on the target's avatar, a moment stuck there, then a slide and a fade. How taunts work (the list, the cooldown, waiting out big moments) stays as Phase 4 built it. A cat's answer to a hit waits for the impact.
+- **Then: each cat's character,** as data, from the owner's descriptions.
+
+**Release 5b: restaurant mode, without the art (no migration)**
+
+The no-art parts of [Restaurant mode](#restaurant-mode):
+
+- A per-game host switch, off for new games and **switched on for the current season game** by its host, that sets the table's colours for everyone there. It reaches running games through `normalizeSettings`.
+- Diner colours for the table.
+- The check: the hand result as a diner receipt.
+- "Check, please" for the host's final hand.
+- "Order up!" now and then at the end of a hand, the same for everyone (picked from the game id and hand number).
+- A table tent card with the table name and join code, in the waiting room.
+
+The tabletop, glass rings, props, napkin scoreboard and cat waiter wait for the art pass, and so does the personal restaurant preset.
+
+**Release 5c: the theme builder (migration v10; take a volume snapshot first)**
+
 - **M–L: themes.** A personal choice that changes only what you see, saved to your account so it follows you between devices.
-  - Presets, including restaurant mode, plus a theme builder with colour pickers for the table, the cards, each suit and the other parts of the page.
-  - The builder checks contrast, so the suits stay readable.
+  - A theme builder with colour pickers for the table, the cards, each suit and the other parts of the page. No presets beyond Color Block for now (decision 28).
+  - The builder checks contrast, so the suits stay readable. Colours are strict hex only, because a theme becomes CSS on the page and the site has no Content-Security-Policy.
   - The server draws the page in your theme, as it does for the 4-colour deck, so pages never flash the default look first.
   - The default look stays Color Block.
   - A head start: the October theme lab had six looks and a picker. Commit `c1f3a90` removed it.
@@ -358,10 +378,25 @@ Planned 2026-11-26 after a read of the code it touches (see [Phase 4 code pointe
     - Reverting the whole commit now conflicts with later work in PlayingCard.svelte, Table.svelte, Layout.astro and global.css, so treat the lab as reference, not a revert.
     - The theme-lab branch it mentions no longer exists.
   - Saving it to the account needs a migration. The builder is its own page, so it adds nothing to the game page.
-- **M:** restaurant mode (see [Restaurant mode](#restaurant-mode)):
-  - A per-game host switch, **on for the current season game**, that overrides everyone's theme at that table.
-  - It's also a preset anyone can pick for themselves.
-  - The default look stays the same everywhere else.
+  - The privacy page gains a line about saved themes.
+
+### Art pass (when the owner's designs are ready)
+
+Moved out of Phase 5 on 2026-11-28: the owner wants to design the graphics before they're built (decision 24). It starts once the owner has a style in mind, with a dev-only sheet of the first drawings to approve on the dev site (ground rule 10).
+
+- **M: a cartoony SVG set** for moments (hearts broken, the Q♠ eaten, the J♦ glint the roadmap promised but never built, the Sun and Moon shots), empty states and a link-preview image.
+- **M: taunts, drawn.** The emotes and throwables swap their emoji for art from that set, landing states included (a tomato's splat, a pie's cream). The flight itself ships in 5a.
+- **M–L: restaurant decor:** the diner tabletop, glass rings, props, the napkin scoreboard and the cat waiter (see [Restaurant mode](#restaurant-mode)), plus the personal restaurant preset.
+- **Maybe:** cat-only taunts, drawn.
+
+What the read of the code found (2026-11-28), for when it starts:
+
+- **Two ways to ship art.** Still drawings (moments, empty states) suit one `<symbol>` sprite drawn with `<use>`, imported with `?url&no-inline` so it becomes an immutable hashed file (Vite turns a file under 4 KB into a data: URL, which `<use>` can't load). Art that animates in parts (taunts, the Sun and Moon) has to be inline paths inside its own lazy chunk (TauntLayer, HandEndCelebration), as WatchGlow does: page CSS can't reach inside a `<use>`, and a `<use>` whose file is gone after a deploy draws blank with no error. Every moment must still read from its text alone.
+- **Budgets.** check-budgets.mjs measures only JS and CSS, so an art file needs a new budget line (the owner's OK). Taunt art must never go in src/lib/taunts.ts, which is on the game page. On 2026-11-28 the game page had 1.9 KB of JS and 1.1 KB of CSS to spare.
+- **/dev/phones can't see overlays.** Its overlap check uses `elementFromPoint`, which skips anything with `pointer-events: none`, so art, decor and stuck throws can cover a rank corner and still pass. Give it a rectangle check for marked overlay elements first.
+- **The link preview** has to be a PNG (unfurlers ignore SVG), about 1200×630, with an absolute URL, no game names, and an `og:url` without the query (`/login?next=/join/CODE` carries the join code). Layout.astro has no og tags yet. Nothing in the repo turns SVG into PNG; a headless-browser screenshot of a dev-only page needs no new dependency.
+- **Originals only:** art drawn in the repo. Outside emoji or icon sets bring licences and attribution, and count as an outside asset (ground rule 10). Never trace the real cats' photos.
+- No CSS masks on transformed elements (the Firefox hairline), no SMIL, and no gradients, filters or clip paths inside a sprite.
 
 ### Phase 6: Accounts and open tables
 
@@ -441,10 +476,10 @@ This is an easter egg for a family that played most of a season waiting for food
 
 All of it is opt-in decoration drawn under the game layers. The art stays under 30 KB, loads only when the mode is on, and nothing animates continuously.
 
-It's switched on two ways (Phase 5):
+It's switched on two ways:
 
-- **The host switch** overrides everyone's theme at that table, so everyone there sees the same diner. It's on for the season game.
-- **The personal preset** in the theme picker brings the same decor everywhere you play (the tabletop, rings, the check, the props), seen only by you.
+- **The host switch** overrides everyone's theme at that table, so everyone there sees the same diner. It's on for the season game. Release 5b builds it with the parts that need no art (3, 6, 7 and the diner colours); the rest comes with the [art pass](#art-pass-when-the-owners-designs-are-ready).
+- **The personal preset** in the theme picker brings the same decor everywhere you play (the tabletop, rings, the check, the props), seen only by you. It comes with the art pass.
 
 ## Mobile app path
 
@@ -551,6 +586,14 @@ Made when starting 4a, 2026-11-27:
 22. **The cats chatter lightly:** about 1 in 4 of the moments a cat is part of, rarely a plain trick.
 23. **4a releases after Claude's own checks** on the dev site, between play sessions, without waiting for the owner's phone check.
 
+Made when starting Phase 5, 2026-11-28:
+
+24. **No new graphics in Phase 5.** The cartoony art set, drawn taunts, the link-preview image and restaurant decor move to the [art pass](#art-pass-when-the-owners-designs-are-ready), once the owner has designed them.
+25. **Restaurant mode's no-art parts ship now:** the host switch, diner colours, the receipt, "Check, please", "Order up!" and the table tent (5b).
+26. **The poker-style throw ships now,** with today's emoji (5a).
+27. **The owner describes each cat** before their personalities are filled in.
+28. **Themes: the builder only,** with no presets beyond Color Block for now (5c).
+
 ## Code pointers
 
 Function and component names rather than line numbers, because those move.
@@ -566,7 +609,9 @@ Function and component names rather than line numbers, because those move.
 - **Who played each hand:** done in Phase 3. `recordHand` in games.ts stores each hand's player ids as `record.players`, and `occupants()` in games.ts gives each hand's player per seat from them. Older records fall back to the `removed_players` table (v8), then to whoever sits there now. stats.ts and `handNames` both go through `occupants()`, so a seat that changes hands mid-game keeps its earlier hands with the person who played them.
 - **Live updates:** `publish` in games.ts rebuilds a view per player. Since Phase 3 it also sends `removed` to anyone no longer seated and closes their stream. Every stream that opens or closes also runs `publish()`, to update the online dots. People asking to join a public table aren't seated, so they need their own channel.
 - **Public lobbies:** `joinGame` in games.ts works in the lobby only, and refuses playtests. Removing a player is the `removePlayer` action in `performAction`. It works in the lobby and mid-game, but not once the game has finished (Keep playing first): in the lobby the seat empties and the others move up, and mid-game `removeMidGame` gives the seat to a cat for good. The games list is `listGamesForUser` in games.ts. It parses every game's state blob for its row, so don't do the same for an open-tables list.
-- **Cat photos:** blocked in Avatar.svelte (`photo`), Avatar.astro (`photo`), `playerAvatar` and `getPlayers` in games.ts, `toUser` in auth.ts, and `saveAvatar` in avatars.ts.
+- **Cat photos:** since 5a, a site admin sets them on /admin (the Cats section, which reuses AvatarEditor with its `api`, `returnTo` and `isBot` props) or through `GET /api/admin/cats` and `POST`/`DELETE /api/admin/cats/:username/avatar`. Cats are found by username with `is_bot = 1` (`listCats` and `findCat` in auth.ts), so a person's photo can't be touched that way. Both photo routes share `readAvatarUpload` (avatars.ts) and `readCapped` (http.ts). A cat without a photo shows 🐱, which also sits under every cat's photo in case it fails to load.
+- **Cat personalities:** `CATS` in src/lib/server/cats.ts, keyed by username, with `withTraits` laying each cat's differences over `DEFAULT_CAT` (the Phase 4a cat). Only chatter.ts reads it, through `personalityOf`; never import it from browser code. Tests pin a personality through `__heartsChatter.cats`, since cats are seated at random.
+- **Throws:** `FLIGHTS` in src/lib/taunt-client.ts times each throw (flight, stick, slide off) and `lob()` draws its path. chatter.ts times a cat's answer to a hit from `THROW_LANDS_MS`, so change the two together.
 - **Restaurant mode:** the table is cream paper, not green felt (`--felt-bg` in global.css).
 - **Landing page:** signed-in users go straight to /games (the redirect at the top of src/pages/index.astro).
 - **Display names:** every new piece of UI that shows a name (bubbles, chat, open tables, the inspector) must cope with a 32-character name at every phone size in [ground rule 8](#ground-rules). Cut short with "…" is fine; overflowing or overlapping never is.

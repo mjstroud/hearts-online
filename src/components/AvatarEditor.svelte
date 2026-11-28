@@ -23,8 +23,25 @@
     displayName: string;
     /** The current photo's URL, or null for initials. */
     avatar: string | null;
+    /** Everything below is for the admin page, which edits the cats' photos. The defaults are the account page's own. */
+    isBot?: boolean;
+    /** Where the photo is uploaded (POST) and removed (DELETE). */
+    api?: string;
+    /** The page to come back to, which gets `photo=saved` or `photo=removed` added to say how it went. */
+    returnTo?: string;
+    title?: string;
+    hint?: string;
   }
-  let { username, displayName, avatar }: Props = $props();
+  let {
+    username,
+    displayName,
+    avatar,
+    isBot = false,
+    api = AVATAR_API,
+    returnTo = '/account',
+    title = 'Photo',
+    hint = 'Shown next to your name at the table and on scoreboards.',
+  }: Props = $props();
 
   /** Largest the crop stage gets; it shrinks to fit narrow phones. */
   const STAGE_MAX = 280;
@@ -127,6 +144,16 @@
 
   // ----- Saving and removing
 
+  /** Load `returnTo` afresh. Replace, so Back doesn't return to this page mid-save. */
+  function goBack(photo?: 'saved' | 'removed') {
+    const url = new URL(returnTo, location.href);
+    if (photo) url.searchParams.set('photo', photo);
+    // With no news to add, returnTo can be the page itself (an admin's /admin?cat=…#cats), and replacing a
+    // page with itself plus a #fragment only scrolls. Without the fragment it always loads afresh.
+    else url.hash = '';
+    location.replace(url.pathname + url.search + url.hash);
+  }
+
   /** The server's own words for what went wrong, or a fallback when something else answered. */
   async function problem(res: Response): Promise<string> {
     try {
@@ -160,15 +187,15 @@
     }
     let res: Response;
     try {
-      res = await fetch(AVATAR_API, { method: 'POST', body: blob, headers: { 'Content-Type': blob.type } });
+      res = await fetch(api, { method: 'POST', body: blob, headers: { 'Content-Type': blob.type } });
     } catch {
       error = OFFLINE;
       mode = 'cropping';
       return;
     }
     if (res.ok) {
-      // Stays on "Saving…" while the page reloads. Replace, so Back doesn't return to this page mid-save.
-      location.replace('/account?photo=saved');
+      // Stays on "Saving…" while the page reloads.
+      goBack('saved');
       return;
     }
     error = await problem(res);
@@ -181,14 +208,14 @@
     error = '';
     let res: Response;
     try {
-      res = await fetch(AVATAR_API, { method: 'DELETE' });
+      res = await fetch(api, { method: 'DELETE' });
     } catch {
       error = 'Couldn’t remove your photo. Check your connection and try again.';
       removing = false;
       return;
     }
     if (res.ok) {
-      location.replace('/account?photo=removed');
+      goBack('removed');
       return;
     }
     error = await problem(res);
@@ -197,7 +224,7 @@
 
   /** Back/Forward can restore this page exactly as it was left. If that was mid-save, load it afresh to show how it went. */
   function onPageShow(e: PageTransitionEvent) {
-    if (e.persisted && (mode === 'saving' || removing)) location.replace('/account');
+    if (e.persisted && (mode === 'saving' || removing)) goBack();
   }
 
   // ----- Drawing: at most once per animation frame, and nothing is encoded until Save
@@ -411,12 +438,12 @@
   ondragleave={onDragLeave}
   ondrop={onDrop}
 >
-  <h2 class="panel-title" id={`${uid}-title`}>Photo</h2>
+  <h2 class="panel-title" id={`${uid}-title`}>{title}</h2>
 
   <div class="stack body" bind:clientWidth={bodyWidth}>
     {#if mode === 'idle'}
       <div class="current">
-        <Avatar name={displayName} seed={username} src={avatar} size={88} />
+        <Avatar name={displayName} seed={username} {isBot} src={avatar} size={88} />
         <div class="stack current-text">
           <div class="row buttons">
             <button bind:this={uploadButton} class="btn btn-primary" type="button" disabled={busy} onclick={choose}>
@@ -426,7 +453,7 @@
               <button class="btn btn-ghost" type="button" disabled={busy} onclick={remove}>{removing ? 'Removing…' : 'Remove photo'}</button>
             {/if}
           </div>
-          <p class="hint">Shown next to your name at the table and on scoreboards. <span class="drop-hint">You can also drop a photo here.</span></p>
+          <p class="hint">{hint} <span class="drop-hint">You can also drop a photo here.</span></p>
         </div>
       </div>
     {:else}
@@ -506,6 +533,12 @@
     box-shadow:
       0 0 0 3px rgb(242 196 109 / 0.14),
       var(--shadow);
+  }
+
+  /* The admin page puts a cat's name in the title and the hint: a long one wraps rather than overflowing. */
+  .panel-title,
+  .current-text .hint {
+    overflow-wrap: anywhere;
   }
 
   .body {

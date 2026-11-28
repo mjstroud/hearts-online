@@ -1,5 +1,5 @@
 ---
-/** A person's photo over their initials (the cats get 🐱). Same markup as Avatar.svelte. */
+/** A photo over the player's initials (the cats get 🐱 under theirs). Same markup as Avatar.svelte. */
 import { BOT_AVATAR, avatarColor, initials } from '../lib/ui';
 
 interface Props {
@@ -7,15 +7,15 @@ interface Props {
   /** The username: it picks the colour, so the colour stays put when the display name changes. */
   seed: string;
   isBot?: boolean;
-  /** Photo URL from avatarSrc. Computer players never show one. */
+  /** Photo URL from avatarSrc. A cat's photo comes from a site admin. */
   src?: string | null;
   /** Width and height in px. */
   size?: number;
 }
 
 const { name, seed, isBot = false, src = null, size = 36 } = Astro.props;
-// The initials sit under the photo, so one that's loading or broken just shows them.
-const photo = !isBot && src ? src : null;
+// The initials (or 🐱) sit under the photo, so one that's loading or broken just shows them.
+const photo = src || null;
 ---
 
 <span class:list={['avatar', { 'has-photo': photo }]} style={`--size: ${size}px; --avatar: ${avatarColor(seed)}`}

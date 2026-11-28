@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { APIContext } from 'astro';
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 
 // A throwaway database, set before the server modules open it.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-avatar-test-'));
@@ -14,9 +14,11 @@ const { getUser } = await import('./auth');
 const { createGame, getGameView, joinGame, listGamesForUser, performAction, publishPlayerChange } = await import('./games');
 const { subscribe } = await import('./hub');
 const { normalizeSettings } = await import('../engine/rules');
-const { AVATAR_ID_RE, AVATAR_MAX_BYTES } = await import('../avatars');
+const { AVATAR_ID_RE, AVATAR_MAX_BYTES, catAvatarApi } = await import('../avatars');
 const avatarApi = await import('../../pages/api/account/avatar');
 const avatarRoute = await import('../../pages/avatars/[id]');
+const catsApi = await import('../../pages/api/admin/cats/index');
+const catAvatarRoute = await import('../../pages/api/admin/cats/[username]/avatar');
 
 // ---------------------------------------------------------------------------
 // Tiny image builders. The bytes only need to be structurally right: nothing here decodes pixels.
@@ -271,6 +273,13 @@ function addUser(): number {
 const avatarColumn = (userId: number) => (sql('SELECT avatar_id FROM users WHERE id = ?').get(userId) as { avatar_id: string | null }).avatar_id;
 const avatarRows = (userId: number) => (sql('SELECT COUNT(*) AS n FROM avatars WHERE user_id = ?').get(userId) as { n: number }).n;
 const catId = () => (sql('SELECT id FROM users WHERE is_bot = 1 ORDER BY id LIMIT 1').get() as { id: number }).id;
+/** A computer player that isn't a cat, like the dev-only long-name bots (is_bot = 2). */
+let longNamedCount = 0;
+function longNamedBot(): number {
+  const name = `dev:long-test-${++longNamedCount}`;
+  const res = sql('INSERT INTO users (username, display_name, password_hash, is_bot, created_at) VALUES (?, ?, NULL, 2, ?)').run(name, name, Date.now());
+  return Number(res.lastInsertRowid);
+}
 const saved = (res: ReturnType<typeof saveAvatar>) => {
   if ('error' in res) throw new Error(res.error);
   return res.id;
@@ -308,9 +317,20 @@ describe('storage', () => {
     expect(removeAvatar(user)).toBe(false);
   });
 
-  it('refuses the cats, unknown accounts and bad images', () => {
-    expect(saveAvatar(catId(), jpeg())).toEqual({ error: expect.any(String) });
-    expect(avatarRows(catId())).toBe(0);
+  it('takes the cats’ photos, but refuses other computer players, unknown accounts and bad images', () => {
+    const cat = catId();
+    try {
+      const id = saved(saveAvatar(cat, jpeg()));
+      expect(avatarColumn(cat)).toBe(id);
+      expect(getUser(cat)!.avatarId).toBe(id);
+    } finally {
+      removeAvatar(cat);
+    }
+    // The dev-only long-name bots are computer players but not cats.
+    const longNamed = longNamedBot();
+    expect(saveAvatar(longNamed, jpeg())).toEqual({ error: expect.any(String) });
+    expect(avatarColumn(longNamed)).toBeNull();
+    expect(avatarRows(longNamed)).toBe(0);
     expect(saveAvatar(999_999, jpeg())).toEqual({ error: expect.any(String) });
     const user = addUser();
     expect(saveAvatar(user, bytes(text('<svg/>')))).toEqual({ error: 'Photos need to be JPEG or WebP images.' });
@@ -349,24 +369,31 @@ describe('storage', () => {
 });
 
 describe('game views', () => {
-  it('shows people’s photos, initials for everyone else, and never a photo for a cat', () => {
+  it('shows people’s photos and a cat’s own photo, and initials or 🐱 for everyone else', () => {
     const alice = addUser();
     const bob = addUser();
     const id = createGame(alice, 'Photo table', normalizeSettings({}));
     joinGame(id, bob);
     performAction(id, alice, { type: 'addBot' });
+    performAction(id, alice, { type: 'addBot' });
     const photo = saved(saveAvatar(alice, jpeg()));
 
-    // Even a cat with a stray avatar_id shows the cat.
     const view = getGameView(id, bob)!;
-    const cat = view.players.find((p) => p.isBot)!;
-    sql('UPDATE users SET avatar_id = ? WHERE id = ?').run(photo, cat.userId);
+    const [withPhoto, without] = view.players.filter((p) => p.isBot);
+    expect([withPhoto.avatar, without.avatar]).toEqual([null, null]);
     try {
+      const catPhoto = saved(saveAvatar(withPhoto.userId, riff([vp8(256)])));
       const players = getGameView(id, bob)!.players;
-      expect(players.map((p) => p.avatar)).toEqual([`/avatars/${photo}`, null, null]);
-      expect(listGamesForUser(bob).find((g) => g.id === id)!.players.map((p) => p.avatar)).toEqual([`/avatars/${photo}`, null, null]);
+      expect(players.map((p) => p.avatar)).toEqual([`/avatars/${photo}`, null, `/avatars/${catPhoto}`, null]);
+      expect(players[2].isBot).toBe(true);
+      expect(listGamesForUser(bob).find((g) => g.id === id)!.players.map((p) => p.avatar)).toEqual([
+        `/avatars/${photo}`,
+        null,
+        `/avatars/${catPhoto}`,
+        null,
+      ]);
     } finally {
-      sql('UPDATE users SET avatar_id = NULL WHERE id = ?').run(cat.userId);
+      removeAvatar(withPhoto.userId);
     }
   });
 
@@ -521,5 +548,157 @@ describe('upload and photo routes', () => {
     expect((await limited.json()).error).toEqual(expect.any(String));
     // Someone else isn't affected.
     expect((await upload(addUser(), jpeg())).status).toBe(200);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Site admins setting the cats' photos.
+
+const usernameOf = (userId: number) => getUser(userId)!.username;
+/** A fresh account named in ADMIN_USERNAMES, alongside any made before it. */
+function addAdmin(): number {
+  const admin = addUser();
+  process.env.ADMIN_USERNAMES = [process.env.ADMIN_USERNAMES, usernameOf(admin)].filter(Boolean).join(',');
+  return admin;
+}
+const catsRequest = (userId: number | null) => catsApi.GET(context(userId, new Request(`${URL_BASE}/api/admin/cats`)));
+async function listedCats(userId: number) {
+  const res = await catsRequest(userId);
+  expect(res.status).toBe(200);
+  expect(res.headers.get('cache-control')).toBe('no-store');
+  return ((await res.json()) as { cats: { username: string; name: string; avatar: string | null }[] }).cats;
+}
+function catUpload(
+  userId: number | null,
+  username: string,
+  body: Uint8Array | ReadableStream<Uint8Array> | null,
+  headers: Record<string, string> = { 'content-type': 'image/jpeg' },
+) {
+  const init: RequestInit & { duplex?: 'half' } = { method: 'POST', body: body as BodyInit | null, headers };
+  if (body instanceof ReadableStream) init.duplex = 'half';
+  return catAvatarRoute.POST(context(userId, new Request(`${URL_BASE}${catAvatarApi(username)}`, init), { username }));
+}
+const catRemove = (userId: number | null, username: string) =>
+  catAvatarRoute.DELETE(context(userId, new Request(`${URL_BASE}${catAvatarApi(username)}`, { method: 'DELETE' }), { username }));
+const catUserId = (username: string) => (sql('SELECT id FROM users WHERE username = ? AND is_bot = 1').get(username) as { id: number }).id;
+
+describe('cat photo routes', () => {
+  const admins = process.env.ADMIN_USERNAMES;
+  afterAll(() => {
+    if (admins === undefined) delete process.env.ADMIN_USERNAMES;
+    else process.env.ADMIN_USERNAMES = admins;
+  });
+
+  it('lists the seven cats by username, and nobody else', async () => {
+    const admin = addAdmin();
+    longNamedBot();
+    const cats = await listedCats(admin);
+    expect(cats.map((c) => c.username)).toEqual(['bot-1', 'bot-2', 'bot-3', 'bot-4', 'bot-5', 'bot-6', 'bot-7']);
+    expect(cats.map((c) => c.name)).toEqual(['Rosie', 'Raul', 'Pippi', 'Dash', 'Carlito', 'Serena', 'Cali']);
+    expect(cats.every((c) => c.avatar === null)).toBe(true);
+  });
+
+  it('hides from everyone but site admins', async () => {
+    addAdmin();
+    const person = addUser();
+    for (const userId of [person, null]) {
+      const list = await catsRequest(userId);
+      expect(list.status).toBe(404);
+      expect(list.headers.get('cache-control')).toBe('no-store');
+      const up = await catUpload(userId, 'bot-2', jpeg());
+      expect(up.status).toBe(404);
+      expect(up.headers.get('cache-control')).toBe('no-store');
+      expect((await catRemove(userId, 'bot-2')).status).toBe(404);
+    }
+    expect(avatarColumn(catUserId('bot-2'))).toBeNull();
+    expect(avatarColumn(person)).toBeNull();
+  });
+
+  it('only reaches the cats: never a person or another computer player', async () => {
+    const admin = addAdmin();
+    const person = addUser();
+    const longNamed = longNamedBot();
+    for (const username of [usernameOf(person), usernameOf(admin), usernameOf(longNamed), 'bot-99', '']) {
+      const res = await catUpload(admin, username, jpeg());
+      expect(res.status).toBe(404);
+      expect((await res.json()).error).toEqual(expect.any(String));
+      expect((await catRemove(admin, username)).status).toBe(404);
+    }
+    expect(avatarColumn(person)).toBeNull();
+    expect(avatarColumn(admin)).toBeNull();
+    expect(avatarColumn(longNamed)).toBeNull();
+  });
+
+  it('refuses photos the account route would refuse', async () => {
+    const admin = addAdmin();
+    expect((await catUpload(admin, 'bot-3', jpeg(), { 'content-type': 'image/png' })).status).toBe(415);
+    expect((await catUpload(admin, 'bot-3', jpeg(), {})).status).toBe(415);
+    const byHeader = await catUpload(admin, 'bot-3', jpeg(), { 'content-type': 'image/jpeg', 'content-length': String(AVATAR_MAX_BYTES + 1) });
+    expect(byHeader.status).toBe(413);
+    expect(byHeader.headers.get('cache-control')).toBe('no-store');
+    expect((await catUpload(admin, 'bot-3', new Uint8Array(AVATAR_MAX_BYTES + 1))).status).toBe(413);
+    expect((await catUpload(admin, 'bot-3', streamOf(10, 8_000))).status).toBe(413);
+    expect((await catUpload(admin, 'bot-3', null)).status).toBe(400);
+    const garbage = await catUpload(admin, 'bot-3', bytes(text('<!doctype html><script>alert(1)</script>')));
+    expect(garbage.status).toBe(400);
+    expect((await garbage.json()).error).toBe('Photos need to be JPEG or WebP images.');
+    expect((await catUpload(admin, 'bot-3', jpeg({ width: 30000 }))).status).toBe(400);
+    expect(avatarColumn(catUserId('bot-3'))).toBeNull();
+  });
+
+  it('stores the photo for the cat, shows it at its live tables, and removes it', async () => {
+    const admin = addAdmin();
+    const alice = addUser();
+    const bob = addUser();
+    const id = createGame(alice, 'Cat photo table', normalizeSettings({}));
+    joinGame(id, bob);
+    performAction(id, alice, { type: 'addBot' });
+    const seat = getGameView(id, bob)!.players.find((p) => p.isBot)!;
+    const sent: { event: string; data: any }[] = [];
+    const unsubscribe = subscribe(id, { userId: bob, send: (event, data) => sent.push({ event, data }) });
+    try {
+      const res = await catUpload(admin, seat.username, jpeg({ exif: true }));
+      expect(res.status).toBe(200);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      const { avatar } = (await res.json()) as { avatar: string };
+      expect(avatar).toMatch(/^\/avatars\/[A-Za-z0-9_-]{22}$/);
+      // The cat's, not the admin's.
+      expect(avatarColumn(seat.userId)).toBe(avatar.slice('/avatars/'.length));
+      expect(avatarColumn(admin)).toBeNull();
+      const served = await fetchPhoto(bob, avatar);
+      expect(served.status).toBe(200);
+      expect(Buffer.from(new Uint8Array(await served.arrayBuffer())).equals(Buffer.from(jpeg()))).toBe(true); // EXIF gone
+
+      // Everyone at the table sees it straight away.
+      expect(sent.at(-1)!.event).toBe('state');
+      expect(sent.at(-1)!.data.players[seat.seat].avatar).toBe(avatar);
+      expect((await listedCats(admin)).find((c) => c.username === seat.username)!.avatar).toBe(avatar);
+
+      const removed = await catRemove(admin, seat.username);
+      expect(removed.status).toBe(200);
+      expect(removed.headers.get('cache-control')).toBe('no-store');
+      expect(await removed.json()).toEqual({ avatar: null });
+      expect(avatarColumn(seat.userId)).toBeNull();
+      expect(avatarRows(seat.userId)).toBe(0);
+      expect(sent.at(-1)!.data.players[seat.seat].avatar).toBeNull();
+      expect((await listedCats(admin)).find((c) => c.username === seat.username)!.avatar).toBeNull();
+      expect((await fetchPhoto(bob, avatar)).status).toBe(404);
+    } finally {
+      unsubscribe();
+      removeAvatar(seat.userId);
+    }
+  });
+
+  it('limits how many changes one admin can make', async () => {
+    const admin = addAdmin();
+    for (let i = 0; i < 30; i++) expect((await catUpload(admin, 'bot-4', bytes(text('nope')))).status).toBe(400);
+    const limited = await catUpload(admin, 'bot-4', jpeg());
+    expect(limited.status).toBe(429);
+    expect((await catRemove(admin, 'bot-4')).status).toBe(429);
+    // Another admin isn't affected.
+    const other = addAdmin();
+    expect((await catUpload(other, 'bot-4', jpeg())).status).toBe(200);
+    expect((await catRemove(other, 'bot-4')).status).toBe(200);
+    expect(avatarColumn(catUserId('bot-4'))).toBeNull();
   });
 });

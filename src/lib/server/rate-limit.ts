@@ -42,6 +42,20 @@ function prune(t: number) {
   }
 }
 
+/** A key's window, if one is still open at time t. */
+function live(key: string, t: number): Counter | undefined {
+  const a = attempts.get(key);
+  return a && a.until >= t ? a : undefined;
+}
+
+/** The refusal an attempt would get at time t, if any key is already at its limit. */
+function refusal(keys: AttemptKey[], t: number): AttemptResult | null {
+  const full = keys.filter(({ key, limit }) => (live(key, t)?.count ?? 0) >= limit);
+  if (!full.length) return null;
+  const until = Math.max(...full.map(({ key }) => live(key, t)?.until ?? t));
+  return { ok: false, retryAfterMs: until + 1 - t };
+}
+
 /**
  * Count an attempt for every key, unless any key is already at its limit.
  * A refused attempt isn't counted, so a blocked client stops adding entries.
@@ -49,17 +63,10 @@ function prune(t: number) {
 export function rateLimit(keys: AttemptKey[]): AttemptResult {
   const t = Date.now();
   prune(t);
-  const live = (key: string) => {
-    const a = attempts.get(key);
-    return a && a.until >= t ? a : undefined;
-  };
-  const full = keys.filter(({ key, limit }) => (live(key)?.count ?? 0) >= limit);
-  if (full.length) {
-    const until = Math.max(...full.map(({ key }) => live(key)?.until ?? t));
-    return { ok: false, retryAfterMs: until + 1 - t };
-  }
+  const refused = refusal(keys, t);
+  if (refused) return refused;
   for (const { key, windowMs = DEFAULT_WINDOW_MS } of keys) {
-    let a = live(key);
+    let a = live(key, t);
     if (!a) attempts.set(key, (a = { count: 0, until: t + windowMs }));
     a.count += 1;
   }
@@ -68,6 +75,12 @@ export function rateLimit(keys: AttemptKey[]): AttemptResult {
 
 /** The same, for callers with no cooldown to show: true if the attempt is allowed. */
 export const takeAttempt = (keys: AttemptKey[]): boolean => rateLimit(keys).ok;
+
+/**
+ * What rateLimit would answer right now, without counting an attempt or tracking a new key: for a
+ * caller deciding whether to try at all, such as a cat choosing whether to speak up.
+ */
+export const peekLimit = (keys: AttemptKey[]): AttemptResult => refusal(keys, Date.now()) ?? { ok: true, retryAfterMs: 0 };
 
 /** Forget a key's count, e.g. once someone has signed in. */
 export function clearAttempts(key: string) {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { BUBBLE_R, COVER, type Rect, arc, beside } from './taunt-client';
+import { BUBBLE_R, COVER, FLIGHTS, type Rect, type Spot, THROW_LANDS_MS, THROW_PX, beside, flightOf, lob, lobAt } from './taunt-client';
+import { EMOTES, THROWS } from './taunts';
 
 // A 360px phone held upright (a 328 × 330 arena) and sideways on the small Android (a 676 × 264 arena).
 const UPRIGHT = { width: 328, height: 330 };
@@ -96,30 +97,99 @@ describe('an emote bubble', () => {
 describe('a throw’s flight', () => {
   const left = { x: 23, y: 165, size: 38 };
   const right = { x: 305, y: 165, size: 38 };
+  // The whole flight, finely enough to catch its true peak.
+  const path = (from: Spot, to: Spot, h: number) => Array.from({ length: 101 }, (_, i) => lobAt(from, to, h, i / 100));
 
-  it('runs from one avatar’s centre to the other’s', () => {
-    const path = arc(left, right);
-    expect(path).toHaveLength(5);
-    expect(path[0]).toEqual([23, 165]);
-    expect(path[4]).toEqual([305, 165]);
+  it('runs from one avatar’s centre to the other’s, in a straight line at a steady pace', () => {
+    const { h } = lob(left, right, UPRIGHT.width);
+    expect(lobAt(left, right, h, 0)).toEqual([23, 165]);
+    expect(lobAt(left, right, h, 1)).toEqual([305, 165]);
+    expect(lobAt(left, right, h, 0.25)[0]).toBeCloseTo(23 + 282 / 4);
   });
 
   it('rises in the middle when there is room above', () => {
-    const [, a, mid, b] = arc(left, right);
-    expect(mid[1]).toBeLessThan(165 - 40);
-    expect(a[1]).toBeGreaterThan(mid[1]);
-    expect(b[1]).toBeGreaterThan(mid[1]);
-    expect(mid[0]).toBeCloseTo(164);
+    const { h } = lob(left, right, UPRIGHT.width);
+    const [x, y] = lobAt(left, right, h, 0.5);
+    expect(h).toBeGreaterThan(40);
+    expect(y).toBeCloseTo(165 - h);
+    expect(x).toBeCloseTo(164);
   });
 
   it('dips instead between two top seats held sideways, and never leaves the table', () => {
-    const path = arc({ x: 259, y: 25, size: 34 }, { x: 417, y: 25, size: 34 });
-    expect(path[2][1]).toBeGreaterThan(25);
-    for (const [, y] of path) expect(y).toBeGreaterThanOrEqual(16);
+    const a = { x: 259, y: 25, size: 34 };
+    const b = { x: 417, y: 25, size: 34 };
+    const { h } = lob(a, b, SIDEWAYS.width);
+    expect(h).toBeLessThan(0);
+    expect(lobAt(a, b, h, 0.5)[1]).toBeGreaterThan(25 + 40);
+    for (const [, y] of path(a, b, h)) expect(y).toBeGreaterThanOrEqual(25);
   });
 
-  it('never flies above the table’s top edge', () => {
-    for (const [, y] of arc({ x: 40, y: 20, size: 34 }, { x: 300, y: 250, size: 34 })) expect(y).toBeGreaterThanOrEqual(16);
+  it('never peaks above y 16, even when the two ends are at different heights', () => {
+    const pairs: [Spot, Spot][] = [
+      [{ x: 40, y: 20, size: 34 }, { x: 300, y: 250, size: 34 }],
+      [{ x: 300, y: 250, size: 34 }, { x: 40, y: 20, size: 34 }],
+      [{ x: 100, y: 17, size: 38 }, { x: 305, y: 165, size: 38 }],
+      [{ x: 164, y: 288, size: 38 }, { x: 164, y: 17, size: 38 }],
+      [left, right],
+    ];
+    for (const [from, to] of pairs) {
+      const { h } = lob(from, to, UPRIGHT.width);
+      expect(h).toBeGreaterThan(0);
+      for (const [, y] of path(from, to, h)) expect(y).toBeGreaterThanOrEqual(16 - 1e-9);
+    }
+    // An avatar already above that line: it rises no higher than the avatar.
+    const high = { x: 60, y: 10, size: 34 };
+    const { h } = lob(high, right, UPRIGHT.width);
+    for (const [, y] of path(high, right, h)) expect(y).toBeGreaterThanOrEqual(10 - 1e-9);
+  });
+
+  it('lobs the rose lower', () => {
+    expect(lob(left, right, UPRIGHT.width, FLIGHTS.rose.lift).h).toBeLessThan(lob(left, right, UPRIGHT.width).h);
+  });
+
+  it('only ever scales down from the size it’s drawn at, and sticks no wider than the avatar, squashed or not', () => {
+    for (const size of [30, 34, 38, 42]) {
+      const l = lob(left, { ...right, size }, UPRIGHT.width);
+      expect(l.launch).toBeLessThanOrEqual(l.peak);
+      expect(l.land).toBeLessThanOrEqual(l.peak);
+      expect(l.peak).toBeLessThanOrEqual(1);
+      // Squashed 1.25 wide, with an emoji laid out 1.37 times as wide as its font size (Windows' emoji font).
+      expect(l.land * 1.25).toBeLessThanOrEqual(1);
+      expect(l.land * THROW_PX * 1.25 * 1.37).toBeLessThanOrEqual(size);
+    }
+  });
+
+  it('keeps small at the top of a lob near the arena’s side, so it can’t widen the page', () => {
+    // Up the left side: at the top it's 23px from the edge, so it grows less than an equal lob in the middle.
+    const a = { x: 16, y: 200, size: 34 };
+    const b = { x: 30, y: 40, size: 34 };
+    const { peak } = lob(a, b, UPRIGHT.width);
+    expect(peak).toBeLessThan(lob({ ...a, x: 150 }, { ...b, x: 164 }, UPRIGHT.width).peak);
+    // A spinning emoji's box reaches about its own size from its centre.
+    expect(peak * THROW_PX).toBeLessThanOrEqual(23 + 1e-9);
+  });
+});
+
+describe('the throws’ timings', () => {
+  it('give every throw a flight of its own, and the emotes none', () => {
+    for (const t of THROWS) expect(Object.keys(FLIGHTS)).toContain(t.id);
+    for (const t of EMOTES) expect(Object.keys(FLIGHTS)).not.toContain(t.id);
+    expect(flightOf('something-new')).toBe(FLIGHTS.tomato);
+  });
+
+  it('land by THROW_LANDS_MS, in under a second or so, and spin whole turns so they land the right way up', () => {
+    const flights = Object.values(FLIGHTS);
+    expect(THROW_LANDS_MS).toBe(Math.max(...flights.map((f) => f.fly)));
+    for (const f of flights) {
+      expect(f.fly).toBeGreaterThanOrEqual(700);
+      expect(f.fly).toBeLessThanOrEqual(THROW_LANDS_MS);
+      expect(Number.isInteger(f.turns)).toBe(true);
+      expect(f.stick).toBeGreaterThan(f.off);
+    }
+    expect(THROW_LANDS_MS).toBeLessThanOrEqual(1100);
+    // The rose is the slow, soft one.
+    expect(FLIGHTS.rose.fly).toBe(THROW_LANDS_MS);
+    expect(FLIGHTS.rose.splat).toBe(false);
   });
 });
 

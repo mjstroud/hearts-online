@@ -1,8 +1,9 @@
 ---
 import Avatar from '../components/Avatar.astro';
+import AvatarEditor from '../components/AvatarEditor.svelte';
 import Layout from '../layouts/Layout.astro';
-import { avatarSrc } from '../lib/avatars';
-import { createPasswordReset, getUser, isAdmin, listAccounts } from '../lib/server/auth';
+import { avatarSrc, catAvatarApi } from '../lib/avatars';
+import { type CatSummary, createPasswordReset, findCat, getUser, isAdmin, listAccounts, listCats } from '../lib/server/auth';
 import { removeAvatar } from '../lib/server/avatars';
 import { publishPlayerChange } from '../lib/server/games';
 import { readForm, siteOrigin } from '../lib/server/http';
@@ -12,13 +13,27 @@ if (!isAdmin(user)) return Astro.rewrite('/404');
 
 let error = '';
 let notice = '';
+let catError = '';
+let catNotice = '';
 let made: { link: string; name: string; expires: Date } | null = null;
+/** The cat whose photo is being changed, picked from the list. Only one editor ever loads. */
+let editing: CatSummary | null = null;
 if (Astro.request.method === 'POST') {
   const form = await readForm(Astro.request);
   if (form.intent === 'reset') {
     const res = createPasswordReset(Number(form.userId), user.id);
     if (!res) error = 'That account doesn’t exist.';
     else made = { link: `${siteOrigin(Astro.request)}/reset/${res.token}`, name: res.user.displayName, expires: res.expires };
+  } else if (form.intent === 'removeAvatar' && form.cat !== undefined) {
+    // Cats go by username and must be is_bot = 1, as in the cat photo routes.
+    const cat = findCat(form.cat);
+    if (!cat) catError = 'There’s no cat by that name.';
+    else if (!removeAvatar(cat.id)) catError = `${cat.displayName} doesn’t have a photo.`;
+    else {
+      // Tables the cat is sitting at swap the photo for 🐱 right away.
+      publishPlayerChange(cat.id);
+      catNotice = `Removed ${cat.displayName}’s photo.`;
+    }
   } else if (form.intent === 'removeAvatar') {
     const target = getUser(Number(form.userId));
     if (!target || target.isBot) error = 'That account doesn’t exist.';
@@ -29,11 +44,20 @@ if (Astro.request.method === 'POST') {
       notice = `Removed ${target.displayName}’s photo.`;
     }
   }
-  if (error) Astro.response.status = 400;
+  if (error || catError) Astro.response.status = 400;
+} else {
+  // ?cat=bot-3 opens the photo editor for that cat. The editor comes back with &photo=saved or removed.
+  const picked = findCat(Astro.url.searchParams.get('cat') ?? '');
+  const photo = Astro.url.searchParams.get('photo');
+  if (picked && photo === 'saved') catNotice = `${picked.displayName}’s photo updated.`;
+  else if (picked && photo === 'removed') catNotice = `${picked.displayName}’s photo removed.`;
+  else editing = picked;
 }
 Astro.response.headers.set('Cache-Control', 'no-store');
 const accounts = listAccounts();
+const cats = listCats();
 const when = (t: number) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username)}#cats`;
 ---
 
 <Layout title="Admin">
@@ -96,13 +120,13 @@ const when = (t: number) => new Date(t).toLocaleDateString('en-US', { month: 'sh
                   <td class="right">
                     <div class="actions">
                       {a.avatarId && (
-                        <form method="post">
+                        <form method="post" action="/admin">
                           <input type="hidden" name="intent" value="removeAvatar" />
                           <input type="hidden" name="userId" value={a.id} />
                           <button class="btn btn-ghost btn-sm" type="submit">Remove photo</button>
                         </form>
                       )}
-                      <form method="post">
+                      <form method="post" action="/admin">
                         <input type="hidden" name="intent" value="reset" />
                         <input type="hidden" name="userId" value={a.id} />
                         <button class="btn btn-sm" type="submit" title={a.resetUntil ? 'A link is already out; making a new one cancels it' : ''}>
@@ -117,10 +141,77 @@ const when = (t: number) => new Date(t).toLocaleDateString('en-US', { month: 'sh
           </tbody>
         </table>
       </section>
+
+      <section class="stack cats-section" id="cats" style="--gap: 14px" aria-labelledby="cats-title">
+        <div class="stack" style="--gap: 6px">
+          <h2 class="display cats-title" id="cats-title">Cats</h2>
+          <p class="muted">The computer players. A cat without a photo shows 🐱.</p>
+        </div>
+        {catError && <p class="alert" role="alert">{catError}</p>}
+        {catNotice && <p class="alert ok" role="status">{catNotice}</p>}
+        {
+          editing && (
+            <div class="stack" style="--gap: 8px">
+              <AvatarEditor
+                client:load
+                username={editing.username}
+                displayName={editing.displayName}
+                avatar={avatarSrc(editing.avatarId)}
+                isBot
+                api={catAvatarApi(editing.username)}
+                returnTo={pickHref(editing.username)}
+                title={`${editing.displayName}’s photo`}
+                hint={`Shown for ${editing.displayName} at the table and on scoreboards.`}
+              />
+              <noscript><p class="hint">Changing a photo needs JavaScript, which is turned off in this browser.</p></noscript>
+            </div>
+          )
+        }
+        <div class="panel">
+          <ul class="cats">
+            {
+              cats.map((c) => (
+                <li class="cat">
+                  <span class="who">
+                    <Avatar name={c.displayName} seed={c.username} isBot src={avatarSrc(c.avatarId)} size={40} />
+                    <span class="who-text">
+                      <strong title={c.displayName}>{c.displayName}</strong>
+                      <span class="faint small">@{c.username}</span>
+                    </span>
+                  </span>
+                  <div class="actions">
+                    {c.avatarId && (
+                      <form method="post" action="/admin#cats">
+                        <input type="hidden" name="intent" value="removeAvatar" />
+                        <input type="hidden" name="cat" value={c.username} />
+                        <button class="btn btn-ghost btn-sm" type="submit">Remove photo</button>
+                      </form>
+                    )}
+                    <a class="btn btn-sm" href={pickHref(c.username)} aria-current={editing?.id === c.id ? 'true' : undefined}>
+                      {c.avatarId ? 'Change photo' : 'Add photo'}
+                    </a>
+                  </div>
+                </li>
+              ))
+            }
+          </ul>
+        </div>
+      </section>
+
       <p class="faint small">Admins are the usernames listed in the <code>ADMIN_USERNAMES</code> setting on the server.</p>
     </div>
   </div>
 </Layout>
+
+<script>
+  // Drop ?photo=… once it's been shown, so a reload doesn't say "photo updated" again.
+  const url = new URL(location.href);
+  if (url.searchParams.has('photo')) {
+    url.searchParams.delete('photo');
+    url.searchParams.delete('cat');
+    history.replaceState(history.state, '', url);
+  }
+</script>
 
 <style>
   .accounts {
@@ -196,6 +287,47 @@ const when = (t: number) => new Date(t).toLocaleDateString('en-US', { month: 'sh
 
   .m-only {
     display: none;
+  }
+
+  /* Clear of the sticky header when the editor comes back to #cats. */
+  .cats-section {
+    scroll-margin-top: calc(76px + env(safe-area-inset-top, 0px));
+  }
+
+  .cats-title {
+    font-size: 24px;
+  }
+
+  .cats {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  /* Name on the left, buttons on the right; on a narrow phone the buttons drop below the name. */
+  .cat {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    padding: 12px 18px;
+  }
+
+  .cat + .cat {
+    border-top: 1px solid rgb(var(--hi) / 0.06);
+  }
+
+  .cat .who {
+    flex: 1 1 10em;
+    min-width: 0;
+  }
+
+  /* A long name is cut short with "…" rather than widening the row. */
+  .cat .who-text > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* Phones: each account becomes a little card, name on top, details and buttons beneath. */
