@@ -234,7 +234,7 @@ The family nearly always plays on phones, and a player on Android Chrome had to 
   - Pages beside the table (/games, the waiting room, final results and the rest) had no side margin on screens wider than 640px, every sideways phone included: `.page` wiped the container's gutter. They get the gutter now. Desktop widths are unchanged.
   - Checked in headless Edge with iPhone notch and home-bar insets: all four phones, upright and sideways, in a browser and as an app, with 4 and 5 players.
 - **`/dev/phones`** shows one of your games at all eight sizes, as a browser leaves them (estimates) or as an installed app (`&fit=app`). It checks each for a page wider than the screen, pieces on top of each other, covered rank corners and, sideways, anything off the screen. It also fails a size when the page didn't get the layout it should (sideways or not), or when it can't find the pieces it checks (the plaques, the status cluster, the action bar, the hand's cards), so a renamed class can't quietly pass. **Check every size** runs all eight. `/dev/long-names?then=phones` starts a table there. The dev server and the dev site allow same-site frames for it; the real site still refuses all frames.
-- **`/dev/checklist`** is the family's five-minute check, on the dev site: upright, sideways, alerts and the app. It ends with a box that says what the phone told the site, for screenshots.
+- **`/dev/checklist`** is the family's five-minute check, on the dev site: upright, sideways, chat (since 4b), alerts and the app. It ends with a box that says what the phone told the site, for screenshots.
 - **The phone sizes** are in CLAUDE.md's phone rule and the README.
 - **Not checked on a real phone yet**, so the checklist is how to catch these:
   - the sideways layout in real Android Chrome and iPhone Safari: their toolbars, the home-bar and notch insets, and whether opening scrolled to the table sticks;
@@ -313,6 +313,8 @@ Planned 2026-11-26 after a read of the code it touches (see [Phase 4 code pointe
 - **Previews:** on the sender's avatar at the table, at most two lines, one per person, four at once, never over a rank corner (left out instead), held through the hand end like taunts. In the waiting room and on the end screen, which have no avatars, a short note instead. Never your own. Mute is "Bubbles on/off", in the sheet and under the table.
 - **Budgets:** game page JS 52.7 of 55 KB (+2.4), its CSS 12.9 of 14 KB (+0.2); a longest-possible chat event is 3.5 KB of the 4 KB live-update budget (view-size.test.ts checks it).
 - **Releasing:** the quiet check now also looks at the newest `chat_messages.created_at`, since chat in a waiting room or on an end screen never touches `games.updated_at` (README → Branches and releases).
+- **On a real phone:** `/dev/checklist` has a Chat section for the family: the keyboard upright and sideways, Send keeping the keyboard up, the keyboard's own send key, a cat's preview and the unread count, catching up after the phone is locked, and a hand ending while they type; plus chat in the home-screen app. Cat chat now waits 5 seconds (one at a time), so there's time to scroll from the playtest panel back up to the table, or to lock the phone.
+- **Not handled: Android's back gesture.** The sheet adds no history entry, so with the keyboard down, back leaves the game instead of closing the chat.
 
 - **M–L: text chat.**
   - **It belongs to one game.** It carries on through Keep playing, and a rematch starts empty.

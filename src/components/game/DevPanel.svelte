@@ -123,9 +123,19 @@
     'Purrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr',
     'Every trick I take is a trick someone else didn’t take, and that’s how I like it. Now, who left the tuna out?',
   ];
+  // The cat waits a moment first: on a phone this panel is below the table, so there's time to scroll back up
+  // and see it (a preview is placed in the part of the table on screen when it arrives). One at a time, so a
+  // second tap while you wait doesn't make it two.
+  const CAT_CHAT_WAIT_MS = 5000;
+  let catWaiting = $state(false);
   async function catChat() {
     const cats = view.players.filter((p) => p.isBot);
     if (!cats.length) return (catNote = 'No cats at this table.');
+    if (catWaiting) return;
+    catWaiting = true;
+    catNote = 'A cat will say something in 5 seconds.';
+    await new Promise((done) => setTimeout(done, CAT_CHAT_WAIT_MS));
+    catWaiting = false;
     catNote = '';
     try {
       const res = await fetch(`/api/games/${view.id}/chat`, {
@@ -192,7 +202,7 @@
       <div class="group">
         <span class="label">Chatter</span>
         <button class="btn btn-sm" onclick={catTaunt} title="A random cat sends an emote, or throws something at you">Cat taunt</button>
-        <button class="btn btn-sm" onclick={catChat} title="A random cat says something in the chat">Cat chat</button>
+        <button class="btn btn-sm" disabled={catWaiting} onclick={catChat} title="A random cat says something in the chat, 5 seconds later">Cat chat</button>
         {#if catNote}<span class="faint small" role="status">{catNote}</span>{/if}
       </div>
     </div>
