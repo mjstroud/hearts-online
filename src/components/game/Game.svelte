@@ -17,7 +17,7 @@
   import type { GameAction, GameView } from '../../lib/types';
   import { SITE_NAME } from '../../lib/ui';
   import FinalResults from './FinalResults.svelte';
-  import HandResult from './HandResult.svelte';
+  import HandResult, { loadReceipt } from './HandResult.svelte';
   import Lobby from './Lobby.svelte';
   import Table from './Table.svelte';
 
@@ -273,6 +273,11 @@
   let celebration: Promise<CelebrationModule> | undefined;
   const loadCelebration = () => (celebration ??= import('./HandEndCelebration.svelte'));
   let Celebration = $state.raw<CelebrationModule['default'] | null>(null);
+
+  // Restaurant mode's check is fetched once the table is a restaurant, so it's ready by the hand's end.
+  $effect(() => {
+    if (view.settings.restaurant) loadReceipt().catch(() => {});
+  });
 
   function handEnded(hand: HandSummary, before: GameView | null) {
     // Out of sight, or under a chat sheet: it plays as a page load once it's back in view.
@@ -908,7 +913,15 @@
 {/if}
 
 {#if resultOpen && view.lastHand}
-  <HandResult gameId={view.id} summary={view.lastHand} players={view.players} onclose={closeResult} />
+  <HandResult
+    gameId={view.id}
+    summary={view.lastHand}
+    players={view.players}
+    diner={view.settings.restaurant}
+    me={view.me.seat}
+    table={view.name}
+    onclose={closeResult}
+  />
 {/if}
 
 {#if toast}
