@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { AVATAR_ID_RE, AVATAR_MAX_BYTES, AVATAR_MAX_SIDE, AVATAR_MIN_SIDE, AVATAR_TYPES, type AvatarType } from '../avatars';
 import { now, sql, transaction } from './db';
+import { jsonError, readCapped } from './http';
 
 /**
  * Profile photo storage. The browser crops and re-encodes photos before uploading them, but the
@@ -249,7 +250,27 @@ export function sanitizeAvatar(bytes: Uint8Array, type: AvatarType): Uint8Array 
   return out;
 }
 
-/** Check, clean and store someone's new photo, replacing any old one. Returns the new photo's id. */
+/**
+ * The raw photo bytes from an upload's body, or the error reply to send instead (without
+ * Cache-Control; the routes add that). Shared by the account and admin photo routes. Only image
+ * types are accepted, which a plain HTML form can't send, and no more than AVATAR_MAX_BYTES is read.
+ */
+export async function readAvatarUpload(request: Request): Promise<Uint8Array | Response> {
+  const type = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+  if (!(AVATAR_TYPES as readonly string[]).includes(type)) return jsonError(ERRORS.format, 415);
+  const declared = Number(request.headers.get('content-length'));
+  if (declared > AVATAR_MAX_BYTES) return jsonError(ERRORS.tooBig, 413);
+
+  const bytes = await readCapped(request, AVATAR_MAX_BYTES);
+  if (!bytes) return jsonError(ERRORS.tooBig, 413);
+  if (!bytes.length) return jsonError('No photo was sent.', 400);
+  return bytes;
+}
+
+/**
+ * Check, clean and store a new photo for a person or a cat, replacing any old one. Returns the new
+ * photo's id. Other computer players (the dev-only long-name bots, is_bot = 2) never get one.
+ */
 export function saveAvatar(userId: number, bytes: Uint8Array): { id: string } | { error: string } {
   const info = inspectAvatar(bytes);
   if ('error' in info) return info;
@@ -258,7 +279,7 @@ export function saveAvatar(userId: number, bytes: Uint8Array): { id: string } | 
   return transaction(() => {
     const user = sql('SELECT is_bot FROM users WHERE id = ?').get(userId) as { is_bot: number } | undefined;
     if (!user) return { error: 'That account no longer exists.' };
-    if (user.is_bot) return { error: 'The cats don’t have photos.' };
+    if (user.is_bot !== 0 && user.is_bot !== 1) return { error: 'Only people and the cats have photos.' };
     sql('INSERT INTO avatars (id, user_id, type, data, created_at) VALUES (?, ?, ?, ?, ?)').run(id, userId, info.type, clean, now());
     sql('UPDATE users SET avatar_id = ? WHERE id = ?').run(id, userId);
     sql('DELETE FROM avatars WHERE user_id = ? AND id != ?').run(userId, id);
