@@ -31,6 +31,7 @@ import { summarizeHand, tableViewFor } from '../engine/view';
 import type { DevSettings, DevView, GameAction, GameListItem, GameMode, GameStatus, GameView } from '../types';
 import { avatarSrc } from '../avatars';
 import { GAME_NAME_MAX, clipToLength } from '../names';
+import { CAT_NAMES } from './cats';
 import { catsReact, clearCatReaction } from './chatter';
 import { now, sql, transaction } from './db';
 import { type Subscriber, onlineUsers, sendTo, subscribers } from './hub';
@@ -332,9 +333,7 @@ function reseat(gameId: string, userIds: number[]) {
   userIds.forEach((uid, seat) => sql('UPDATE game_players SET seat = ? WHERE game_id = ? AND user_id = ?').run(seat, gameId, uid));
 }
 
-/** The computer players are the family cats. Each has its own account so their stats add up over the year. */
-const CAT_NAMES = ['Rosie', 'Raul', 'Pippi', 'Dash', 'Carlito', 'Serena', 'Cali'];
-
+/** The cats' user ids (CAT_NAMES in cats.ts), bot-1 first. */
 function botUserIds(): number[] {
   const existing = sql('SELECT id FROM users WHERE is_bot = 1 ORDER BY id').all() as { id: number }[];
   if (existing.length >= CAT_NAMES.length) return existing.map((r) => r.id);

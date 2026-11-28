@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearAttempts, rateLimit, takeAttempt } from './rate-limit';
+import { clearAttempts, peekLimit, rateLimit, takeAttempt, trackedAttemptKeys } from './rate-limit';
 
 const MINUTE = 60_000;
 
@@ -69,6 +69,34 @@ describe('rate limiter', () => {
     expect(rateLimit([ip]).ok).toBe(true);
     expect(rateLimit([ip]).ok).toBe(true);
     expect(rateLimit([ip]).ok).toBe(false);
+  });
+
+  it('can be asked without counting an attempt', () => {
+    const key = { key: 'peek', limit: 1, windowMs: 15_000 };
+    expect(peekLimit([key])).toEqual({ ok: true, retryAfterMs: 0 });
+    expect(peekLimit([key]).ok).toBe(true);
+    // Peeking twice used up nothing: the real attempt still gets through, and only then is the key full.
+    expect(rateLimit([key]).ok).toBe(true);
+    vi.advanceTimersByTime(4_000);
+    expect(peekLimit([key])).toEqual({ ok: false, retryAfterMs: 11_001 });
+    // A peek at a full key doesn't count either, so the answer is the same as rateLimit's.
+    expect(rateLimit([key])).toEqual({ ok: false, retryAfterMs: 11_001 });
+    // The window's last millisecond still counts, for a peek as for an attempt.
+    vi.advanceTimersByTime(11_000);
+    expect(peekLimit([key])).toEqual({ ok: false, retryAfterMs: 1 });
+    vi.advanceTimersByTime(1);
+    expect(peekLimit([key]).ok).toBe(true);
+    expect(rateLimit([key]).ok).toBe(true);
+  });
+
+  it('peeks at every key, waiting for the last to clear, and tracks none it hadn’t seen', () => {
+    const full = { key: 'peek:full', limit: 1, windowMs: 2 * MINUTE };
+    const fuller = { key: 'peek:fuller', limit: 1, windowMs: 5 * MINUTE };
+    expect(rateLimit([full, fuller]).ok).toBe(true);
+    const tracked = trackedAttemptKeys();
+    expect(peekLimit([{ key: 'peek:new', limit: 1 }, full, fuller])).toEqual({ ok: false, retryAfterMs: 5 * MINUTE + 1 });
+    expect(peekLimit([{ key: 'peek:new', limit: 1 }]).ok).toBe(true);
+    expect(trackedAttemptKeys()).toBe(tracked);
   });
 
   it('forgets a key once it is cleared', () => {
