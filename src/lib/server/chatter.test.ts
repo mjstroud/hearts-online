@@ -472,10 +472,10 @@ describe('hit by a throw', () => {
     return { tab, host, cat: users[1] };
   }
 
-  it('a tomato or a pie: a sob or a shock, about a second later (after its flight)', () => {
+  it('a tomato or a pie: a sob or a shock, once it has landed (1.2–1.9s)', () => {
     const { tab, cat } = hit('tomato', [0, 1, 0, 0]);
     expect(asked).toEqual([4, 3, 2, 701]);
-    vi.advanceTimersByTime(899);
+    vi.advanceTimersByTime(1_199);
     expect(tab.taunts()).toEqual([]);
     vi.advanceTimersByTime(1);
     expect(tab.taunts()).toEqual([{ taunt: 'sob', from: cat, to: null }]);
@@ -483,7 +483,7 @@ describe('hit by a throw', () => {
     asked = [];
     const pie = hit('pie', [0, 2, 1, 700]);
     expect(asked).toEqual([4, 3, 2, 701]);
-    vi.advanceTimersByTime(1_599);
+    vi.advanceTimersByTime(1_899);
     expect(pie.tab.taunts()).toEqual([]);
     vi.advanceTimersByTime(1);
     expect(pie.tab.taunts()).toEqual([{ taunt: 'shock', from: pie.cat, to: null }]);
@@ -492,7 +492,7 @@ describe('hit by a throw', () => {
   it('or, about 1 time in 3, the same thing straight back at the thrower', () => {
     const { tab, host, cat } = hit('tomato', [0, 0, 0]);
     expect(asked).toEqual([4, 3, 701]);
-    vi.advanceTimersByTime(900);
+    vi.advanceTimersByTime(1_200);
     expect(tab.taunts()).toEqual([{ taunt: 'tomato', from: cat, to: host }]);
   });
 
@@ -501,7 +501,7 @@ describe('hit by a throw', () => {
       asked = [];
       const { tab, cat } = hit(thrown, [0, 0]);
       expect(asked).toEqual([4, 701]);
-      vi.advanceTimersByTime(900);
+      vi.advanceTimersByTime(1_200);
       expect(tab.taunts()).toEqual([{ taunt: 'heart', from: cat, to: null }]);
     }
   });

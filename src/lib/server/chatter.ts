@@ -10,6 +10,7 @@ import { type Rng, secureRng } from '../engine/cards';
 import type { TableEvent } from '../engine/table-events';
 import { summarizeHand } from '../engine/view';
 import { SHOT_MS, finalTrickHoldMs } from '../moments';
+import { THROW_LANDS_MS } from '../taunt-client';
 import { tauntById } from '../taunts';
 import { type CatPersonality, type Moment, personalityOf } from './cats';
 import { sql } from './db';
@@ -29,8 +30,8 @@ const PRIORITY: readonly Moment[] = ['shot', 'queen', 'hearts', 'jack', 'trick']
 type Range = readonly [number, number];
 /** An ordinary moment, once the card has landed (ms). */
 const MOMENT_MS: Range = [700, 1500];
-/** A reply to a throw, whose flight takes about 800ms on screen. */
-const HIT_MS: Range = [900, 1600];
+/** A reply to a throw: after it has landed on every screen (the slowest lands at THROW_LANDS_MS). */
+const HIT_MS: Range = [THROW_LANDS_MS + 200, THROW_LANDS_MS + 900];
 /** Added after the hand-end sequence, so every screen has shown the result first. */
 const HAND_END_MARGIN_MS = 1000;
 
