@@ -217,10 +217,12 @@
     }
   }
 
+  // Off a game you can no longer open (left, removed, deleted, signed out), the page replaces its own history
+  // entry rather than adding one, so back doesn't bounce off it: twice over with chat's entry (chat-back.ts).
   let leaving = false;
   async function leave() {
     leaving = true;
-    if (await act({ type: 'leave' })) location.href = '/games?notice=left';
+    if (await act({ type: 'leave' })) location.replace('/games?notice=left');
     else leaving = false;
   }
 
@@ -228,7 +230,7 @@
     try {
       const res = await fetch(`/api/games/${view.id}/state`, { cache: 'no-store' });
       if (res.ok) apply(await res.json());
-      else if (res.status === 404 || res.status === 401) location.href = '/games';
+      else if (res.status === 404 || res.status === 401) location.replace('/games');
     } catch {
       /* offline; SSE will retry */
     }
@@ -795,9 +797,9 @@
         } catch {}
       });
       source.addEventListener('removed', () => {
-        if (!leaving) location.href = '/games?notice=removed';
+        if (!leaving) location.replace('/games?notice=removed');
       });
-      source.addEventListener('deleted', () => (location.href = '/games?notice=deleted'));
+      source.addEventListener('deleted', () => location.replace('/games?notice=deleted'));
       source.addEventListener('taunt', (e) => {
         try {
           onTaunt(JSON.parse((e as MessageEvent).data));
