@@ -148,6 +148,9 @@
   function goBack(photo?: 'saved' | 'removed') {
     const url = new URL(returnTo, location.href);
     if (photo) url.searchParams.set('photo', photo);
+    // With no news to add, returnTo can be the page itself (an admin's /admin?cat=…#cats), and replacing a
+    // page with itself plus a #fragment only scrolls. Without the fragment it always loads afresh.
+    else url.hash = '';
     location.replace(url.pathname + url.search + url.hash);
   }
 

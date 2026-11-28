@@ -78,10 +78,15 @@
     };
   }
 
+  // Your own taunt, just sent from the tray: it always shows (ground rule 1), even past the cap below.
+  let mine: { taunt: string; to: number | null } | null = null;
+
   function start(s: TauntShow) {
     const t = tauntById(s.taunt);
+    const own = mine?.taunt === s.taunt && mine.to === s.to;
+    if (own) mine = null;
     // A few at once is plenty: any more would bury the table.
-    if (!t || items.length >= 6) return;
+    if (!t || (items.length >= 6 && !own)) return;
     // The layer covers the arena exactly, and the seats are its siblings.
     const box = layer.getBoundingClientRect();
     const spot = (id: number | null): Spot | null => {
@@ -284,6 +289,7 @@
           title={t.label}
           disabled={left > 0}
           onclick={() => {
+            mine = { taunt: t.id, to };
             send(t.id, to);
             close();
           }}>{t.emoji}</button

@@ -120,13 +120,13 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
                   <td class="right">
                     <div class="actions">
                       {a.avatarId && (
-                        <form method="post">
+                        <form method="post" action="/admin">
                           <input type="hidden" name="intent" value="removeAvatar" />
                           <input type="hidden" name="userId" value={a.id} />
                           <button class="btn btn-ghost btn-sm" type="submit">Remove photo</button>
                         </form>
                       )}
-                      <form method="post">
+                      <form method="post" action="/admin">
                         <input type="hidden" name="intent" value="reset" />
                         <input type="hidden" name="userId" value={a.id} />
                         <button class="btn btn-sm" type="submit" title={a.resetUntil ? 'A link is already out; making a new one cancels it' : ''}>

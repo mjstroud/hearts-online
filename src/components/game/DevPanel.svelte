@@ -108,7 +108,8 @@
     let to: (typeof cats)[number] | null = null;
     if (taunt.kind === 'throw') {
       const pairs = cats.flatMap((c) => view.players.filter((p) => p.userId !== c.userId).map((p) => [c, p] as const));
-      [from, to] = pairs[catThrows++ % pairs.length];
+      // All four throws fly one path in turn, then the next path, so every kind meets every pair.
+      [from, to] = pairs[Math.floor(catThrows++ / THROWS.length) % pairs.length];
     }
     catNote = `${taunt.label}: ${nameOf(from.seat)}${to ? ` → ${nameOf(to.seat)}` : ''}`;
     // Plain fetch, not postJson: importing that here would split it out of the game page's own chunk.
