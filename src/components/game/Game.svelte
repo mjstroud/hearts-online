@@ -4,6 +4,7 @@
   import { fly } from '../../lib/motion';
   import type { ChatMessage } from '../../lib/chat';
   import { CHAT_BESIDE, type ChatControls, type ChatShow, lastChatId, mergeChat, newestEach, routeChat, unreadCount } from '../../lib/chat-client';
+  import { type ChatBack, chatBack } from '../../lib/chat-back';
   import { type Card, cardLabel, isPenaltyCard } from '../../lib/engine/cards';
   import type { HandSummary } from '../../lib/engine/view';
   import type { MoveTiming, TimedMove } from '../../lib/latency.svelte';
@@ -478,6 +479,8 @@
   let heldChat: { m: ChatMessage; at: number }[] = [];
   /** How far down the page was when a sheet over the table opened, to go back to when it closes. */
   let scrollBefore: number | null = null;
+  /** Open chat's history entry, so back closes it (src/lib/chat-back.ts). Set up on mount. */
+  let chatHistory: ChatBack | undefined;
 
   const loadChat = () =>
     (chatSheet ??= import('./ChatSheet.svelte').then(
@@ -497,6 +500,7 @@
     loadChat();
     if (chatOpen) return;
     chatOpen = true;
+    chatHistory?.opened();
     // Insurance against anything the stream missed; its reconnects ask too.
     syncChat();
   }
@@ -507,6 +511,7 @@
     chatFocus = false;
     // Now, not on the next tick, so taunts held for chat don't play before the hand end they belong after.
     setCovering(false);
+    chatHistory?.closed();
   }
 
   /**
@@ -748,6 +753,7 @@
     const onBeside = () => (wideScreen = beside.matches);
     onBeside();
     beside.addEventListener('change', onBeside);
+    chatHistory = chatBack(() => chatOpen, openChat, closeChat);
     if (view.dev) import('../../lib/latency.svelte').then((m) => (timeMove = m.timeMove), () => {});
 
     let es: EventSource | null = null;
@@ -826,6 +832,7 @@
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('storage', onStorage);
       beside.removeEventListener('change', onBeside);
+      chatHistory?.stop();
     };
   });
 </script>
