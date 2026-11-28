@@ -54,7 +54,7 @@ Built with [Astro](https://astro.build) (server-rendered), [Svelte](https://svel
   - AI-step one move, finish a trick or a hand, and undo
   - stacked deals: Moon and Sun setups, the Q♠, J♦ or lowest club in the crib, or your own custom deck, with a choice of pass direction
   - Cat taunt: a random cat sends an emote, or throws something at you, with no cooldown
-  - Cat chat: a random cat says something in the chat, to try the previews on avatars
+  - Cat chat: a random cat says something in the chat 5 seconds later, to try the previews on avatars (on a phone, that's time to scroll back up to the table)
 
   The panel also shows latency: tap to screen, tap to server reply, and tap to live update. Playtest games don't count toward lifetime stats.
 - **Scoreboard.** Standings, a running-total chart, and a hand-by-hand score sheet marking who took the Q♠, the J♦, the crib, or shot the moon or sun.
