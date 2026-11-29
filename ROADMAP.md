@@ -348,12 +348,16 @@ Started 2026-11-28 after a read of the code it touches. The owner hasn't designe
 
 **Release 5a: the cats and the throws (no migration)**
 
+**Status (2026-11-28): on the dev site** (dev 25ffcaa), waiting for the owner's go-ahead to release. Built by three builders in parallel, checked in the browser (an upload as admin; 288 throws between every pair of seats at all eight phone sizes and desktop with 5 players, and the tightest sizes with 4, none off screen or over a rank corner), and reviewed by four reviewers with a skeptic each: four small problems, all fixed. Game page JS unchanged at 53.1 of 55 KB; TauntLayer 6.4 KB. Not checked on a real phone or in Firefox. After the release the owner uploads the cats' photos on /admin, on each site.
+
 - **S: cat photos.** An admin uploads them on /admin (with a JSON endpoint) into the existing photo storage, so they stay out of the public repo, and the "cats never have photos" checks (see [Code pointers](#code-pointers)) are lifted. A cat without a photo keeps its 🐱. The owner uploads the photos on the dev site and on the real site, since each has its own database.
 - **S: cat personalities, the plumbing.** One server-only table keyed by username (`bot-1` to `bot-7`), not display name, with today's behaviour as every cat's default. Once the owner has described each cat, only that table changes: its own taunts and its own chattiness, building on Phase 4's light chatter. Never how a cat plays its cards, which would shift season stats. Ground rule 7 still holds: face-up moments only.
 - **S: the poker-style throw.** Thrown taunts get a fuller flight with today's emoji: a lob with a spin, a squash on the target's avatar, a moment stuck there, then a slide and a fade. How taunts work (the list, the cooldown, waiting out big moments) stays as Phase 4 built it. A cat's answer to a hit waits for the impact.
 - **Then: each cat's character,** as data, from the owner's descriptions.
 
 **Release 5b: restaurant mode, without the art (no migration)**
+
+**Status (2026-11-28): on the dev site**, waiting for the owner's go-ahead to release. Checked in the browser: the diner table and the check at desktop and phone sizes, the tent card at 360px with a 32-character name, and /dev/phones at all eight sizes with “Check, please” showing. Reviewed by four reviewers with a skeptic each: two small problems fixed (the check could replace the plain table a moment after a page load opened it; the checklist promised a side order on every check). Game page JS 53.5 of 55 KB, CSS 13.0 of 14 KB; the check (3.4 KB) and the tent card (1.1 KB) load only at a restaurant table. After the release the season game's host switches Restaurant mode on in Room settings.
 
 The no-art parts of [Restaurant mode](#restaurant-mode):
 
@@ -612,7 +616,7 @@ Function and component names rather than line numbers, because those move.
 - **Cat photos:** since 5a, a site admin sets them on /admin (the Cats section, which reuses AvatarEditor with its `api`, `returnTo` and `isBot` props) or through `GET /api/admin/cats` and `POST`/`DELETE /api/admin/cats/:username/avatar`. Cats are found by username with `is_bot = 1` (`listCats` and `findCat` in auth.ts), so a person's photo can't be touched that way. Both photo routes share `readAvatarUpload` (avatars.ts) and `readCapped` (http.ts). A cat without a photo shows 🐱, which also sits under every cat's photo in case it fails to load.
 - **Cat personalities:** `CATS` in src/lib/server/cats.ts, keyed by username, with `withTraits` laying each cat's differences over `DEFAULT_CAT` (the Phase 4a cat). Only chatter.ts reads it, through `personalityOf`; never import it from browser code. Tests pin a personality through `__heartsChatter.cats`, since cats are seated at random.
 - **Throws:** `FLIGHTS` in src/lib/taunt-client.ts times each throw (flight, stick, slide off) and `lob()` draws its path. chatter.ts times a cat's answer to a hit from `THROW_LANDS_MS`, so change the two together.
-- **Restaurant mode:** the table is cream paper, not green felt (`--felt-bg` in global.css).
+- **Restaurant mode:** since 5b, the `restaurant` setting (rules.ts, read from forms with the `lookForm` marker). Its look is the `diner` class on Table.svelte's `.arena`, which sets the felt tokens (`--felt-bg`, `--felt-shadow`, `--felt-ink`, `--felt-strong` and `--felt-arrow`) for that table only, so a later personal theme must not reach inside it. The check is `receiptLines` and `orderUp` in src/lib/restaurant.ts with the lazy HandReceipt.svelte inside HandResult; the tent card is the lazy TentCard.svelte in Lobby.svelte; the final-hand words are in src/lib/diner.ts. The art pass hangs decor inside `.felt`, before `.fx`, under every game layer. The default table is cream paper (`--felt-bg` in global.css).
 - **Landing page:** signed-in users go straight to /games (the redirect at the top of src/pages/index.astro).
 - **Display names:** every new piece of UI that shows a name (bubbles, chat, open tables, the inspector) must cope with a 32-character name at every phone size in [ground rule 8](#ground-rules). Cut short with "…" is fine; overflowing or overlapping never is.
 

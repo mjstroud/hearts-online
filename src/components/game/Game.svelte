@@ -347,13 +347,23 @@
   let resultWaiting = $state(false);
   $effect(() => {
     if (!resultWaiting || chatTyping) return;
+    let gone = false;
     const show = () => {
+      if (gone) return;
       resultWaiting = false;
       resultOpen = true;
     };
-    if (!chatOpen) return show();
-    const t = setTimeout(show, 400);
-    return () => clearTimeout(t);
+    // At a restaurant table the check takes the score table's place. On a page load its code may still be on
+    // its way, so wait for it (briefly), or the result opens as the plain table and then jumps.
+    const ready = untrack(() => view.settings.restaurant)
+      ? Promise.race([loadReceipt().catch(() => {}), new Promise((r) => setTimeout(r, 1500))])
+      : null;
+    const open = () => (ready ? ready.then(show) : show());
+    const t = chatOpen ? setTimeout(open, 400) : (open(), undefined);
+    return () => {
+      gone = true;
+      clearTimeout(t);
+    };
   });
 
   // The tap that skips does nothing else, so it can't also pick a card or land on the result's backdrop.
