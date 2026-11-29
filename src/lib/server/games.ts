@@ -31,6 +31,7 @@ import { summarizeHand, tableViewFor } from '../engine/view';
 import type { DevSettings, DevView, GameAction, GameListItem, GameMode, GameStatus, GameView } from '../types';
 import { avatarSrc } from '../avatars';
 import { GAME_NAME_MAX, clipToLength } from '../names';
+import { isBirthday } from './birthday';
 import { catsReact, clearCatReaction } from './chatter';
 import { now, sql, transaction } from './db';
 import { type Subscriber, onlineUsers, sendTo, subscribers } from './hub';
@@ -492,6 +493,7 @@ export function buildView(
       online: p.isBot || online.has(p.userId),
       autopilot: active && !p.isBot && !!state?.autopilot?.[p.seat],
       avatar: playerAvatar(p),
+      ...(isBirthday(p.username) && { birthday: true as const }),
     })),
     me: { userId, seat, isOwner },
     table: state && game.status === 'active' ? tableViewFor(state, seat, game.settings) : null,
