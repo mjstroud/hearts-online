@@ -76,11 +76,12 @@
     0 10px 20px -10px rgb(0 0 0 / 0.6);
   --card-lift-shadow: 0 18px 28px -12px rgb(0 0 0 / 0.6);
   --card-dim: rgb(15 14 13 / 0.55);
-  /* Backs: cream stock with a quarter circle of each suit colour in the corners. */
+  /* Backs: cream stock with a quarter circle of each suit colour in the corners (themes recolour them). */
+  --back-bg: #22201e;
   --back-panel:
-    radial-gradient(circle at 0 0, #e5383b 0 26cqi, transparent 26.5cqi), radial-gradient(circle at 100% 0, #2f6fdf 0 26cqi, transparent 26.5cqi),
-    radial-gradient(circle at 0 100%, #ffc531 0 26cqi, transparent 26.5cqi),
-    radial-gradient(circle at 100% 100%, #1f9d55 0 26cqi, transparent 26.5cqi), #22201e;
+    radial-gradient(circle at 0 0, var(--card-red) 0 26cqi, transparent 26.5cqi), radial-gradient(circle at 100% 0, var(--four-d) 0 26cqi, transparent 26.5cqi),
+    radial-gradient(circle at 0 100%, var(--gold) 0 26cqi, transparent 26.5cqi),
+    radial-gradient(circle at 100% 100%, var(--four-c) 0 26cqi, transparent 26.5cqi), var(--back-bg);
   /* The +13 / −10 value tags on the Queen of Spades and Jack of Diamonds. */
   --tag-bg: #fff;
   --tag-ink: #1d1b19;

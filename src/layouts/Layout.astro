@@ -7,6 +7,7 @@ import Avatar from '../components/Avatar.astro';
 import { avatarSrc } from '../lib/avatars';
 import { isAdmin } from '../lib/server/auth';
 import { isDevSite } from '../lib/server/env';
+import { themeColor, themeStyle } from '../lib/themes';
 import { DECK_COOKIE, SITE_NAME } from '../lib/ui';
 
 interface Props {
@@ -32,15 +33,19 @@ const nav = user
 const active = (href: string) => path === href || path.startsWith(href + '/');
 // Card colour preference lives in a cookie so the server renders the right deck (no flash).
 const deck = Astro.cookies.get(DECK_COOKIE)?.value === 'four' ? 'four' : 'two';
+// Your own colours, if you've chosen some: written on <html> (an authored <style> would lose to global.css,
+// which loads after it), so the page never flashes Color Block first. Nothing at all without a theme.
+const theme = user?.theme ?? null;
+const style = themeStyle(theme) || undefined;
 ---
 
 <!doctype html>
-<html lang="en" data-deck={deck}>
+<html lang="en" data-deck={deck} style={style}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="description" content={description} />
-    <meta name="theme-color" content="#0f0e0d" />
+    <meta name="theme-color" content={themeColor(theme)} />
     {/* Home-screen app. iPhones prefer the two Apple tags to the manifest for the icon and name. */}
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
