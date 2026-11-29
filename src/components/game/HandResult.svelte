@@ -1,3 +1,10 @@
+<script module lang="ts">
+  type ReceiptModule = typeof import('./HandReceipt.svelte');
+  let receipt: Promise<ReceiptModule> | undefined;
+  /** Restaurant mode's check. Game.svelte starts loading it once the table is a restaurant, so it's here by the hand's end. */
+  export const loadReceipt = () => (receipt ??= import('./HandReceipt.svelte'));
+</script>
+
 <script lang="ts">
   import { onMount } from 'svelte';
   import { cardsPerPlayer } from '../../lib/engine/rules';
@@ -15,8 +22,14 @@
     summary: HandSummary;
     players: PlayerView[];
     onclose: () => void;
+    /** Restaurant mode: the scores come as a diner check. */
+    diner?: boolean;
+    /** Your seat (null for none), for your own check. */
+    me?: number | null;
+    /** The table's name, for the top of the check. */
+    table?: string;
   }
-  let { gameId, summary, players, onclose }: Props = $props();
+  let { gameId, summary, players, onclose, diner = false, me = null, table }: Props = $props();
 
   // Who played the hand: after the host removes someone, their hands stay theirs (the server says so).
   const name = (seat: number) => summary.names?.[seat] ?? players[seat]?.name ?? `Seat ${seat + 1}`;
@@ -28,6 +41,13 @@
   // The trick review (its code and its data) loads only when asked. It remembers which hand it was
   // opened for, so a newer hand closes it but a live update (someone passing) doesn't.
   let reviewing = $state<number | null>(null);
+
+  // The check replaces the score table. Until its code is here, or if it can't load (an old tab after
+  // a deploy), the usual table shows.
+  let Receipt = $state.raw<ReceiptModule['default'] | null>(null);
+  $effect(() => {
+    if (diner) loadReceipt().then((m) => (Receipt = m.default), () => {});
+  });
 
   let dialog: HTMLDivElement;
   onMount(() => {
@@ -65,38 +85,42 @@
     </div>
   {/if}
 
-  <div class="table-wrap">
-    <table class="data">
-      <thead>
-        <tr><th>Player</th><th>♥</th><th>Q♠</th>{#if summary.jackScored}<th>J♦</th>{/if}<th>Tricks</th><th>Hand</th><th>Total</th></tr>
-      </thead>
-      <tbody>
-        {#each players as p}
-          {@const nm = name(p.seat)}
-          <tr class:best={summary.scores[p.seat] === best}>
-            <td>
-              <span class="who">
-                <!-- Someone removed since keeps their initials, not the face of whoever sits there now. -->
-                {#if nm === p.name}
-                  <Avatar name={p.name} seed={p.username} isBot={p.isBot} src={p.avatar} size={24} />
-                {:else}
-                  <Avatar name={nm} seed={nm} size={24} />
-                {/if}
-                <span class="nm" title={nm}>{nm}</span>
-                {#if summary.cribWinner === p.seat}<span class="badge" title="Won the crib">Crib</span>{/if}
-              </span>
-            </td>
-            <td>{summary.hearts[p.seat] || '·'}</td>
-            <td>{summary.queen === p.seat ? '13' : '·'}</td>
-            {#if summary.jackScored}<td class="good">{summary.jack === p.seat ? '−10' : '·'}</td>{/if}
-            <td>{summary.tricksWon[p.seat]}</td>
-            <td><strong class:up={summary.scores[p.seat] > 0} class:down={summary.scores[p.seat] < 0}>{signed(summary.scores[p.seat])}</strong></td>
-            <td><strong>{p.score}</strong></td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  </div>
+  {#if diner && Receipt}
+    <Receipt {gameId} {summary} {players} {names} {me} {table} />
+  {:else}
+    <div class="table-wrap">
+      <table class="data">
+        <thead>
+          <tr><th>Player</th><th>♥</th><th>Q♠</th>{#if summary.jackScored}<th>J♦</th>{/if}<th>Tricks</th><th>Hand</th><th>Total</th></tr>
+        </thead>
+        <tbody>
+          {#each players as p}
+            {@const nm = name(p.seat)}
+            <tr class:best={summary.scores[p.seat] === best}>
+              <td>
+                <span class="who">
+                  <!-- Someone removed since keeps their initials, not the face of whoever sits there now. -->
+                  {#if nm === p.name}
+                    <Avatar name={p.name} seed={p.username} isBot={p.isBot} src={p.avatar} size={24} />
+                  {:else}
+                    <Avatar name={nm} seed={nm} size={24} />
+                  {/if}
+                  <span class="nm" title={nm}>{nm}</span>
+                  {#if summary.cribWinner === p.seat}<span class="badge" title="Won the crib">Crib</span>{/if}
+                </span>
+              </td>
+              <td>{summary.hearts[p.seat] || '·'}</td>
+              <td>{summary.queen === p.seat ? '13' : '·'}</td>
+              {#if summary.jackScored}<td class="good">{summary.jack === p.seat ? '−10' : '·'}</td>{/if}
+              <td>{summary.tricksWon[p.seat]}</td>
+              <td><strong class:up={summary.scores[p.seat] > 0} class:down={summary.scores[p.seat] < 0}>{signed(summary.scores[p.seat])}</strong></td>
+              <td><strong>{p.score}</strong></td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  {/if}
 
   {#if playedOut}<p class="faint small">{playedOut}</p>{/if}
 

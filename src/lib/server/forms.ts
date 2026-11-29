@@ -18,5 +18,7 @@ export function settingsFromForm(form: Record<string, string>): Partial<Record<k
     out.autoPlayLast = form.autoPlayLast === 'on';
     out.autoFinish = form.autoFinish === 'on';
   }
+  // And restaurant mode, the one switch that only changes how the table looks.
+  if (form.lookForm) out.restaurant = form.restaurant === 'on';
   return out;
 }
