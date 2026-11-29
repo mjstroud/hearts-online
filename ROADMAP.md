@@ -342,6 +342,10 @@ Planned 2026-11-26 after a read of the code it touches (see [Phase 4 code pointe
   - While the chat sheet is open, the result waits until it's closed.
 - **XS: the privacy page** gets a line about chat, kept 24 hours. The terms already cover chat, so the terms version stays the same and nobody is asked to accept again. The terms' line about removing offensive content is a right the site keeps; Phase 4 builds no tool for it.
 
+### Birthday mode (2026-11-28, urgent)
+
+Live as `release-2026-11-28.3` (main f191769, Fly release v21), shipped as an urgent fix off `main` at the owner's request, with no migration. The account named in the `BIRTHDAY_USERNAME` Fly setting wears a party hat on its avatar at the table until `BIRTHDAY_UNTIL` (ms since 1970), and a table with a birthday opens with one burst of confetti and a “Happy birthday” banner (src/lib/server/birthday.ts, `birthday` on PlayerView, the hat in Table.svelte, the lazy Birthday.svelte). The settings live on the server, never in this public repo, so nobody's birthday is written down. It switches itself off at the end time; for another birthday, set the two settings again (`fly secrets set ... --stage` and a deploy, or without `--stage` to restart at once). Checked on a production build locally at desktop and phone size; not on a real phone.
+
 ### Phase 5: Personality
 
 Started 2026-11-28 after a read of the code it touches. The owner hasn't designed the graphics yet, so everything that needs new drawings moved to the [art pass](#art-pass-when-the-owners-designs-are-ready), and Phase 5 builds the rest in three releases (see [Decisions](#decisions), 24–28).
