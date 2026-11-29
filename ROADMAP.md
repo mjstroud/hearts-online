@@ -1,6 +1,6 @@
 # Roadmap
 
-Updated 2026-11-28, checked against the code and the git history. Phases 1 to 3 are live, and so is the [phone pass](#phone-pass-before-phase-4) (`release-2026-11-27.1`, polished in `.2`). Phase 4 was planned on 2026-11-26 after a read of the code it touches, and its [code pointers](#phase-4-code-pointers) cover the sideways layout. Every open question is answered (see [Decisions](#decisions)). Phase 4 is live: 4a (taunts) as `release-2026-11-27.4` and 4b (chat, migration v9) as `release-2026-11-28.1`, with back closing the chat added in `.2` (see [Phase 4](#phase-4-talk-and-tease)). Neither needed a budget rise. Phase 5 (personality) started on 2026-11-28 without new graphics: 5a and 5b are live as `release-2026-11-28.4`, and 5c (themes) is being built. The graphics moved to an [art pass](#art-pass-when-the-owners-designs-are-ready) once the owner has designed them.
+Updated 2026-11-28, checked against the code and the git history. Phases 1 to 3 are live, and so is the [phone pass](#phone-pass-before-phase-4) (`release-2026-11-27.1`, polished in `.2`). Phase 4 was planned on 2026-11-26 after a read of the code it touches, and its [code pointers](#phase-4-code-pointers) cover the sideways layout. Every open question is answered (see [Decisions](#decisions)). Phase 4 is live: 4a (taunts) as `release-2026-11-27.4` and 4b (chat, migration v9) as `release-2026-11-28.1`, with back closing the chat added in `.2` (see [Phase 4](#phase-4-talk-and-tease)). Neither needed a budget rise. Phase 5 (personality) started on 2026-11-28 without new graphics: 5a and 5b are live as `release-2026-11-28.4`, and 5c (your colours, migration v10) as `release-2026-11-28.5`. The graphics moved to an [art pass](#art-pass-when-the-owners-designs-are-ready) once the owner has designed them.
 
 Sizes are in Claude Code working sessions:
 
@@ -376,7 +376,7 @@ The tabletop, glass rings, props, napkin scoreboard and cat waiter wait for the 
 
 **Release 5c: the theme builder (migration v10; take a volume snapshot first)**
 
-**Status (2026-11-28): on the dev site**, waiting for the owner's go-ahead and a volume snapshot of the real site (migration v10). What was built, with Claude's calls the owner may revisit:
+**Status (2026-11-28): live** as `release-2026-11-28.5` (main 6a5b735, Fly release v23), at the owner's go-ahead, after the real site had been quiet for over an hour. The volume snapshot taken just before is `vs_G0RpGvV7YmJUalDoL2PzwZ`. Migration v10 ran on the real database with nothing lost (4 games, 39 hands, 12 users, integrity ok). What was built, with Claude's calls the owner may revisit:
 
 - **Nine colours** (src/lib/themes.ts): the table, the seat plates, the card backs, the card numbers and symbols, each suit (the 4-colour deck's diamonds and clubs too) and the page background. Accents (gold, mint, the red buttons) stay fixed: about 20 files hard-code them. Writing on the table turns dark or light by itself. The page stays dark. The counter, and the action bar and chips on a sideways phone, keep their dark box.
 - **Checks:** saving is refused when card numbers fall under 3:1 on any suit, names or this hand's points on the plates are hard to read, no writing reads well on the table, or the page is lighter than the site's text allows. Suits that look alike only get a warning. Color Block passes its own checks.
@@ -560,7 +560,7 @@ Ideas worth keeping that aren't planned:
 
 ## Rollout
 
-- **Try everything on the dev site first** (dev.shootthesun.com, deployed from the `dev` branch), then release `dev` to `main` between play sessions. Take a Fly volume snapshot of the real site before each migration: v7 (terms acceptance, done), v8 (removed players, done), v9 (chat, Phase 4b, done), then later ones for themes, email sign-in and public lobbies.
+- **Try everything on the dev site first** (dev.shootthesun.com, deployed from the `dev` branch), then release `dev` to `main` between play sessions. Take a Fly volume snapshot of the real site before each migration: v7 (terms acceptance, done), v8 (removed players, done), v9 (chat, Phase 4b, done), v10 (themes, Phase 5c, done), then later ones for email sign-in and public lobbies.
 - **The dev site is the https test bed** for service workers, home-screen installs and push on real phones.
 - **Real-iPhone loop:** run `npm run dev -- --host`, then open the PC's network address on an iPhone on the same Wi-Fi. Sign-in works over plain http there. Service workers, home-screen installs and push need https, so test those on the dev site (dev.shootthesun.com).
 - **The GitHub repo is public.** Cat photos go in the database, not the repo.
