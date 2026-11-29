@@ -58,6 +58,8 @@ describe('the CSS', () => {
 
   it('writes only the colours a theme changes, and never the suit tokens the 4-colour deck switches', () => {
     expect(themeStyle(theme({ red: '#c1121f' }))).toBe('--card-red:#c1121f');
+    // The plates only: the counter and the sideways action bar keep their dark box.
+    expect(themeStyle(theme({ plaque: '#2a1a40' }))).toBe('--plaque-bg:#2a1a40');
     const style = themeStyle(EVERYTHING);
     expect(style).not.toContain('--suit-');
     const names = style.split(';').map((d) => d.split(':')[0]);
@@ -95,11 +97,17 @@ describe('the checks', () => {
   it('refuses seat plates whose names would be hard to read', () => {
     expect(checkTheme(theme({ plaque: '#9a9a9a' })).errors[0].keys).toEqual(['plaque']);
     expect(checkTheme(theme({ plaque: '#2a1a40' })).errors).toEqual([]);
+    // Names read fine on a mid blue, but the points taken this hand (pink and mint) wouldn't.
+    expect(checkTheme(theme({ plaque: '#3a64c4' })).errors.map((e) => e.message)).toEqual([
+      'The points on the seat plates are hard to read: try a darker colour.',
+    ]);
   });
 
   it('refuses a table no writing reads well on, and a page too light for the site’s text', () => {
     expect(checkTheme(theme({ felt: '#808080' })).errors[0].keys).toEqual(['felt']);
     expect(checkTheme(theme({ page: '#2a2a2a' })).errors[0].keys).toEqual(['page']);
+    // Light pages too: contrast works both ways, and the site's text is light.
+    for (const page of ['#ffffff', '#f6f3ee', '#f0e6d2', '#dddddd']) expect(checkTheme(theme({ page })).errors[0].keys).toEqual(['page']);
     expect(checkTheme(theme({ page: '#161616' })).errors).toEqual([]);
   });
 

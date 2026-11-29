@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import {
     DEFAULT_COLORS,
     THEME_KEYS,
@@ -69,13 +69,16 @@
 
   // The whole page shows the picked colours. They go on <html>, as the server writes a saved theme, because
   // the suit colours are worked out there: set on anything smaller, the cards wouldn't change.
+  // A refused page colour stays in its own swatch only: worn by the whole page, it would hide its own error.
   $effect(() => {
     if (!live) return;
-    const style = dirty ? themeStyle(theme) : savedStyle;
+    const pageBad = problems.errors.some((p) => p.keys.includes('page'));
+    const shown = pageBad ? read({ ...colors, page: saved.page }) : theme;
+    const style = dirty ? themeStyle(shown) : savedStyle;
     const html = document.documentElement;
     if (style) html.setAttribute('style', style);
     else html.removeAttribute('style');
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dirty ? themeColor(theme) : savedBar);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dirty ? themeColor(shown) : savedBar);
   });
 
   onMount(() => {
@@ -161,17 +164,23 @@
   }
 
   /** Back to what's saved, page and pickers both. */
-  function undo() {
+  // The button pressed goes away with the change, so keyboard and screen-reader focus moves to Save.
+  let saveButton = $state<HTMLButtonElement>();
+  async function undo() {
     colors = { ...saved };
     changed();
+    await tick();
+    saveButton?.focus();
   }
 
   /** The colours from before a reset, back in the pickers to save again. */
-  function putBack() {
+  async function putBack() {
     if (!beforeReset) return;
     colors = { ...beforeReset };
     beforeReset = null;
     say({ ok: true, text: 'Your colours are back. Save to keep them.' });
+    await tick();
+    saveButton?.focus();
   }
 </script>
 
@@ -209,7 +218,7 @@
   {/if}
   <div class="row">
     <!-- Disabled only once this has loaded: without JavaScript the server does the checking. -->
-    <button class="btn btn-primary" type="submit" name="intent" value="save" disabled={live && (!!busy || blocked)}>
+    <button class="btn btn-primary" type="submit" name="intent" value="save" disabled={live && (!!busy || blocked)} bind:this={saveButton}>
       {busy === 'save' ? 'Saving…' : 'Save'}
     </button>
     {#if live && dirty}
@@ -219,15 +228,23 @@
       {busy === 'reset' ? 'Going back…' : 'Back to Color Block'}
     </button>
   </div>
-  {#if status}
-    <p class={status.ok ? 'alert ok' : 'alert'} role={status.ok ? 'status' : 'alert'}>
-      {status.text}
-      {#if beforeReset}<button class="link" type="button" onclick={putBack}>Undo</button>{/if}
-    </p>
-  {/if}
+  <!-- Always here, so screen readers announce what goes in it (a live region added with its news often isn't). -->
+  <div class="say" role="status">
+    {#if status?.ok}
+      <p class="alert ok">
+        {status.text}
+        {#if beforeReset}<button class="link" type="button" onclick={putBack}>Undo</button>{/if}
+      </p>
+    {/if}
+  </div>
+  {#if status && !status.ok}<p class="alert" role="alert">{status.text}</p>{/if}
 </form>
 
 <style>
+  /* No room taken while there's nothing to say (the form is a .stack, which spaces its children). */
+  .say:empty {
+    margin-top: calc(-1 * var(--gap, 16px));
+  }
   .group {
     display: flex;
     flex-direction: column;

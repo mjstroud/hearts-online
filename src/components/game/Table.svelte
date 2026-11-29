@@ -1505,7 +1505,8 @@
     width: 17px;
     height: 17px;
     border-radius: 50%;
-    background: #fff;
+    /* The card ink (white for Color Block): its suit stays as readable as on the cards, whatever someone's colours. */
+    background: var(--card-ink);
     font-size: 11px;
     line-height: 17px;
     text-align: center;

@@ -138,7 +138,8 @@ function distance(a: string, b: string): number {
 // ----- The fixed colours a theme has to stay readable against (global.css)
 
 const TEXT = '#f6f3ee';
-const GOLD = '#ffc531';
+/** The points each seat took this hand, on its plate (the lighter of the two is --mint). */
+const HEART_INK = '#ff98a4';
 const FAINT = '#77716a';
 /** Text on the table: dark on a light table, light on a dark one. Each is [the felt ink, its colour at full strength, its opacity]. */
 const FELT_INKS = {
@@ -193,11 +194,13 @@ export function checkTheme(theme: Theme | null): { errors: ThemeProblem[]; warni
   }
   const onPlate = contrast(TEXT, c.plaque);
   if (onPlate < 4.5) errors.push({ keys: ['plaque'], message: `Names on the seat plates are hard to read (${round(onPlate)}:1; they need 4.5:1).` });
-  else if (contrast(GOLD, c.plaque) < 3) errors.push({ keys: ['plaque'], message: 'The gold name of whoever’s turn it is gets lost on the seat plates.' });
+  // The points taken this hand sit on the plates too; whoever's turn it is shows in gold, which a plate that
+  // passes both checks always carries.
+  else if (contrast(HEART_INK, c.plaque) < 3) errors.push({ keys: ['plaque'], message: 'The points on the seat plates are hard to read: try a darker colour.' });
   const ink = feltInk(c.felt);
   if (ink.ratio < 4.5) errors.push({ keys: ['felt'], message: `Writing on the table is hard to read in any colour (${round(ink.ratio)}:1; it needs 4.5:1). Try a lighter or darker table.` });
-  const faint = contrast(FAINT, c.page);
-  if (faint < 3.5) errors.push({ keys: ['page'], message: 'The page background is too light: the site’s text is made for a dark page.' });
+  // Darker than the faintest text, and far enough below it: contrast() alone can't tell a white page from a dark one.
+  if (luminance(c.page) >= luminance(FAINT) || contrast(FAINT, c.page) < 3.5) errors.push({ keys: ['page'], message: 'The page background is too light: the site’s text is made for a dark page.' });
   const pairs: [ThemeKey, ThemeKey][] = [['red', 'black'], ['red', 'fourD'], ['red', 'fourC'], ['black', 'fourD'], ['black', 'fourC'], ['fourD', 'fourC']];
   for (const [a, b] of pairs) {
     if (distance(c[a], c[b]) < 20) warnings.push({ keys: [a, b], message: `${THEME_LABELS[a]} and ${THEME_LABELS[b].toLowerCase()} look alike.` });
@@ -227,8 +230,9 @@ export function themeStyle(theme: Theme | null): string {
     set('felt-strong', ink.strong);
   }
   if (c.plaque) {
+    // Only the plates: the counter, and the action bar and chips on a sideways phone, keep their dark
+    // box, since grey and coloured text sits on it.
     set('plaque-bg', c.plaque);
-    set('counter-bg', c.plaque);
   }
   if (c.back) set('back-bg', c.back);
   if (c.cardInk) set('card-ink', c.cardInk);
