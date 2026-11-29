@@ -90,6 +90,10 @@ if (Astro.request.method === 'POST') {
           <PlayingCard card="TC" width={64} />
         </div>
         <p class="hint">Saved on this device.</p>
+        <p class="row small" style="--gap: 10px">
+          <span>Colours: <span class="muted">{user.theme ? 'your own' : 'Color Block'}</span></span>
+          <a href="/account/theme">Change</a>
+        </p>
       </section>
 
       <form method="post" class="panel panel-pad stack">
