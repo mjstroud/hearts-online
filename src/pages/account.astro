@@ -96,6 +96,12 @@ if (Astro.request.method === 'POST') {
         </p>
       </section>
 
+      <section class="panel panel-pad stack">
+        <h2 class="panel-title">Your colours</h2>
+        <p class="muted small">Pick your own colours for the table, the cards and the page. Only you see them.</p>
+        <div><a class="btn" href="/account/theme">{user.theme ? 'Change your colours' : 'Choose colours'}</a></div>
+      </section>
+
       <form method="post" class="panel panel-pad stack">
         <input type="hidden" name="intent" value="password" />
         <h2 class="panel-title">Change password</h2>
