@@ -26,6 +26,8 @@ export interface PlayerView {
   autopilot: boolean;
   /** Profile photo URL (from avatarSrc), or null for initials. Always null for the cats. */
   avatar: string | null;
+  /** It's their birthday (birthday.ts): a party hat at the table. Left out on every other day. */
+  birthday?: true;
 }
 
 /** Everything about the hand, revealed to the owner of a playtest table. */

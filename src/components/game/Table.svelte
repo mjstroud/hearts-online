@@ -104,6 +104,13 @@
     chatFeed = [],
   }: Props = $props();
 
+  // Birthday mode (birthday.ts): its confetti and banner load only at a table where someone has a birthday.
+  let Party = $state.raw<(typeof import('./Birthday.svelte'))['default'] | null>(null);
+  const birthday = $derived(view.players.find((p) => p.birthday) ?? null);
+  $effect(() => {
+    if (birthday && !Party) import('./Birthday.svelte').then((m) => (Party = m.default), () => {});
+  });
+
   type Pos = 'bottom' | 'left' | 'top' | 'right' | 'top-left' | 'top-right';
   const POS4: Pos[] = ['bottom', 'left', 'top', 'right'];
   const POS5: Pos[] = ['bottom', 'left', 'top-left', 'top-right', 'right'];
@@ -769,6 +776,22 @@
               {#if fading?.seat === p.seat}{#key fading}<WatchGlow kind={fading.kind} level={fading.level} out />{/key}{/if}
               {#if glow?.seat === p.seat}{#key glow.kind}<WatchGlow kind={glow.kind} level={glow.level} ignite={glow.ignite} flare={glow.flare} />{/key}{/if}
               <Avatar name={p.name} seed={p.username} isBot={p.isBot} src={p.avatar} size="var(--av)" />
+              {#if p.birthday}
+                <svg class="hat" viewBox="0 0 24 30" aria-hidden="true"
+                  ><path d="M12 4 21 27q-9 3-18 0z" fill="#ff4f8b" stroke="#1d1b19" stroke-width=".8" /><circle cx="10" cy="15" r="1.6" fill="#ffd23f" /><circle
+                    cx="14.6"
+                    cy="20.5"
+                    r="1.6"
+                    fill="#4aa3ff"
+                  /><circle cx="9" cy="23.5" r="1.6" fill="#2fd08a" /><circle cx="13.4" cy="10.5" r="1.3" fill="#fff" /><path
+                    d="M3.5 27q8.5 2.8 17 0"
+                    stroke="#ffd23f"
+                    stroke-width="2.2"
+                    fill="none"
+                    stroke-linecap="round"
+                  /><circle cx="12" cy="4" r="3" fill="#ffd23f" stroke="#1d1b19" stroke-width=".8" /></svg
+                >
+              {/if}
               {#if !p.isBot}<span class="presence" class:on={p.online}></span>{/if}
               {#if led && led.seat === p.seat}
                 {@const s = suitOf(led.card)}
@@ -801,6 +824,8 @@
           </div>
         </div>
       {/each}
+
+      {#if Party && birthday}<Party name={birthday.name} />{/if}
 
       <!-- Bubbles and throws over the seats and the message, and the tray where the inspector opens. -->
       {#if Taunts && canTaunt && sendTaunt}
@@ -1487,6 +1512,18 @@
     flex: none;
     border-radius: 50%;
     padding: 2px;
+  }
+
+  /* Birthday mode's party hat, perched at a tilt on the avatar. */
+  .hat {
+    position: absolute;
+    z-index: 1;
+    left: 50%;
+    bottom: 64%;
+    width: calc(var(--av) * 0.62);
+    transform: translateX(-28%) rotate(18deg);
+    transform-origin: 50% 100%;
+    pointer-events: none;
   }
 
   /* A taunt target during play (the focus ring is the site's own, round with the avatar). */
