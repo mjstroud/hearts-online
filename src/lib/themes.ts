@@ -84,7 +84,7 @@ export function readThemeInput(input: unknown): { theme: Theme | null } | { erro
   const kept: ThemeColors = {};
   for (const [key, value] of Object.entries(colors)) {
     if (!isKey(key)) return { error: 'Invalid request.' };
-    if (typeof value !== 'string' || !HEX.test(value)) return { error: `${THEME_LABELS[key]} needs a colour like #1d1b19.` };
+    if (typeof value !== 'string' || !HEX.test(value)) return { error: `${THEME_LABELS[key]}: pick a colour like #1d1b19.` };
     kept[key] = value;
   }
   return { theme: tidy(kept) };

@@ -66,7 +66,7 @@ describe('saving without JavaScript', () => {
   it('refuses anything that isn’t a colour, rather than dropping it', () => {
     const user = addUser();
     const res = submitThemeForm(user, { intent: 'save', red: 'url(x)' });
-    expect(res).toEqual({ error: 'Hearts and diamonds needs a colour like #1d1b19.', status: 400, colors: DEFAULT_COLORS });
+    expect(res).toEqual({ error: 'Hearts and diamonds: pick a colour like #1d1b19.', status: 400, colors: DEFAULT_COLORS });
     expect(stored(user.id)).toBeNull();
   });
 

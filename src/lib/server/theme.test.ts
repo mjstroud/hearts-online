@@ -131,14 +131,14 @@ describe('PUT /api/account/theme', () => {
     const before = themeColumn(user);
     const refusals: [unknown, string][] = [
       [{ colors: { nope: '#123456' } }, 'Invalid request.'],
-      [{ colors: { red: 'red' } }, 'Hearts and diamonds needs a colour like #1d1b19.'],
-      [{ colors: { red: '#fff' } }, 'Hearts and diamonds needs a colour like #1d1b19.'],
-      [{ colors: { red: 0xc1121f } }, 'Hearts and diamonds needs a colour like #1d1b19.'],
+      [{ colors: { red: 'red' } }, 'Hearts and diamonds: pick a colour like #1d1b19.'],
+      [{ colors: { red: '#fff' } }, 'Hearts and diamonds: pick a colour like #1d1b19.'],
+      [{ colors: { red: 0xc1121f } }, 'Hearts and diamonds: pick a colour like #1d1b19.'],
       // Anything that could close the style attribute's declaration and start another.
-      [{ colors: { felt: '#123456;}' } }, 'Table needs a colour like #1d1b19.'],
-      [{ colors: { page: 'red;background:url(x)' } }, 'Page background needs a colour like #1d1b19.'],
-      [{ colors: { back: '#0b3d91', plaque: '#2a1a40;background:url(//example.com/x)' } }, 'Seat plates needs a colour like #1d1b19.'],
-      [{ colors: { cardInk: '#ffffff" onload="x' } }, 'Card numbers and symbols needs a colour like #1d1b19.'],
+      [{ colors: { felt: '#123456;}' } }, 'Table: pick a colour like #1d1b19.'],
+      [{ colors: { page: 'red;background:url(x)' } }, 'Page background: pick a colour like #1d1b19.'],
+      [{ colors: { back: '#0b3d91', plaque: '#2a1a40;background:url(//example.com/x)' } }, 'Seat plates: pick a colour like #1d1b19.'],
+      [{ colors: { cardInk: '#ffffff" onload="x' } }, 'Card numbers and symbols: pick a colour like #1d1b19.'],
       [{ colors: [] }, 'Invalid request.'],
       [{ colours: { red: '#c1121f' } }, 'Invalid request.'],
       [[], 'Invalid request.'],

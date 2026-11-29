@@ -38,7 +38,7 @@ describe('saving a theme', () => {
       expect(readThemeInput(input)).toEqual({ error: 'Invalid request.' });
     }
     for (const bad of ['red', '#fff', '#12345g', '#123456;}', ' #123456', '#1234567', 123456, null]) {
-      expect(readThemeInput({ colors: { red: bad } })).toEqual({ error: 'Hearts and diamonds needs a colour like #1d1b19.' });
+      expect(readThemeInput({ colors: { red: bad } })).toEqual({ error: 'Hearts and diamonds: pick a colour like #1d1b19.' });
     }
   });
 

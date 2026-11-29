@@ -25,7 +25,8 @@
     /** Your saved colours, with Color Block's wherever you haven't changed one. */
     saved: Colors;
   }
-  let props: Props = $props();
+  // Named, not a props object: that would pull a helper into the Svelte code every page shares, the game's too.
+  const { colors: startColors, saved: startSaved }: Props = $props();
 
   const API = '/api/account/theme';
   const GROUPS: { title: string; keys: ThemeKey[] }[] = [
@@ -38,9 +39,9 @@
 
   const uid = $props.id();
   // svelte-ignore state_referenced_locally
-  let colors = $state<Colors>({ ...props.colors });
+  let colors = $state<Colors>({ ...startColors });
   // svelte-ignore state_referenced_locally
-  let saved = $state<Colors>({ ...props.saved });
+  let saved = $state<Colors>({ ...startSaved });
   /** What <html> wore for the saved colours: the page's own attribute until the first save. */
   let savedStyle = $state<string | null>(null);
   let savedBar = $state('');
@@ -50,10 +51,11 @@
   let busy = $state<'save' | 'reset' | null>(null);
   let status = $state<{ ok: boolean; text: string } | null>(null);
 
-  const theme = $derived.by(() => {
-    const read = readThemeInput({ colors });
-    return 'theme' in read ? read.theme : null;
-  });
+  const read = (c: Colors) => {
+    const r = readThemeInput({ colors: c });
+    return 'theme' in r ? r.theme : null;
+  };
+  const theme = $derived(read(colors));
   const problems = $derived(checkTheme(theme));
   const dirty = $derived(THEME_KEYS.some((k) => colors[k] !== saved[k]));
   const blocked = $derived(problems.errors.length > 0);
@@ -136,7 +138,7 @@
     if (busy || blocked) return;
     busy = 'save';
     say(null);
-    const res = await send('PUT', { colors: $state.snapshot(colors) });
+    const res = await send('PUT', { colors: { ...colors } });
     busy = null;
     if (res.status !== 200) return say({ ok: false, text: problem(res.status, res.data) });
     settle(res.data);
@@ -146,7 +148,7 @@
   async function reset(e: MouseEvent) {
     e.preventDefault(); // the server's own reset is for pages without JavaScript
     if (busy) return;
-    const before = $state.snapshot(colors);
+    const before = { ...colors };
     busy = 'reset';
     say(null);
     const res = await send('DELETE');
@@ -184,8 +186,11 @@
           <input
             type="color"
             name={key}
-            bind:value={colors[key]}
-            oninput={changed}
+            value={colors[key]}
+            oninput={(e) => {
+              colors[key] = e.currentTarget.value;
+              changed();
+            }}
             aria-invalid={mine.some((n) => n.error) || undefined}
             aria-describedby={mine.map((n) => n.id).join(' ') || undefined}
           />

@@ -1,7 +1,7 @@
 import type { APIRoute } from 'astro';
 import { setUserTheme } from '../../../lib/server/auth';
 import { jsonError, noStore, readCapped } from '../../../lib/server/http';
-import { takeAttempt } from '../../../lib/server/rate-limit';
+import { TOO_MANY_SAVES, takeThemeAttempt } from '../../../lib/server/theme-form';
 import { DEFAULT_COLORS, checkTheme, readThemeInput, themeStyle } from '../../../lib/themes';
 
 /**
@@ -9,15 +9,13 @@ import { DEFAULT_COLORS, checkTheme, readThemeInput, themeStyle } from '../../..
  * own pages pick it up from the style on <html> the next time they load.
  */
 
-/** Saves and resets per person per 15 minutes: plenty for trying one colour after another. */
-const CHANGE_LIMIT = 60;
 /** A whole theme is a few hundred bytes, so anything near this isn't one. */
 const MAX_BODY = 2048;
 const TOO_BIG = 'That’s too much to be a theme.';
 
-/** Saving and resetting share one count. */
-const allowed = (userId: number) => takeAttempt([{ key: `theme:user:${userId}`, limit: CHANGE_LIMIT }]);
-const tooMany = () => noStore(jsonError('That’s a lot of changes. Please wait a few minutes and try again.', 429));
+/** Saving and resetting share one count with the builder page's own form (theme-form.ts). */
+const allowed = takeThemeAttempt;
+const tooMany = () => noStore(jsonError(TOO_MANY_SAVES, 429));
 
 /** Your theme (null for Color Block), and Color Block's colours for the builder to start from. */
 export const GET: APIRoute = ({ locals }) => noStore(Response.json({ theme: locals.user!.theme, defaults: DEFAULT_COLORS }));
