@@ -17,7 +17,7 @@ const { sql } = await import('./db');
 const { createGame, createPlaytest, deleteGame, endGame, getPlayers, joinGame, loadGame, performAction, scheduleBots } = await import('./games');
 const { subscribe } = await import('./hub');
 const { catHit, catsReact, hitReaction, reactionTo } = await import('./chatter');
-const { CATS, DEFAULT_CAT, withTraits } = await import('./cats');
+const { CATS, DEFAULT_CAT, feelingFor, personalityOf, withTraits } = await import('./cats');
 const { normalizeSettings } = await import('../engine/rules');
 
 /** The chatter's dice: whatever a test scripts, in order, then 1, which no chance passes. */
@@ -111,6 +111,10 @@ function listen(id: string, userId: number) {
 
 const ev = (kind: 'trick' | 'queen' | 'jack' | 'sun' | 'moon', seat: number, handEnd = false): TableEvent => ({ kind, seat, handEnd });
 const broke = (seat: number, card: Card = '2H'): TableEvent => ({ kind: 'hearts', seat, card, handEnd: false });
+
+type Seat = Parameters<typeof reactionTo>[1][number];
+/** A seat for reactionTo alone, no table needed: a cat if its username starts "bot-", else a person. User ids are 10 + seat. */
+const sitting = (seat: number, username: string): Seat => ({ seat, userId: 10 + seat, username, isBot: username.startsWith('bot-') });
 
 describe('a cat at the table reacts, lightly', () => {
   it('when the moment is its own and the dice say so, once the card has landed, and every seated person hears it', () => {
@@ -286,32 +290,66 @@ describe('a cat at the table reacts, lightly', () => {
 
   describe('depends on the moment alone: other hidden hands, the same reaction', () => {
     const swapped = [DEAL[0], DEAL[2], DEAL[1], DEAL[3]];
-    /** A cat's Q♠ at two tables alike but for who holds which hidden cards, every cat being `who`. */
-    const twice = (who: CatPersonality) => {
-      g.__heartsChatter = { rng: dice, cats: () => who };
+    const catId = (username: string) => (sql('SELECT id FROM users WHERE username = ? AND is_bot = 1').get(username) as { id: number }).id;
+
+    /**
+     * One face-up moment at two tables alike but for who holds which hidden cards: the cats `at` seats
+     * 1 and 3 (by username, or whichever sit down), each the personality `cats` gives it. Seats are
+     * compared, not user ids, which differ between the tables.
+     */
+    const twice = (cats: (username: string) => CatPersonality, event: TableEvent, roll: readonly number[], at?: [string, string]) => {
+      g.__heartsChatter = { rng: dice, cats };
       return [DEAL, swapped].map((hands) => {
         const { id, users } = table(['person', 'cat', 'person', 'cat']);
+        if (at) {
+          sql('DELETE FROM game_players WHERE game_id = ? AND seat IN (1, 3)').run(id);
+          for (const [i, seat] of [1, 3].entries()) {
+            users[seat] = catId(at[i]);
+            sql('INSERT INTO game_players (game_id, user_id, seat, joined_at) VALUES (?, ?, ?, ?)').run(id, users[seat], seat, Date.now());
+          }
+        }
         deal(id, hands);
         const tab = listen(id, users[0]);
         asked = [];
-        script = [0, 1, 300];
-        catsReact(id, [ev('queen', 1)]);
+        script = [...roll];
+        catsReact(id, [event]);
         vi.advanceTimersByTime(999);
         const early = tab.taunts().length;
-        vi.advanceTimersByTime(1);
-        return { asked, early, taunts: tab.taunts().map((t) => ({ ...t, from: t.from === users[1] })) };
+        vi.advanceTimersByTime(30_000);
+        const seatOf = (user: number | null) => (user === null ? null : users.indexOf(user));
+        return { asked, early, taunts: tab.taunts().map((t) => ({ ...t, from: seatOf(t.from), to: seatOf(t.to) })) };
       });
     };
 
     it('for the Phase 4a cat', () => {
-      const sent = twice(DEFAULT_CAT);
-      expect(sent[0]).toEqual({ asked: [4, 2, 801], early: 0, taunts: [{ taunt: 'shock', from: true, to: null }] });
+      const sent = twice(() => DEFAULT_CAT, ev('queen', 1), [0, 1, 300]);
+      expect(sent[0]).toEqual({ asked: [4, 2, 801], early: 0, taunts: [{ taunt: 'shock', from: 1, to: null }] });
       expect(sent[1]).toEqual(sent[0]);
     });
 
-    it.each(Object.entries(CATS))('for %s', (_, who) => {
-      const sent = twice(who);
+    it.each(Object.entries(CATS))('for %s, about its own moment', (_, who) => {
+      const sent = twice(() => who, ev('queen', 1), [0, 1, 300]);
       expect(sent[1]).toEqual(sent[0]);
+    });
+
+    it.each(Object.keys(CATS))('for %s, about another cat’s moment or a person’s, from its feelings', (username) => {
+      const who = CATS[username];
+      // A cat it feels something about (every real cat has one), at seat 1.
+      const other = Object.keys(CATS).find((u) => u !== username && feelingFor(who.rivals, { username: u, isBot: true }) + feelingFor(who.friends, { username: u, isBot: true }) > 0)!;
+      const at: [string, string] = [other, username];
+      // The other cat's Q♠: the dice say no to its own word, then yes to this cat's feeling about it.
+      const sent = twice(personalityOf, ev('queen', 1), [1, 0, 0, 0, 300], at);
+      expect(sent[0].taunts).toEqual([expect.objectContaining({ from: 3 })]);
+      expect(sent[1]).toEqual(sent[0]);
+      // A person's Q♠ (the onlookers' chance says no) and a person's trick, which only feelings answer.
+      for (const [event, roll] of [
+        [ev('queen', 0), [1, 0, 0, 0, 300]],
+        [ev('trick', 2), [0, 0, 0, 300]],
+        [broke(1), [1, 0, 0, 0, 300]],
+      ] as const) {
+        const again = twice(personalityOf, event, roll, at);
+        expect(again[1]).toEqual(again[0]);
+      }
     });
   });
 });
@@ -621,44 +659,76 @@ describe('the moves that set it off', () => {
 });
 
 describe('what a cat can say', () => {
-  const players = [
-    { seat: 0, userId: 10, username: 'chat-person', isBot: false },
-    { seat: 1, userId: 11, username: 'bot-1', isBot: true },
-    { seat: 2, userId: 12, username: 'bot-2', isBot: true },
-  ];
+  const THREE = [sitting(0, 'chat-person'), sitting(1, 'bot-1'), sitting(2, 'bot-2')];
 
-  /** Everything the cats say when each of them is `who`, checked as it goes. */
-  function sayings(who: CatPersonality): Set<string> {
+  /**
+   * Everything the cats at `players` say, each the personality `cats` gives it, checked as it goes:
+   * an emote to nobody, a throw back at whoever threw, or a throw at whoever the moment is about.
+   * Never a throw at anyone else, or at the cat itself.
+   */
+  function sayings(players: readonly Seat[], cats: (username: string) => CatPersonality) {
     const said = new Set<string>();
+    let atSubject = 0;
     for (const roll of [0, 1, 2]) {
-      // Every chance passes; the choices go through each option.
+      // Every chance passes unless `no` says the first roll fails, so the next step gets its turn; the choices go through each option.
+      for (const no of [false, true]) {
+        for (const subject of players) {
+          const events = [...(['trick', 'queen', 'jack', 'sun', 'moon'] as const).map((kind) => ev(kind, subject.seat)), broke(subject.seat)];
+          for (const event of events) {
+            for (const cooling of [() => false, (user: number) => user === subject.userId]) {
+              let first = no;
+              const always: Rng = (max) => {
+                if (!first) return max <= 3 ? roll % max : 0;
+                first = false;
+                return max - 1;
+              };
+              const r = reactionTo(event, players, always, { cats, cooling });
+              if (!r) continue;
+              expect(players.find((p) => p.userId === r.cat)?.isBot).toBe(true);
+              if (r.to === null) expect(tauntById(r.taunt)?.kind).toBe('emote');
+              else {
+                expect(tauntById(r.taunt)?.kind).toBe('throw');
+                expect(r.to).toBe(subject.userId);
+                expect(r.to).not.toBe(r.cat);
+                atSubject++;
+              }
+              said.add(r.taunt);
+            }
+          }
+        }
+      }
       const always: Rng = (max) => (max <= 3 ? roll % max : 0);
-      for (const seat of [0, 1]) {
-        const events = [...(['trick', 'queen', 'jack', 'sun', 'moon'] as const).map((kind) => ev(kind, seat)), broke(seat)];
-        for (const event of events) {
-          const r = reactionTo(event, players, always, { cats: () => who });
+      for (const cat of players.filter((p) => p.isBot)) {
+        for (const thrown of TAUNTS.filter((t) => t.kind === 'throw').map((t) => t.id)) {
+          const r = hitReaction(cat.userId, 10, thrown, always, cats(cat.username));
           if (!r) continue;
-          expect(tauntById(r.taunt)?.kind).toBe('emote');
-          expect(r.to).toBeNull();
+          expect(r.cat).toBe(cat.userId);
+          if (r.to !== null) expect(r).toEqual({ cat: cat.userId, taunt: thrown, to: 10 });
+          else expect(tauntById(r.taunt)?.kind).toBe('emote');
           said.add(r.taunt);
         }
       }
-      for (const thrown of TAUNTS.filter((t) => t.kind === 'throw').map((t) => t.id)) {
-        const r = hitReaction(11, 10, thrown, always, who);
-        if (!r) continue;
-        expect(r.cat).toBe(11);
-        if (r.to !== null) expect(r).toEqual({ cat: 11, taunt: thrown, to: 10 });
-        else expect(tauntById(r.taunt)?.kind).toBe('emote');
-        said.add(r.taunt);
-      }
     }
     expect([...said].every((id) => tauntById(id))).toBe(true);
-    return said;
+    return { said, atSubject };
   }
 
-  it('is always on the taunt list: an emote to nobody, or a throw back at whoever threw', () => {
-    expect(sayings(DEFAULT_CAT).size).toBeGreaterThanOrEqual(8);
-    for (const who of Object.values(CATS)) sayings(who);
+  it('is always on the taunt list: an emote to nobody, a throw back at whoever threw, or a throw at whoever the moment is about', () => {
+    // The Phase 4a cat never throws at anyone about a moment: it has no feelings.
+    const plain = sayings(THREE, () => DEFAULT_CAT);
+    expect(plain.said.size).toBeGreaterThanOrEqual(8);
+    expect(plain.atSubject).toBe(0);
+    for (const who of Object.values(CATS)) sayings(THREE, () => who);
+    // The real cats as themselves, every one of them at one table or another.
+    let atSubject = 0;
+    for (const cats of [
+      ['bot-1', 'bot-2', 'bot-3', 'bot-4'],
+      ['bot-4', 'bot-5', 'bot-6', 'bot-7'],
+      ['bot-7', 'bot-3', 'bot-1', 'bot-5'],
+    ]) {
+      atSubject += sayings([sitting(0, 'chat-person'), ...cats.map((u, i) => sitting(i + 1, u))], personalityOf).atSubject;
+    }
+    expect(atSubject).toBeGreaterThan(0);
   });
 });
 
@@ -759,5 +829,223 @@ describe('each cat’s personality', () => {
     script = [0, 0, 0];
     expect(reactionTo(ev('sun', 0), seats, dice, { cats })).toEqual({ cat: 12, taunt: 'shock', to: null });
     expect(asked).toEqual([8, 2, 2]);
+  });
+});
+
+describe('a cat’s feelings about the others', () => {
+  /** Made up for these tests: one cat who can't stand anyone, and one who throws back whatever it answers. */
+  const SPITE = withTraits({ rivals: { cats: 8, people: 8 } });
+  const PRICKLY = withTraits({ oneIn: { involved: 2, throwBack: 1 }, throwsBack: ['tomato', 'pie'] });
+
+  it('speak up only once the cat whose moment it is has said nothing, and roll nothing when nobody feels anything', () => {
+    const players = [sitting(0, 'chat-person'), sitting(1, 'bot-spite'), sitting(2, 'bot-plain')];
+    const cats = (username: string) => (username === 'bot-spite' ? SPITE : DEFAULT_CAT);
+    // The plain cat's own Q♠ comes first...
+    script = [0, 0];
+    expect(reactionTo(ev('queen', 2), players, dice, { cats })).toEqual({ cat: 12, taunt: 'sob', to: null });
+    expect(asked).toEqual([4, 2]);
+    // ...and when it says nothing, the spiteful cat's 8 in 8 always does: "tomato" of laugh, laugh, tomato, at the plain cat.
+    asked = [];
+    script = [1, 7, 2];
+    expect(reactionTo(ev('queen', 2), players, dice, { cats })).toEqual({ cat: 11, taunt: 'tomato', to: 12 });
+    expect(asked).toEqual([4, 8, 3]);
+    // Cooling down, the plain cat rolls nothing of its own.
+    asked = [];
+    script = [0, 0];
+    expect(reactionTo(ev('queen', 2), players, dice, { cats, cooling: (u) => u === 12 })).toEqual({ cat: 11, taunt: 'laugh', to: null });
+    expect(asked).toEqual([8, 3]);
+    // About the spiteful cat, nobody feels anything: only its own chance is rolled.
+    asked = [];
+    script = [1];
+    expect(reactionTo(ev('queen', 1), players, dice, { cats })).toBeNull();
+    expect(asked).toEqual([4]);
+  });
+
+  it('come after the onlookers at a person’s moment, and answer the moments they never do', () => {
+    const players = [sitting(0, 'chat-person'), sitting(1, 'bot-spite')];
+    const cats = () => SPITE;
+    // A person's Q♠: the onlookers' 1 in 8 says no, then the spiteful cat's feeling: a laugh.
+    script = [1, 0, 0];
+    expect(reactionTo(ev('queen', 0), players, dice, { cats })).toEqual({ cat: 11, taunt: 'laugh', to: null });
+    expect(asked).toEqual([8, 8, 3]);
+    // A person's trick: no onlooker has a word for it, so straight to the feelings, 8 in 96. "fish" of fish, tomato.
+    asked = [];
+    script = [7, 0];
+    expect(reactionTo(ev('trick', 0), players, dice, { cats })).toEqual({ cat: 11, taunt: 'fish', to: 10 });
+    expect(asked).toEqual([96, 2]);
+    asked = [];
+    script = [8];
+    expect(reactionTo(ev('trick', 0), players, dice, { cats })).toBeNull();
+    expect(asked).toEqual([96]);
+  });
+
+  it('send a throw at the cat whose moment it was, which it never answers: only a person’s throw gets one', () => {
+    const { id, users, host } = table(['person', 'cat', 'person', 'cat']);
+    const [spite, prickly] = [users[1], users[3]].map((u) => getPlayers(id).find((p) => p.userId === u)!.username);
+    g.__heartsChatter = { rng: dice, cats: (username) => (username === spite ? SPITE : username === prickly ? PRICKLY : DEFAULT_CAT) };
+    deal(id);
+    const tab = listen(id, host);
+    // The prickly cat's Q♠: its 1 in 2 says no, the spiteful cat's 8 in 8 yes, "tomato", the shortest wait.
+    script = [1, 0, 2, 0];
+    catsReact(id, [ev('queen', 3)]);
+    expect(asked).toEqual([2, 8, 3, 801]);
+    asked = [];
+    script = [0, 0, 0, 0];
+    vi.advanceTimersByTime(30_000);
+    expect(tab.taunts()).toEqual([{ taunt: 'tomato', from: users[1], to: users[3] }]);
+    expect(asked).toEqual([]);
+    expect(catTimers().has(id)).toBe(false);
+    // The same tomato from a person does get thrown straight back.
+    catHit(id, users[3], host, 'tomato');
+    vi.advanceTimersByTime(30_000);
+    expect(tab.taunts().at(-1)).toEqual({ taunt: 'tomato', from: users[3], to: host });
+  });
+});
+
+describe('the real cats', () => {
+  const pippi = CATS['bot-3'];
+
+  it('Pippi goes for Carlito when he eats the Q♠, and leaves Raul alone', () => {
+    const players = [sitting(0, 'chat-person'), sitting(1, 'bot-3'), sitting(2, 'bot-5'), sitting(3, 'another-person')];
+    // Carlito's own 1 in 8 says no; Pippi's 5 in 8 says yes; "tomato" of laugh, laugh, tomato, at him.
+    script = [1, 4, 2];
+    expect(reactionTo(ev('queen', 2), players, dice)).toEqual({ cat: 11, taunt: 'tomato', to: 12 });
+    expect(asked).toEqual([8, 8, 3]);
+    asked = [];
+    script = [1, 5];
+    expect(reactionTo(ev('queen', 2), players, dice)).toBeNull();
+    expect(asked).toEqual([8, 8]);
+
+    // With Raul in his place, whatever his moment, only his own chance is rolled: Pippi's rivalry with him is 0.
+    const calm = [sitting(0, 'chat-person'), sitting(1, 'bot-3'), sitting(2, 'bot-2'), sitting(3, 'another-person')];
+    for (const event of [ev('queen', 2), ev('jack', 2), ev('trick', 2), ev('sun', 2), broke(2)]) {
+      asked = [];
+      script = [1];
+      expect(reactionTo(event, calm, dice)).toBeNull();
+      expect(asked).toEqual([event.kind === 'trick' ? 40 : 6]);
+    }
+    // Answering a fish, she always throws it straight back.
+    asked = [];
+    script = [0];
+    expect(hitReaction(11, 10, 'fish', dice, pippi)).toEqual({ cat: 11, taunt: 'fish', to: 10 });
+    expect(asked).toEqual([3]);
+  });
+
+  it('Rosie goes for Serena, and Serena still claps for her', () => {
+    const players = [sitting(0, 'chat-person'), sitting(1, 'bot-1'), sitting(2, 'bot-6'), sitting(3, 'another-person')];
+    // Serena's trick: her own 1 in 40 says no, Rosie's 6 in 96 says yes, "tomato" of fish, tomato.
+    script = [1, 5, 1];
+    expect(reactionTo(ev('trick', 2), players, dice)).toEqual({ cat: 11, taunt: 'tomato', to: 12 });
+    expect(asked).toEqual([40, 96, 2]);
+    // Rosie's 6 is a sure thing at Serena's shot: a roll of 3 out of 4 still throws.
+    asked = [];
+    script = [1, 3, 1];
+    expect(reactionTo(ev('moon', 2), players, dice)).toEqual({ cat: 11, taunt: 'pie', to: 12 });
+    expect(asked).toEqual([5, 4, 2]);
+    // Rosie's trick: Serena's 1 in 96 says yes, with her one word for it.
+    asked = [];
+    script = [1, 0];
+    expect(reactionTo(ev('trick', 1), players, dice)).toEqual({ cat: 12, taunt: 'clap', to: null });
+    expect(asked).toEqual([20, 96]);
+  });
+
+  it('Rosie gets her own moments a bit muddled', () => {
+    const rosie = CATS['bot-1'];
+    const players = [sitting(0, 'chat-person'), sitting(1, 'bot-1'), sitting(2, 'another-person')];
+    // Her Q♠ gets a heart, her trick a yawn, and the J♦ a fright.
+    script = [0, 1];
+    expect(reactionTo(ev('queen', 1), players, dice)).toEqual({ cat: 11, taunt: 'heart', to: null });
+    expect(asked).toEqual([4, 3]);
+    asked = [];
+    script = [0, 1];
+    expect(reactionTo(ev('trick', 1), players, dice)).toEqual({ cat: 11, taunt: 'sleepy', to: null });
+    expect(asked).toEqual([20, 2]);
+    asked = [];
+    script = [0];
+    expect(reactionTo(ev('jack', 1), players, dice)).toEqual({ cat: 11, taunt: 'shock', to: null });
+    expect(asked).toEqual([4]);
+    // A tomato: her 1 in 4, not throwing it back (1 in 3), then a heart for it.
+    asked = [];
+    script = [0, 1, 0];
+    expect(hitReaction(11, 10, 'tomato', dice, rosie)).toEqual({ cat: 11, taunt: 'heart', to: null });
+    expect(asked).toEqual([4, 3, 3]);
+  });
+
+  it('Carlito sends Dash a rose when Dash eats the Q♠, and Dash claps for Carlito', () => {
+    const players = [sitting(0, 'chat-person'), sitting(1, 'bot-5'), sitting(2, 'bot-4'), sitting(3, 'another-person')];
+    // Dash's own 1 in 3 says no; Carlito's 6 in 8 yes; "rose" of rose and sob, at Dash.
+    script = [1, 5, 0];
+    expect(reactionTo(ev('queen', 2), players, dice)).toEqual({ cat: 11, taunt: 'rose', to: 12 });
+    expect(asked).toEqual([3, 8, 2]);
+    // Carlito's trick: his own 1 in 60 says no; Dash's 2 in 96 yes.
+    asked = [];
+    script = [1, 1];
+    expect(reactionTo(ev('trick', 1), players, dice)).toEqual({ cat: 12, taunt: 'clap', to: null });
+    expect(asked).toEqual([60, 96]);
+  });
+
+  it('Dash claps at a person’s shot and is sorry about a person’s Q♠', () => {
+    const players = [sitting(0, 'chat-person'), sitting(1, 'bot-4'), sitting(2, 'another-person'), sitting(3, 'a-third-person')];
+    // As the onlooker: the table's 1 in 8, then clap, clap or shock.
+    script = [0, 1];
+    expect(reactionTo(ev('sun', 0), players, dice)).toEqual({ cat: 11, taunt: 'clap', to: null });
+    expect(asked).toEqual([8, 3]);
+    // And when the onlookers' chance says no, his liking for people: 1 in 4 at a shot, with one word.
+    asked = [];
+    script = [1, 0];
+    expect(reactionTo(ev('moon', 0), players, dice)).toEqual({ cat: 11, taunt: 'clap', to: null });
+    expect(asked).toEqual([8, 4]);
+    // A person's Q♠ gets a sob or a shock, never a laugh.
+    asked = [];
+    script = [0, 0];
+    expect(reactionTo(ev('queen', 0), players, dice)).toEqual({ cat: 11, taunt: 'sob', to: null });
+    expect(asked).toEqual([8, 2]);
+  });
+
+  it('Dash feels both ways about Pippi: a tomato one time, a rose the next', () => {
+    const players = [sitting(0, 'chat-person'), sitting(1, 'bot-4'), sitting(2, 'bot-3')];
+    // Pippi's Q♠: her own 1 in 3 says no; Dash's 1 + 2 in 8 yes; then his rivalry (the first 1 of 3), "tomato".
+    script = [1, 2, 0, 2];
+    expect(reactionTo(ev('queen', 2), players, dice)).toEqual({ cat: 11, taunt: 'tomato', to: 12 });
+    expect(asked).toEqual([3, 8, 3, 3]);
+    // Or his liking (the last 2 of 3), twice as likely: "rose".
+    asked = [];
+    script = [1, 2, 1, 0];
+    expect(reactionTo(ev('queen', 2), players, dice)).toEqual({ cat: 11, taunt: 'rose', to: 12 });
+    expect(asked).toEqual([3, 8, 3, 2]);
+  });
+
+  it('Cali throws at a person who takes the J♦, sends throws straight back, and answers a rose with nothing', () => {
+    const cali = CATS['bot-7'];
+    const players = [sitting(0, 'chat-person'), sitting(1, 'bot-7'), sitting(2, 'another-person'), sitting(3, 'a-third-person')];
+    // No onlooker has a word for a person's J♦, so straight to Cali's dislike of people: 2 in 8, "fish" of tomato, fish.
+    script = [1, 1];
+    expect(reactionTo(ev('jack', 0), players, dice)).toEqual({ cat: 11, taunt: 'fish', to: 10 });
+    expect(asked).toEqual([8, 2]);
+    // A tomato she answers goes straight back, with nothing more to roll.
+    asked = [];
+    script = [0];
+    expect(hitReaction(11, 10, 'tomato', dice, cali)).toEqual({ cat: 11, taunt: 'tomato', to: 10 });
+    expect(asked).toEqual([4]);
+    // A rose: nothing, not even a roll.
+    asked = [];
+    expect(hitReaction(11, 10, 'rose', dice, cali)).toBeNull();
+    expect(asked).toEqual([]);
+  });
+
+  it('Serena and Carlito never throw back, and Carlito never speaks up about a person', () => {
+    const always: Rng = () => 0;
+    for (const username of ['bot-6', 'bot-5']) {
+      for (const thrown of TAUNTS.filter((t) => t.kind === 'throw').map((t) => t.id)) {
+        const r = hitReaction(11, 10, thrown, always, CATS[username]);
+        expect(r?.to ?? null, `${username} ${thrown}`).toBeNull();
+      }
+    }
+    // Alone with people, Carlito says nothing about their moments, and rolls nothing for them.
+    const players = [sitting(0, 'chat-person'), sitting(1, 'bot-5'), sitting(2, 'another-person')];
+    for (const event of [ev('queen', 0), ev('sun', 0), ev('jack', 0), ev('trick', 0), broke(0)]) {
+      expect(reactionTo(event, players, dice)).toBeNull();
+    }
+    expect(asked).toEqual([]);
   });
 });
