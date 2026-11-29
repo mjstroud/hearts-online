@@ -1,10 +1,11 @@
 /**
  * The cats' light chatter (Phase 4a): now and then a real cat at the table answers a face-up moment,
  * or a throw that hit it, with an emote or a throw of its own. At most one cat per moment, under the
- * same 15s cooldown as everyone's taunts. How often each cat speaks up, and what it says, is its
- * personality (cats.ts). What a cat says depends only on the moment, who sits where and the dice,
- * never on its own hand, its pass, the crib, its legal plays or a queued card, or the table could read
- * hidden cards from it (ground rule 7). It runs after a change is saved, so nothing here ever throws.
+ * same 15s cooldown as everyone's taunts. How often each cat speaks up, what it says and whom it
+ * cheers or jeers is its personality (cats.ts). What a cat says depends only on the moment, who sits
+ * where and the dice, never on its own hand, its pass, the crib, its legal plays or a queued card, or
+ * the table could read hidden cards from it (ground rule 7). It runs after a change is saved, so
+ * nothing here ever throws.
  */
 import { type Rng, secureRng } from '../engine/cards';
 import type { TableEvent } from '../engine/table-events';
@@ -12,7 +13,7 @@ import { summarizeHand } from '../engine/view';
 import { SHOT_MS, finalTrickHoldMs } from '../moments';
 import { THROW_LANDS_MS } from '../taunt-client';
 import { tauntById } from '../taunts';
-import { type CatPersonality, type Moment, personalityOf } from './cats';
+import { type CatPersonality, FEELINGS, type Feeling, type Moment, feelingFor, personalityOf } from './cats';
 import { sql } from './db';
 import { type SeatedPlayer, getPlayers, loadGame } from './games';
 import { subscribers } from './hub';
@@ -23,6 +24,15 @@ import { sendTaunt, takeTauntCooldown, tauntCoolingDown } from './taunting';
  * there. Which cat it is goes by their onlooker weights.
  */
 const ONLOOKER_ONE_IN = 8;
+
+/**
+ * When nobody else has spoken about a moment, the cats who feel something about whoever it's about may:
+ * feelings whose weights add up to w speak about w times in N (always, from N up). Plain tricks come
+ * every trick, so they get the biggest N.
+ */
+const FEELING_OUT_OF: Readonly<Record<Moment, number>> = { shot: 4, queen: 8, jack: 8, hearts: 24, trick: 48 };
+/** A cat's two kinds of feeling, in the order they're drawn from. */
+const FEELING_KINDS: readonly Feeling[] = ['rival', 'friend'];
 
 /** Biggest first: only the biggest moment of a change gets a reaction. */
 const PRIORITY: readonly Moment[] = ['shot', 'queen', 'hearts', 'jack', 'trick'];
@@ -69,8 +79,11 @@ export interface Choosing {
   /** A cat still under its 15s cooldown here, so it's passed over rather than taking the game's one slot to say nothing. */
   cooling?: (userId: number) => boolean;
 }
+type Lookup = NonNullable<Choosing['cats']>;
+type Cooling = NonNullable<Choosing['cooling']>;
 
-const chance = (rng: Rng, oneIn: number) => rng(oneIn) === 0;
+/** 1 in 1 is every time, with nothing to roll. */
+const chance = (rng: Rng, oneIn: number) => oneIn <= 1 || rng(oneIn) === 0;
 const pick = <T>(rng: Rng, list: readonly T[]): T => list[list.length > 1 ? rng(list.length) : 0];
 const between = (rng: Rng, [min, max]: Range) => min + rng(max - min + 1);
 const momentOf = (e: TableEvent): Moment => (e.kind === 'sun' || e.kind === 'moon' ? 'shot' : e.kind);
@@ -83,7 +96,7 @@ function weighted<T extends { weight: number }>(rng: Rng, list: readonly T[]): T
 }
 
 /** The one moment of a change worth a reaction: the biggest, and the latest of those. */
-function biggest(events: readonly TableEvent[]): TableEvent | null {
+export function biggest(events: readonly TableEvent[]): TableEvent | null {
   let best: TableEvent | null = null;
   for (const e of events) if (!best || PRIORITY.indexOf(momentOf(e)) <= PRIORITY.indexOf(momentOf(best))) best = e;
   return best;
@@ -93,7 +106,8 @@ function biggest(events: readonly TableEvent[]): TableEvent | null {
  * Which cat (if any) reacts to a moment, and how. It's handed the moment, who sits where, who each cat
  * is and who's cooling down, nothing else, so no reaction can hang on a hidden card. Only real cats
  * react: a seat on autopilot is still a person's (isBot is false), and so is a seat in the final trick
- * the server plays for people.
+ * the server plays for people. A cat's own moment is its own to answer first, and a person's goes to
+ * the onlookers; if that comes to nothing, the cats with feelings about whoever it is may have a go.
  */
 export function reactionTo(
   event: TableEvent,
@@ -103,15 +117,21 @@ export function reactionTo(
 ): Reaction | null {
   const moment = momentOf(event);
   const subject = players.find((p) => p.seat === event.seat);
-  if (subject?.isBot) {
-    // The cat's own moment is for that cat alone: if it's cooling down, or the dice say no, nobody speaks.
-    const who = cats(subject.username);
-    const own = who.says[moment].own;
-    if (!own.length || cooling(subject.userId)) return null;
-    if (!chance(rng, moment === 'trick' ? who.oneIn.trick : who.oneIn.involved)) return null;
-    return { cat: subject.userId, taunt: pick(rng, own), to: null };
-  }
-  // A person's moment (the Q♠ or a shot, for the Phase 4a cat): one of the cats with a word for it may say it.
+  const first = subject?.isBot ? ownReaction(subject, moment, rng, cats, cooling) : onlookerReaction(moment, players, rng, cats, cooling);
+  return first ?? (subject ? feelingReaction(subject, moment, players, rng, cats, cooling) : null);
+}
+
+/** A cat's own moment: it may say something about it, unless it's cooling down. */
+function ownReaction(cat: Seat, moment: Moment, rng: Rng, cats: Lookup, cooling: Cooling): Reaction | null {
+  const who = cats(cat.username);
+  const own = who.says[moment].own;
+  if (!own.length || cooling(cat.userId)) return null;
+  if (!chance(rng, moment === 'trick' ? who.oneIn.trick : who.oneIn.involved)) return null;
+  return { cat: cat.userId, taunt: pick(rng, own), to: null };
+}
+
+/** A person's moment (the Q♠ or a shot): one of the cats with a word for it may say it. */
+function onlookerReaction(moment: Moment, players: readonly Seat[], rng: Rng, cats: Lookup, cooling: Cooling): Reaction | null {
   const onlookers = players.flatMap((p) => {
     if (!p.isBot || cooling(p.userId)) return [];
     const who = cats(p.username);
@@ -121,6 +141,28 @@ export function reactionTo(
   if (!onlookers.length || !chance(rng, ONLOOKER_ONE_IN)) return null;
   const onlooker = weighted(rng, onlookers);
   return { cat: onlooker.cat, taunt: pick(rng, onlooker.other), to: null };
+}
+
+/**
+ * Nobody has spoken about the moment yet: another cat who likes or spars with whoever it's about may.
+ * Each feeling has its own share, so a cat who feels both ways about someone may cheer or jeer. A throw
+ * goes at whoever the moment is about. With no such feelings at the table, nothing is rolled.
+ */
+function feelingReaction(subject: Seat, moment: Moment, players: readonly Seat[], rng: Rng, cats: Lookup, cooling: Cooling): Reaction | null {
+  const feelings = players.flatMap((p) => {
+    if (!p.isBot || p.seat === subject.seat || cooling(p.userId)) return [];
+    const who = cats(p.username);
+    return FEELING_KINDS.flatMap((kind) => {
+      const weight = feelingFor(kind === 'rival' ? who.rivals : who.friends, subject);
+      const says = FEELINGS[kind][moment];
+      return weight > 0 && says.length ? [{ cat: p.userId, weight, says }] : [];
+    });
+  });
+  if (!feelings.length) return null;
+  if (rng(FEELING_OUT_OF[moment]) >= feelings.reduce((sum, f) => sum + f.weight, 0)) return null;
+  const feeling = weighted(rng, feelings);
+  const taunt = pick(rng, feeling.says);
+  return { cat: feeling.cat, taunt, to: tauntById(taunt)?.kind === 'throw' ? subject.userId : null };
 }
 
 /** How a cat answers a throw that hit it, if it does. */
@@ -203,7 +245,11 @@ export function catsReact(gameId: string, events: readonly TableEvent[]): void {
   }
 }
 
-/** A seated cat was just hit by a throw. It may answer, under its own per-game cooldown. Never throws. */
+/**
+ * A seated cat was just hit by a throw sent through the taunt route. It may answer, under its own
+ * per-game cooldown. A cat's own throw (say) never comes here, so two cats can't keep throwing back
+ * and forth. Never throws.
+ */
 export function catHit(gameId: string, catUserId: number, fromUserId: number, tauntId: string): void {
   try {
     const { off, rng = secureRng, cats = personalityOf } = g.__heartsChatter ?? {};
