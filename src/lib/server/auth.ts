@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import type { AstroCookies } from 'astro';
 import { displayNameError, normalizeDisplayName } from '../names';
 import { TERMS_VERSION } from '../terms';
+import { type Theme, checkTheme, parseTheme } from '../themes';
 import { now, sql, transaction } from './db';
 import { takeAttempt } from './rate-limit';
 
@@ -22,6 +23,8 @@ export interface User {
   avatarId: string | null;
   /** The version of the Terms and Privacy Policy they last agreed to, or null if they never have. */
   termsVersion: number | null;
+  /** Their own colours (themes.ts), seen only by them; null is Color Block. */
+  theme: Theme | null;
 }
 
 interface UserRow {
@@ -32,6 +35,7 @@ interface UserRow {
   is_bot: number;
   avatar_id: string | null;
   terms_version: number | null;
+  theme: string | null;
 }
 
 const toUser = (r: UserRow): User => ({
@@ -41,6 +45,8 @@ const toUser = (r: UserRow): User => ({
   isBot: !!r.is_bot,
   avatarId: r.avatar_id,
   termsVersion: r.terms_version ?? null,
+  // Checked again on the way out: a bad row shows Color Block, never anything but colours.
+  theme: r.is_bot ? null : parseTheme(r.theme),
 });
 
 export async function hashPassword(password: string): Promise<string> {
@@ -84,7 +90,7 @@ export async function createUser(
     const res = sql(
       'INSERT INTO users (username, display_name, password_hash, created_at, terms_version, terms_accepted_at) VALUES (?, ?, ?, ?, ?, ?)',
     ).run(username, displayName, hash, t, termsVersion, termsVersion === null ? null : t);
-    return { id: Number(res.lastInsertRowid), username, displayName, isBot: false, avatarId: null, termsVersion };
+    return { id: Number(res.lastInsertRowid), username, displayName, isBot: false, avatarId: null, termsVersion, theme: null };
   } catch {
     return null; // lost a race for the same username
   }
@@ -111,6 +117,17 @@ export function updateDisplayName(userId: number, raw: string): { name: string }
   if (error) return { error };
   sql('UPDATE users SET display_name = ? WHERE id = ?').run(name, userId);
   return { name };
+}
+
+/**
+ * Save someone's own colours (null for Color Block). The theme must already be read with readThemeInput;
+ * one that would leave cards or names hard to read is refused here too, whoever calls.
+ */
+export function setUserTheme(userId: number, theme: Theme | null): { theme: Theme | null } | { error: string } {
+  const problem = checkTheme(theme).errors[0];
+  if (problem) return { error: problem.message };
+  sql('UPDATE users SET theme = ? WHERE id = ? AND is_bot = 0').run(theme ? JSON.stringify(theme) : null, userId);
+  return { theme };
 }
 
 export async function changePassword(userId: number, current: string, next: string): Promise<string | null> {
