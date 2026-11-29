@@ -1497,6 +1497,20 @@
     cursor: pointer;
   }
 
+  /* A label alone, not the counter's number and label: one centred column (even on two lines, as on
+     phones), with even sides. Two classes, so the phone blocks' .counter padding and display don't undo it. */
+  .counter.last {
+    grid-template-columns: auto;
+    justify-content: center;
+    justify-items: center;
+    padding-inline: 10px;
+    text-align: center;
+  }
+
+  .last .counter-text {
+    align-items: center;
+  }
+
   /* On the avatar: the led suit (top left). */
   .dot {
     position: absolute;

@@ -84,31 +84,32 @@ describe('the checks', () => {
     expect(checkTheme(EVERYTHING)).toEqual({ errors: [], warnings: [] });
   });
 
-  it('refuses card numbers that are hard to read on a suit (under 3:1)', () => {
-    const { errors } = checkTheme(theme({ red: '#ffd60a' }));
-    expect(errors).toHaveLength(1);
-    expect(errors[0].keys).toEqual(['cardInk', 'red']);
+  it('warns, and only warns, about card numbers that are hard to read on a suit (under 3:1)', () => {
+    const { warnings } = checkTheme(theme({ red: '#ffd60a' }));
+    expect(checkTheme(theme({ red: '#ffd60a' })).errors).toEqual([]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0].keys).toEqual(['cardInk', 'red']);
     expect(contrast('#ffffff', '#ffd60a')).toBeLessThan(3);
     // Every suit counts, the 4-colour deck's too, since that switch is per device.
-    expect(checkTheme(theme({ fourC: '#9ef01a' })).errors[0].keys).toEqual(['cardInk', 'fourC']);
-    expect(checkTheme(theme({ cardInk: '#5a5a5a' })).errors.map((e) => e.keys[1])).toEqual(['red', 'black', 'fourD', 'fourC']);
+    expect(checkTheme(theme({ fourC: '#9ef01a' })).warnings[0].keys).toEqual(['cardInk', 'fourC']);
+    expect(checkTheme(theme({ cardInk: '#5a5a5a' })).warnings.map((w) => w.keys[1])).toEqual(['red', 'black', 'fourD', 'fourC']);
   });
 
-  it('refuses seat plates whose names would be hard to read', () => {
-    expect(checkTheme(theme({ plaque: '#9a9a9a' })).errors[0].keys).toEqual(['plaque']);
-    expect(checkTheme(theme({ plaque: '#2a1a40' })).errors).toEqual([]);
+  it('warns about seat plates whose names would be hard to read', () => {
+    expect(checkTheme(theme({ plaque: '#9a9a9a' })).warnings[0].keys).toEqual(['plaque']);
+    expect(checkTheme(theme({ plaque: '#2a1a40' })).warnings).toEqual([]);
     // Names read fine on a mid blue, but the points taken this hand (pink and mint) wouldn't.
-    expect(checkTheme(theme({ plaque: '#3a64c4' })).errors.map((e) => e.message)).toEqual([
+    expect(checkTheme(theme({ plaque: '#3a64c4' })).warnings.map((w) => w.message)).toEqual([
       'The points on the seat plates are hard to read: try a darker colour.',
     ]);
   });
 
-  it('refuses a table no writing reads well on, and a page too light for the site’s text', () => {
-    expect(checkTheme(theme({ felt: '#808080' })).errors[0].keys).toEqual(['felt']);
-    expect(checkTheme(theme({ page: '#2a2a2a' })).errors[0].keys).toEqual(['page']);
+  it('warns about a table no writing reads well on, and a page too light for the site’s text', () => {
+    expect(checkTheme(theme({ felt: '#808080' })).warnings[0].keys).toEqual(['felt']);
+    expect(checkTheme(theme({ page: '#2a2a2a' })).warnings[0].keys).toEqual(['page']);
     // Light pages too: contrast works both ways, and the site's text is light.
-    for (const page of ['#ffffff', '#f6f3ee', '#f0e6d2', '#dddddd']) expect(checkTheme(theme({ page })).errors[0].keys).toEqual(['page']);
-    expect(checkTheme(theme({ page: '#161616' })).errors).toEqual([]);
+    for (const page of ['#ffffff', '#f6f3ee', '#f0e6d2', '#dddddd']) expect(checkTheme(theme({ page })).warnings[0].keys).toEqual(['page']);
+    expect(checkTheme(theme({ page: '#161616' })).warnings).toEqual([]);
   });
 
   it('only warns when suits look alike', () => {
@@ -119,5 +120,12 @@ describe('the checks', () => {
 
   it('has a label and a default for every colour', () => {
     for (const key of THEME_KEYS) expect(DEFAULT_COLORS[key]).toMatch(/^#[0-9a-f]{6}$/);
+  });
+});
+
+describe('the card back', () => {
+  it('gives its spades corner the spades colour, and leaves it gold otherwise', () => {
+    expect(themeStyle(theme({ black: '#7b2ff7' }))).toContain('--back-spade:#7b2ff7');
+    expect(themeStyle(theme({ red: '#c1121f' }))).not.toContain('back-spade');
   });
 });
