@@ -1,0 +1,219 @@
+---
+import Avatar from '../../components/Avatar.astro';
+import DeckToggle from '../../components/DeckToggle.svelte';
+import PlayingCard from '../../components/PlayingCard.svelte';
+import ThemeBuilder from '../../components/ThemeBuilder.svelte';
+import Layout from '../../layouts/Layout.astro';
+import { avatarSrc } from '../../lib/avatars';
+import { readForm } from '../../lib/server/http';
+import { pickerColors, submitThemeForm } from '../../lib/server/theme-form';
+
+const user = Astro.locals.user!;
+const saved = pickerColors(user.theme);
+let colors = saved;
+let error = '';
+
+// Without JavaScript the builder posts here. A save or reset comes back as a fresh page (so a reload
+// doesn't post again), and a refused save shows what was tried, marked where it needs fixing.
+if (Astro.request.method === 'POST') {
+  const res = submitThemeForm(user, await readForm(Astro.request));
+  if ('done' in res) return Astro.redirect(`/account/theme?theme=${res.done}`, 303);
+  error = res.error;
+  colors = res.colors;
+  Astro.response.status = res.status;
+}
+const news = Astro.url.searchParams.get('theme');
+const notice = error ? '' : news === 'saved' ? 'Your colours are saved.' : news === 'reset' ? 'Back to Color Block.' : '';
+---
+
+<Layout title="Your colours">
+  <div class="container page theme-page">
+    <div class="page-head">
+      <div class="stack" style="--gap: 6px">
+        <a class="eyebrow" href="/account">Account</a>
+        <h1 class="display">Your colours</h1>
+      </div>
+    </div>
+    <div class="stack" style="--gap: 20px">
+      {/* ThemeBuilder takes these away once it has news of its own. */}
+      {error && <p class="alert" role="alert" data-theme-notice>{error}</p>}
+      {notice && <p class="alert ok" role="status" data-theme-notice>{notice}</p>}
+      <p class="muted intro">
+        Pick your own colours for the table, the cards and the page. Only you see them, on any device you sign in on. Restaurant tables keep
+        their diner tabletop.
+      </p>
+      <noscript><p class="hint">JavaScript is turned off in this browser, so your colours show once you save them.</p></noscript>
+
+      <div class="builder">
+        <section class="panel panel-pad stack preview" aria-labelledby="preview-title">
+          <h2 class="panel-title" id="preview-title">Preview</h2>
+          {/* A corner of the table, drawn from the same tokens the real one uses. */}
+          <div class="pv-felt" aria-hidden="true">
+            <span class="pv-plate pv-top acting">
+              <Avatar name="Their turn" seed="their-turn" isBot size={28} />
+              <span class="pv-name">Their turn</span>
+            </span>
+            <span class="pv-note"><strong>Pass left</strong>0 of 4 ready</span>
+            <span class="pv-counter"><strong class="num">13</strong><span>tricks<br />left</span></span>
+            <span class="pv-plate pv-you">
+              <Avatar name={user.displayName} seed={user.username} src={avatarSrc(user.avatarId)} size={28} />
+              <span class="pv-name">{user.displayName}</span>
+            </span>
+          </div>
+          <div class="pv-cards">
+            <PlayingCard card="QS" width="var(--pw)" />
+            <PlayingCard card="AH" width="var(--pw)" />
+            <PlayingCard card="JD" width="var(--pw)" />
+            <PlayingCard card="TC" width="var(--pw)" />
+            <PlayingCard width="var(--pw)" />
+          </div>
+          <div><DeckToggle client:load /></div>
+        </section>
+
+        <ThemeBuilder client:load {colors} {saved} />
+      </div>
+    </div>
+  </div>
+</Layout>
+
+<style>
+  /* Two columns once there's room, with the preview kept in view beside the pickers. */
+  .theme-page {
+    max-width: 620px;
+  }
+
+  .intro {
+    max-width: 60ch;
+  }
+
+  /* minmax(0, …): nothing inside, such as a long name, can widen the page. */
+  .builder {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+
+  @media (min-width: 900px) {
+    .theme-page {
+      max-width: 1000px;
+    }
+
+    .builder {
+      grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    }
+  }
+
+  /* Only where the preview fits with room to spare: on a short screen it would cover the pickers. */
+  @media (min-width: 900px) and (min-height: 640px) {
+    .preview {
+      position: sticky;
+      top: calc(80px + env(safe-area-inset-top, 0px));
+    }
+  }
+
+  .pv-felt {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      'top top'
+      'note note'
+      'counter you';
+    align-items: center;
+    gap: 12px;
+    padding: 12px;
+    border-radius: 22px;
+    background: var(--felt-bg);
+    box-shadow: var(--felt-shadow);
+  }
+
+  .pv-plate {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    max-width: min(190px, 100%);
+    padding: 3px 14px 3px 3px;
+    border-radius: 99px;
+    border: 1px solid transparent;
+    background: var(--plaque-bg);
+    box-shadow: var(--plaque-shadow);
+    color: var(--text);
+    font-size: 13.5px;
+    font-weight: 650;
+  }
+
+  /* Whoever's turn it is: a gold rim and a gold name, as at the table. */
+  .pv-plate.acting {
+    border-color: var(--gold);
+    color: var(--gold);
+  }
+
+  .pv-top {
+    grid-area: top;
+    justify-self: center;
+  }
+
+  .pv-you {
+    grid-area: you;
+    justify-self: end;
+  }
+
+  .pv-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pv-note {
+    grid-area: note;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    color: var(--felt-ink);
+    font-size: 13px;
+    text-align: center;
+  }
+
+  .pv-note strong {
+    font-family: var(--font-display);
+    font-size: 22px;
+    font-weight: 560;
+    line-height: 1.2;
+    color: var(--felt-strong);
+  }
+
+  .pv-counter {
+    grid-area: counter;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px 6px 10px;
+    border-radius: 12px;
+    background: var(--counter-bg);
+    color: var(--counter-ink);
+  }
+
+  .pv-counter strong {
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1;
+  }
+
+  .pv-counter span {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    line-height: 1.1;
+  }
+
+  /* Five cards to a row at any width: 64px, or less on a narrow phone. */
+  .pv-cards {
+    container-type: inline-size;
+    --pw: min(64px, calc((100cqi - 32px) / 5));
+    display: flex;
+    gap: 8px;
+  }
+</style>

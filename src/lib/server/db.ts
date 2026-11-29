@@ -133,6 +133,8 @@ const MIGRATIONS: string[] = [
   CREATE INDEX chat_messages_created ON chat_messages(created_at);
   CREATE UNIQUE INDEX chat_messages_cid ON chat_messages(game_id, user_id, cid) WHERE cid IS NOT NULL;
   `,
+  // v10: a personal theme (src/lib/themes.ts), as JSON. NULL is Color Block, the default.
+  `ALTER TABLE users ADD COLUMN theme TEXT;`,
 ];
 
 function migrate(db: DatabaseSync) {
