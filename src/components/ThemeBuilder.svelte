@@ -160,7 +160,7 @@
     settle(res.data);
     colors = { ...saved };
     beforeReset = THEME_KEYS.some((k) => before[k] !== DEFAULT_COLORS[k]) ? before : null;
-    say({ ok: true, text: 'Back to Color Block.' });
+    say({ ok: true, text: 'Back to the default colours.' });
   }
 
   /** Back to what's saved, page and pickers both. */
@@ -205,6 +205,17 @@
           />
           <span class="pick-name">{THEME_LABELS[key]}</span>
           <span class="hex" aria-hidden="true">{colors[key]}</span>
+          {#if colors[key] !== DEFAULT_COLORS[key]}
+            <button
+              class="link reset-one"
+              type="button"
+              aria-label={`Reset ${THEME_LABELS[key]} to the default`}
+              onclick={() => {
+                colors[key] = DEFAULT_COLORS[key];
+                changed();
+              }}>Reset</button
+            >
+          {:else}<span></span>{/if}
         </label>
         {#each notes.filter((n) => lastKey(n.keys) === key) as note (note.id)}
           <p class="note" class:error={note.error} id={note.id}>{note.message}</p>
@@ -225,7 +236,7 @@
       <button class="btn" type="button" disabled={!!busy} onclick={undo}>Undo changes</button>
     {/if}
     <button class="btn btn-ghost" type="submit" name="intent" value="reset" disabled={live && !!busy} onclick={reset}>
-      {busy === 'reset' ? 'Going back…' : 'Back to Color Block'}
+      {busy === 'reset' ? 'Resetting…' : 'Reset to default'}
     </button>
   </div>
   <!-- Always here, so screen readers announce what goes in it (a live region added with its news often isn't). -->
@@ -264,7 +275,7 @@
   /* The whole row opens the picker, and the name wraps rather than widening the page. */
   .pick {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
     align-items: center;
     gap: 12px;
     min-height: 44px;
@@ -276,6 +287,10 @@
     font-size: 14px;
     font-weight: 600;
     line-height: 1.3;
+  }
+
+  .reset-one {
+    font-size: 13px;
   }
 
   .hex {

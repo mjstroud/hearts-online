@@ -153,21 +153,17 @@ describe('PUT /api/account/theme', () => {
     expect(themeColumn(user)).toBe(before);
   });
 
-  it('lists every problem when a theme would be hard to read, and saves none of it', async () => {
+  it('saves colours that are hard to read too: the checks only warn', async () => {
     const user = addUser();
+    expect(checkTheme(theme({ red: '#ffd60a' })).warnings.map((p) => p.keys)).toEqual([['cardInk', 'red']]);
     const yellow = await put(user, { colors: { red: '#ffd60a' } });
-    expect(yellow.status).toBe(400);
+    expect(yellow.status).toBe(200);
     noStore(yellow);
-    const problems = checkTheme(theme({ red: '#ffd60a' })).errors;
-    expect(problems.map((p) => p.keys)).toEqual([['cardInk', 'red']]);
-    expect(await yellow.json()).toEqual({ error: problems[0].message, problems });
+    expect(getUser(user)!.theme).toEqual(theme({ red: '#ffd60a' }));
 
-    const grey = await put(user, { colors: { cardInk: '#5a5a5a', plaque: '#9a9a9a' } });
-    expect(grey.status).toBe(400);
-    const reply = (await grey.json()) as { error: string; problems: ThemeProblem[] };
-    expect(reply.problems.map((p) => p.keys)).toEqual([['cardInk', 'red'], ['cardInk', 'black'], ['cardInk', 'fourD'], ['cardInk', 'fourC'], ['plaque']]);
-    expect(reply.error).toBe(reply.problems[0].message);
-    expect(themeColumn(user)).toBeNull();
+    const colors = { cardInk: '#5a5a5a', plaque: '#9a9a9a', page: '#ffffff' };
+    expect((await put(user, { colors })).status).toBe(200);
+    expect(getUser(user)!.theme).toEqual(theme(colors));
   });
 
   it('saves suits that only look alike: that’s a warning, not a refusal', async () => {

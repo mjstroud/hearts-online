@@ -181,8 +181,9 @@ const SUITS: { key: ThemeKey; name: string }[] = [
 ];
 
 /**
- * Errors stop a theme being saved: cards, names or the page would be hard to read. Warnings only say so:
- * suits that look alike are a taste call (Color Block's own red and 4-colour blue are close in brightness).
+ * What might be hard to read, as warnings only: nothing stops a theme being saved (the owner's call,
+ * 2026-11-28), since it's only ever seen by whoever picked it. `errors` stays, always empty, for callers
+ * that still ask.
  */
 export function checkTheme(theme: Theme | null): { errors: ThemeProblem[]; warnings: ThemeProblem[] } {
   const c = { ...DEFAULT_COLORS, ...theme?.colors };
@@ -190,17 +191,17 @@ export function checkTheme(theme: Theme | null): { errors: ThemeProblem[]; warni
   const warnings: ThemeProblem[] = [];
   for (const s of SUITS) {
     const r = contrast(c.cardInk, c[s.key]);
-    if (r < 3) errors.push({ keys: ['cardInk', s.key], message: `The numbers on ${s.name} are hard to read (${round(r)}:1; they need 3:1).` });
+    if (r < 3) warnings.push({ keys: ['cardInk', s.key], message: `The numbers on ${s.name} are hard to read (${round(r)}:1; 3:1 or more reads well).` });
   }
   const onPlate = contrast(TEXT, c.plaque);
-  if (onPlate < 4.5) errors.push({ keys: ['plaque'], message: `Names on the seat plates are hard to read (${round(onPlate)}:1; they need 4.5:1).` });
+  if (onPlate < 4.5) warnings.push({ keys: ['plaque'], message: `Names on the seat plates are hard to read (${round(onPlate)}:1; 4.5:1 or more reads well).` });
   // The points taken this hand sit on the plates too; whoever's turn it is shows in gold, which a plate that
   // passes both checks always carries.
-  else if (contrast(HEART_INK, c.plaque) < 3) errors.push({ keys: ['plaque'], message: 'The points on the seat plates are hard to read: try a darker colour.' });
+  else if (contrast(HEART_INK, c.plaque) < 3) warnings.push({ keys: ['plaque'], message: 'The points on the seat plates are hard to read: try a darker colour.' });
   const ink = feltInk(c.felt);
-  if (ink.ratio < 4.5) errors.push({ keys: ['felt'], message: `Writing on the table is hard to read in any colour (${round(ink.ratio)}:1; it needs 4.5:1). Try a lighter or darker table.` });
+  if (ink.ratio < 4.5) warnings.push({ keys: ['felt'], message: `Writing on the table is hard to read in any colour (${round(ink.ratio)}:1; 4.5:1 or more reads well). Try a lighter or darker table.` });
   // Darker than the faintest text, and far enough below it: contrast() alone can't tell a white page from a dark one.
-  if (luminance(c.page) >= luminance(FAINT) || contrast(FAINT, c.page) < 3.5) errors.push({ keys: ['page'], message: 'The page background is too light: the site’s text is made for a dark page.' });
+  if (luminance(c.page) >= luminance(FAINT) || contrast(FAINT, c.page) < 3.5) warnings.push({ keys: ['page'], message: 'The page background is too light: the site’s text is made for a dark page.' });
   const pairs: [ThemeKey, ThemeKey][] = [['red', 'black'], ['red', 'fourD'], ['red', 'fourC'], ['black', 'fourD'], ['black', 'fourC'], ['fourD', 'fourC']];
   for (const [a, b] of pairs) {
     if (distance(c[a], c[b]) < 20) warnings.push({ keys: [a, b], message: `${THEME_LABELS[a]} and ${THEME_LABELS[b].toLowerCase()} look alike.` });
@@ -235,6 +236,8 @@ export function themeStyle(theme: Theme | null): string {
     set('plaque-bg', c.plaque);
   }
   if (c.back) set('back-bg', c.back);
+  // The card back's fourth corner is spades': gold in Color Block (its own black would vanish on the back).
+  if (c.black) set('back-spade', c.black);
   if (c.cardInk) set('card-ink', c.cardInk);
   if (c.red) set('card-red', c.red);
   if (c.black) set('card-black', c.black);
