@@ -868,15 +868,15 @@ describe('a cat’s feelings about the others', () => {
     script = [1, 0, 0];
     expect(reactionTo(ev('queen', 0), players, dice, { cats })).toEqual({ cat: 11, taunt: 'laugh', to: null });
     expect(asked).toEqual([8, 8, 3]);
-    // A person's trick: no onlooker has a word for it, so straight to the feelings, 8 in 48. "fish" of fish, tomato.
+    // A person's trick: no onlooker has a word for it, so straight to the feelings, 8 in 96. "fish" of fish, tomato.
     asked = [];
     script = [7, 0];
     expect(reactionTo(ev('trick', 0), players, dice, { cats })).toEqual({ cat: 11, taunt: 'fish', to: 10 });
-    expect(asked).toEqual([48, 2]);
+    expect(asked).toEqual([96, 2]);
     asked = [];
     script = [8];
     expect(reactionTo(ev('trick', 0), players, dice, { cats })).toBeNull();
-    expect(asked).toEqual([48]);
+    expect(asked).toEqual([96]);
   });
 
   it('send a throw at the cat whose moment it was, which it never answers: only a person’s throw gets one', () => {
@@ -933,20 +933,20 @@ describe('the real cats', () => {
 
   it('Rosie goes for Serena, and Serena still claps for her', () => {
     const players = [sitting(0, 'chat-person'), sitting(1, 'bot-1'), sitting(2, 'bot-6'), sitting(3, 'another-person')];
-    // Serena's trick: her own 1 in 40 says no, Rosie's 6 in 48 says yes, "tomato" of fish, tomato.
+    // Serena's trick: her own 1 in 40 says no, Rosie's 6 in 96 says yes, "tomato" of fish, tomato.
     script = [1, 5, 1];
     expect(reactionTo(ev('trick', 2), players, dice)).toEqual({ cat: 11, taunt: 'tomato', to: 12 });
-    expect(asked).toEqual([40, 48, 2]);
+    expect(asked).toEqual([40, 96, 2]);
     // Rosie's 6 is a sure thing at Serena's shot: a roll of 3 out of 4 still throws.
     asked = [];
     script = [1, 3, 1];
     expect(reactionTo(ev('moon', 2), players, dice)).toEqual({ cat: 11, taunt: 'pie', to: 12 });
     expect(asked).toEqual([5, 4, 2]);
-    // Rosie's trick: Serena's 1 in 48 says yes, with her one word for it.
+    // Rosie's trick: Serena's 1 in 96 says yes, with her one word for it.
     asked = [];
     script = [1, 0];
     expect(reactionTo(ev('trick', 1), players, dice)).toEqual({ cat: 12, taunt: 'clap', to: null });
-    expect(asked).toEqual([20, 48]);
+    expect(asked).toEqual([20, 96]);
   });
 
   it('Rosie gets her own moments a bit muddled', () => {
@@ -977,11 +977,11 @@ describe('the real cats', () => {
     script = [1, 5, 0];
     expect(reactionTo(ev('queen', 2), players, dice)).toEqual({ cat: 11, taunt: 'rose', to: 12 });
     expect(asked).toEqual([3, 8, 2]);
-    // Carlito's trick: his own 1 in 60 says no; Dash's 2 in 48 yes.
+    // Carlito's trick: his own 1 in 60 says no; Dash's 2 in 96 yes.
     asked = [];
     script = [1, 1];
     expect(reactionTo(ev('trick', 1), players, dice)).toEqual({ cat: 12, taunt: 'clap', to: null });
-    expect(asked).toEqual([60, 48]);
+    expect(asked).toEqual([60, 96]);
   });
 
   it('Dash claps at a person’s shot and is sorry about a person’s Q♠', () => {
@@ -1004,15 +1004,15 @@ describe('the real cats', () => {
 
   it('Dash feels both ways about Pippi: a tomato one time, a rose the next', () => {
     const players = [sitting(0, 'chat-person'), sitting(1, 'bot-4'), sitting(2, 'bot-3')];
-    // Pippi's Q♠: her own 1 in 3 says no; Dash's 2 + 2 in 8 yes; then his rivalry (the first 2 of 4), "tomato".
-    script = [1, 3, 1, 2];
+    // Pippi's Q♠: her own 1 in 3 says no; Dash's 1 + 2 in 8 yes; then his rivalry (the first 1 of 3), "tomato".
+    script = [1, 2, 0, 2];
     expect(reactionTo(ev('queen', 2), players, dice)).toEqual({ cat: 11, taunt: 'tomato', to: 12 });
-    expect(asked).toEqual([3, 8, 4, 3]);
-    // Or his liking (the last 2 of 4): "rose".
+    expect(asked).toEqual([3, 8, 3, 3]);
+    // Or his liking (the last 2 of 3), twice as likely: "rose".
     asked = [];
-    script = [1, 3, 2, 0];
+    script = [1, 2, 1, 0];
     expect(reactionTo(ev('queen', 2), players, dice)).toEqual({ cat: 11, taunt: 'rose', to: 12 });
-    expect(asked).toEqual([3, 8, 4, 2]);
+    expect(asked).toEqual([3, 8, 3, 2]);
   });
 
   it('Cali throws at a person who takes the J♦, sends throws straight back, and answers a rose with nothing', () => {

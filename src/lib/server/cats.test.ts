@@ -82,6 +82,12 @@ describe('the cats’ personalities', () => {
     expect(thrown('rival')).not.toContain('rose');
   });
 
+  it('has everyone pick on Rosie but Cali and Serena (as the owner described them)', () => {
+    const rosie = { username: 'bot-1', isBot: true };
+    const bullies = Object.keys(CATS).filter((u) => u !== 'bot-1' && feelingFor(CATS[u].rivals, rosie) > 0);
+    expect(bullies.sort()).toEqual(['bot-2', 'bot-3', 'bot-4', 'bot-5']);
+  });
+
   it('feels toward a cat by its username, falling back to every cat, and toward every person alike', () => {
     const f: Feelings = { cats: 3, each: { 'bot-5': 5, 'bot-2': 0 }, people: 1 };
     const cat = (username: string) => ({ username, isBot: true });

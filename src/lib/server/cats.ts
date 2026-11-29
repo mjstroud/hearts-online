@@ -149,8 +149,8 @@ export function withTraits(t: CatTraits = {}): CatPersonality {
  * it different from DEFAULT_CAT. A feeling toward one cat names it by username, with its name beside.
  */
 export const CATS: Readonly<Record<string, CatPersonality>> = {
-  // Rosie, the dumb cat: her answers come out a bit muddled. The others mostly pick on her (see their
-  // rivals), and she has it in for Serena.
+  // Rosie, the dumb cat: her answers come out a bit muddled. Everyone but Cali and Serena picks on her
+  // (see their rivals), and she has it in for Serena.
   'bot-1': withTraits({
     says: {
       shot: { own: ['shock', 'clap'] },
@@ -182,19 +182,26 @@ export const CATS: Readonly<Record<string, CatPersonality>> = {
     rivals: { cats: 3, each: { 'bot-5': 5, 'bot-1': 4, 'bot-2': 0 } }, // Carlito, Rosie, Raul
   }),
   // Dash, the friendliest: cheers on everyone, cat or person, and is sorry rather than amused when a
-  // person eats the Q♠. He still scraps with Pippi and Rosie now and then: a rose one time, a tomato the next.
+  // person eats the Q♠. He still scraps with Pippi and Rosie now and then: about one time in three, a tomato
+  // instead of a rose.
   'bot-4': withTraits({
     oneIn: { involved: 3 },
     onlooker: 2,
     says: { shot: { other: ['clap', 'clap', 'shock'] }, queen: { other: ['sob', 'shock'] } },
     friends: { cats: 2, people: 1 },
-    rivals: { each: { 'bot-3': 2, 'bot-1': 2 } }, // Pippi, Rosie
+    rivals: { each: { 'bot-3': 1, 'bot-1': 1 } }, // Pippi, Rosie
   }),
   // Carlito, the most timid: rarely speaks up, never about a person, never throws back, and is sweet on Dash.
   'bot-5': withTraits({
     oneIn: { involved: 8, trick: 60 },
     onlooker: 0,
-    says: { shot: { own: ['shock'] }, queen: { own: ['shock', 'sob'] }, trick: { own: ['shock'] } },
+    says: {
+      shot: { own: ['shock'] },
+      queen: { own: ['shock', 'sob'] },
+      hearts: { own: ['shock'] },
+      jack: { own: ['shock'] },
+      trick: { own: ['shock'] },
+    },
     hit: { tomato: ['shock', 'sob'], pie: ['shock', 'sob'] },
     throwsBack: [],
     friends: { each: { 'bot-4': 6 } }, // Dash
@@ -203,11 +210,11 @@ export const CATS: Readonly<Record<string, CatPersonality>> = {
   // Serena: friendly and a little timid. Quietly cheers everyone on, and never throws back.
   'bot-6': withTraits({
     oneIn: { involved: 5, trick: 40 },
-    says: { shot: { other: ['clap'] }, queen: { other: ['shock'] } },
+    says: { shot: { other: ['clap'] }, queen: { other: ['shock'] }, hearts: { own: ['shock'] } },
     throwsBack: [],
     friends: { cats: 1, people: 1 },
   }),
-  // Cali, the outsider: likes nobody, cat or person. A throw she answers always goes straight back
+  // Cali, the outsider: likes nobody, cat or person, though she leaves Rosie be. A throw she answers always goes straight back
   // (each still needs a `hit` answer, hence the devils), and a rose gets nothing at all.
   'bot-7': withTraits({
     oneIn: { throwBack: 1 },
@@ -215,7 +222,7 @@ export const CATS: Readonly<Record<string, CatPersonality>> = {
     says: { shot: { other: ['devil'] }, queen: { own: ['devil'], other: ['laugh', 'devil'] } },
     hit: { tomato: ['devil'], pie: ['devil'], fish: ['devil'], rose: [] },
     throwsBack: ['tomato', 'pie', 'fish'],
-    rivals: { cats: 2, people: 2 },
+    rivals: { cats: 2, people: 2, each: { 'bot-1': 0 } }, // Rosie
   }),
 };
 

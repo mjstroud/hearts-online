@@ -30,7 +30,7 @@ const ONLOOKER_ONE_IN = 8;
  * feelings whose weights add up to w speak about w times in N (always, from N up). Plain tricks come
  * every trick, so they get the biggest N.
  */
-const FEELING_OUT_OF: Readonly<Record<Moment, number>> = { shot: 4, queen: 8, jack: 8, hearts: 24, trick: 48 };
+const FEELING_OUT_OF: Readonly<Record<Moment, number>> = { shot: 4, queen: 8, jack: 8, hearts: 24, trick: 96 };
 /** A cat's two kinds of feeling, in the order they're drawn from. */
 const FEELING_KINDS: readonly Feeling[] = ['rival', 'friend'];
 
