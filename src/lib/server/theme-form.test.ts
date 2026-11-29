@@ -53,14 +53,11 @@ describe('saving without JavaScript', () => {
     expect(stored(user.id)).toBeNull();
   });
 
-  it('refuses unreadable colours, keeps the old theme, and gives back what was tried', () => {
+  it('saves colours that are hard to read too: the checks only warn', () => {
     const user = addUser();
-    submitThemeForm(user, { intent: 'save', back: '#0b3d91' });
-    const before = stored(user.id);
-    const res = submitThemeForm(getUser(user.id)!, { intent: 'save', back: '#0b3d91', red: '#ffd60a' });
-    expect(res).toMatchObject({ status: 400, colors: { ...DEFAULT_COLORS, back: '#0b3d91', red: '#ffd60a' } });
-    expect('error' in res && res.error).toMatch(/hard to read/);
-    expect(stored(user.id)).toBe(before);
+    const res = submitThemeForm(user, { intent: 'save', back: '#0b3d91', red: '#ffd60a' });
+    expect(res).toHaveProperty('done', 'saved');
+    expect(getUser(user.id)!.theme).toEqual({ v: 1, colors: { back: '#0b3d91', red: '#ffd60a' } });
   });
 
   it('refuses anything that isn’t a colour, rather than dropping it', () => {
