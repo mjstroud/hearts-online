@@ -84,6 +84,44 @@ export function jsonError(message: string, status = 400): Response {
   return Response.json({ error: message }, { status });
 }
 
+/** Mark a reply as never to be cached, e.g. one that says whose photo changed. */
+export function noStore(res: Response): Response {
+  res.headers.set('Cache-Control', 'no-store');
+  return res;
+}
+
+/**
+ * Read at most `limit` bytes of the body. Returns null when there's more than that, or when the
+ * stream fails (the server's own 64 KiB request cap ends it with an error).
+ */
+export async function readCapped(request: Request, limit: number): Promise<Uint8Array | null> {
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return null;
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.byteLength;
+  }
+  return out;
+}
+
 /** A 429 that says when to try again: `retryAfterMs` for a countdown, Retry-After in whole seconds for everyone else. */
 export function jsonTooSoon(message: string, retryAfterMs: number): Response {
   return Response.json({ error: message, retryAfterMs }, { status: 429, headers: { 'Retry-After': String(Math.ceil(retryAfterMs / 1000)) } });

@@ -40,6 +40,15 @@ const pace: { name: keyof GameSettings; title: string; body: string }[] = [
 </label>
 <input type="hidden" name="watchesForm" value="1" />
 
+<label class="toggle">
+  <input type="checkbox" name="restaurant" checked={settings.restaurant} />
+  <span>
+    <strong>Restaurant mode</strong>
+    <small>Everyone at this table sees the diner: its colours, the check after each hand, and now and then an Order up! You can change this during the game.</small>
+  </span>
+</label>
+<input type="hidden" name="lookForm" value="1" />
+
 {/* Never disabled, for the same reason: these can change mid-game. */}
 <fieldset class="stack pace">
   <legend class="label">Pace {locked && <span class="faint">· you can change these during the game</span>}</legend>

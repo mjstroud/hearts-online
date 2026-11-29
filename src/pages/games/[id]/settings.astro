@@ -5,6 +5,7 @@ import MoveTimerField from '../../../components/MoveTimerField.astro';
 import RuleSettings from '../../../components/RuleSettings.astro';
 import Layout from '../../../layouts/Layout.astro';
 import { avatarSrc } from '../../../lib/avatars';
+import { finalHandWords } from '../../../lib/diner';
 import { settingsFromForm } from '../../../lib/server/forms';
 import { GameError, deleteGame, endGame, getPlayers, loadGame, performAction, toGameError, updateSettings } from '../../../lib/server/games';
 import { readForm } from '../../../lib/server/http';
@@ -57,6 +58,8 @@ const finished = game.status === 'finished';
 const maxScore = game.state ? Math.max(...game.state.scores) : 0;
 const ending = !!game.state?.endAfterHand;
 const handNumber = game.state?.hand?.number;
+// At a restaurant table the host asks for the check instead. It's the same control.
+const finalHand = finalHandWords(game.settings.restaurant);
 // Anyone but the host can be taken out once the game is under way (in the waiting room it's done at the table).
 const ownerId = game.ownerId;
 const removable =
@@ -118,9 +121,9 @@ const removable =
               <>
                 <input type="hidden" name="intent" value="end-cancel" />
                 <div>
-                  <strong>This is the final hand</strong>
+                  <strong>{finalHand.set}</strong>
                   <p class="muted small">
-                    The game ends as soon as hand {handNumber} is finished. Everyone can see a “final hand” notice at the table.
+                    The game ends as soon as hand {handNumber} is finished. Everyone can see {finalHand.notice} at the table.
                   </p>
                 </div>
                 <div>
@@ -142,7 +145,7 @@ const removable =
                 </div>
                 <div>
                   <button class="btn btn-gold" type="submit">
-                    Make this the final hand
+                    {finalHand.ask}
                   </button>
                 </div>
               </>

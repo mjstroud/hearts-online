@@ -23,6 +23,8 @@ export interface GameSettings {
   autoPlayLast: boolean;
   /** End a hand early once nothing left can score, as every player can see from the face-up cards. */
   autoFinish: boolean;
+  /** Restaurant mode: everyone at this table sees the diner (its colours, the check, Order up!). */
+  restaurant: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -36,10 +38,19 @@ export const DEFAULT_SETTINGS: GameSettings = {
   // On for games already running too: stored settings get them through normalizeSettings.
   autoPlayLast: true,
   autoFinish: true,
+  // Off, so running games stay as they are until their host switches it on.
+  restaurant: false,
 };
 
 /** The settings a host may change once cards are dealt. The rest would change the rules of a hand in play. */
-export const MID_GAME_SETTINGS: readonly (keyof GameSettings)[] = ['scoreLimit', 'moveTimer', 'showWatches', 'autoPlayLast', 'autoFinish'];
+export const MID_GAME_SETTINGS: readonly (keyof GameSettings)[] = [
+  'scoreLimit',
+  'moveTimer',
+  'showWatches',
+  'autoPlayLast',
+  'autoFinish',
+  'restaurant',
+];
 
 /** Move-timer choices offered to hosts, in seconds. */
 export const MOVE_TIMER_OPTIONS: readonly number[] = [30, 60, 120, 300];
@@ -73,7 +84,16 @@ export function normalizeSettings(input: Partial<Record<keyof GameSettings, unkn
   }
   const timer = Number(input.moveTimer);
   s.moveTimer = MOVE_TIMER_OPTIONS.includes(timer) ? timer : null;
-  const flags = ['jackOfDiamonds', 'shootTheMoon', 'shootTheSun', 'noPointsOnFirstTrick', 'showWatches', 'autoPlayLast', 'autoFinish'] as const;
+  const flags = [
+    'jackOfDiamonds',
+    'shootTheMoon',
+    'shootTheSun',
+    'noPointsOnFirstTrick',
+    'showWatches',
+    'autoPlayLast',
+    'autoFinish',
+    'restaurant',
+  ] as const;
   for (const key of flags) {
     if (typeof input[key] === 'boolean') s[key] = input[key] as boolean;
   }

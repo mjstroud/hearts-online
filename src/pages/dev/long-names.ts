@@ -7,8 +7,9 @@ import { createPlaytest, publishPlayerChange } from '../../lib/server/games';
 /**
  * Dev only: a playtest table where every other seat has an old 32-character, one-word name, for
  * checking layouts on a phone. /dev/long-names seats five (?players=4 for four), and &me=long gives
- * your own local account a 32-character name too. &then=phones opens the table in /dev/phones. It
- * also works on the dev site (SITE_ENV=dev); the real site answers 404.
+ * your own local account a 32-character name too. &restaurant=1 turns restaurant mode on, and
+ * &then=phones opens the table in /dev/phones. It also works on the dev site (SITE_ENV=dev); the real
+ * site answers 404.
  */
 
 // One word each, so nothing can wrap. The W's are about the widest letters there are.
@@ -48,7 +49,10 @@ export const GET: APIRoute = ({ locals, url, redirect }) => {
   }
 
   const players = url.searchParams.get('players') === '4' ? 4 : 5;
-  const id = createPlaytest(user.id, `Long names, ${players} players`, DEFAULT_SETTINGS, players);
+  // The diner's look, from the first view (a playtest table allows every setting).
+  const restaurant = url.searchParams.get('restaurant') === '1';
+  const name = `Long names, ${players} players${restaurant ? ', diner' : ''}`;
+  const id = createPlaytest(user.id, name, { ...DEFAULT_SETTINGS, restaurant }, players);
   // The table was dealt with cats in seats 1 and up: swap in the long names. The deal doesn't know who sits where.
   transaction(() => {
     longNamedBots(players - 1).forEach((botId, i) =>

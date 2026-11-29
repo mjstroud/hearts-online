@@ -78,7 +78,7 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX password_resets_user ON password_resets(user_id);
   `,
-  // v5: create the cats up front (same names as CAT_NAMES in games.ts) so nobody can sign up as bot-1…bot-7.
+  // v5: create the cats up front (same names as CAT_NAMES in cats.ts) so nobody can sign up as bot-1…bot-7.
   `
   INSERT OR IGNORE INTO users (username, display_name, password_hash, is_bot, created_at) VALUES
     ('bot-1', 'Rosie', NULL, 1, CAST(strftime('%s', 'now') AS INTEGER) * 1000),

@@ -17,7 +17,7 @@
   import type { GameAction, GameView } from '../../lib/types';
   import { SITE_NAME } from '../../lib/ui';
   import FinalResults from './FinalResults.svelte';
-  import HandResult from './HandResult.svelte';
+  import HandResult, { loadReceipt } from './HandResult.svelte';
   import Lobby from './Lobby.svelte';
   import Table from './Table.svelte';
 
@@ -274,6 +274,11 @@
   const loadCelebration = () => (celebration ??= import('./HandEndCelebration.svelte'));
   let Celebration = $state.raw<CelebrationModule['default'] | null>(null);
 
+  // Restaurant mode's check is fetched once the table is a restaurant, so it's ready by the hand's end.
+  $effect(() => {
+    if (view.settings.restaurant) loadReceipt().catch(() => {});
+  });
+
   function handEnded(hand: HandSummary, before: GameView | null) {
     // Out of sight, or under a chat sheet: it plays as a page load once it's back in view.
     if (document.visibilityState === 'hidden' || chatCovers) {
@@ -342,13 +347,23 @@
   let resultWaiting = $state(false);
   $effect(() => {
     if (!resultWaiting || chatTyping) return;
+    let gone = false;
     const show = () => {
+      if (gone) return;
       resultWaiting = false;
       resultOpen = true;
     };
-    if (!chatOpen) return show();
-    const t = setTimeout(show, 400);
-    return () => clearTimeout(t);
+    // At a restaurant table the check takes the score table's place. On a page load its code may still be on
+    // its way, so wait for it (briefly), or the result opens as the plain table and then jumps.
+    const ready = untrack(() => view.settings.restaurant)
+      ? Promise.race([loadReceipt().catch(() => {}), new Promise((r) => setTimeout(r, 1500))])
+      : null;
+    const open = () => (ready ? ready.then(show) : show());
+    const t = chatOpen ? setTimeout(open, 400) : (open(), undefined);
+    return () => {
+      gone = true;
+      clearTimeout(t);
+    };
   });
 
   // The tap that skips does nothing else, so it can't also pick a card or land on the result's backdrop.
@@ -908,7 +923,15 @@
 {/if}
 
 {#if resultOpen && view.lastHand}
-  <HandResult gameId={view.id} summary={view.lastHand} players={view.players} onclose={closeResult} />
+  <HandResult
+    gameId={view.id}
+    summary={view.lastHand}
+    players={view.players}
+    diner={view.settings.restaurant}
+    me={view.me.seat}
+    table={view.name}
+    onclose={closeResult}
+  />
 {/if}
 
 {#if toast}

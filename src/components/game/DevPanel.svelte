@@ -89,24 +89,35 @@
   const setBots = (botMode: BotMode) => act({ type: 'dev:bots', botMode });
   const setSpeed = (speed: BotSpeed) => act({ type: 'dev:bots', speed });
 
-  // A random cat sends a random emote, or throws something at you. The server lets a playtest's owner send
-  // as its cats, with no cooldown, so the table's taunts can be tried at will.
+  // Each tap, a cat sends the next taunt on the list, and each throw goes to the next pair of thrower and
+  // target (cat to cat too), so every taunt and every flight path can be seen in turn. The server lets a
+  // playtest's owner send as its cats, with no cooldown, so they can be tried at will.
   let catNote = $state('');
+  // The whole list, in order. (Importing TAUNTS would add an export to the game page's shared taunts chunk.)
+  const ALL = [...EMOTES, ...THROWS];
+  let catTaunts = 0;
+  let catThrows = 0;
   function pick<T>(list: readonly T[]): T {
     return list[Math.floor(Math.random() * list.length)];
   }
   async function catTaunt() {
     const cats = view.players.filter((p) => p.isBot);
     if (!cats.length) return (catNote = 'No cats at this table.');
-    const throwing = Math.random() < 0.5;
-    const taunt = pick(throwing ? THROWS : EMOTES).id;
-    catNote = '';
+    const taunt = ALL[catTaunts++ % ALL.length];
+    let from = cats[catTaunts % cats.length];
+    let to: (typeof cats)[number] | null = null;
+    if (taunt.kind === 'throw') {
+      const pairs = cats.flatMap((c) => view.players.filter((p) => p.userId !== c.userId).map((p) => [c, p] as const));
+      // All four throws fly one path in turn, then the next path, so every kind meets every pair.
+      [from, to] = pairs[Math.floor(catThrows++ / THROWS.length) % pairs.length];
+    }
+    catNote = `${taunt.label}: ${nameOf(from.seat)}${to ? ` → ${nameOf(to.seat)}` : ''}`;
     // Plain fetch, not postJson: importing that here would split it out of the game page's own chunk.
     try {
       const res = await fetch(`/api/games/${view.id}/taunt`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ taunt, to: throwing ? view.me.userId : null, as: pick(cats).userId }),
+        body: JSON.stringify({ taunt: taunt.id, to: to?.userId ?? null, as: from.userId }),
       });
       if (!res.ok) catNote = ((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Failed (${res.status}).`;
     } catch {
@@ -201,7 +212,7 @@
 
       <div class="group">
         <span class="label">Chatter</span>
-        <button class="btn btn-sm" onclick={catTaunt} title="A random cat sends an emote, or throws something at you">Cat taunt</button>
+        <button class="btn btn-sm" onclick={catTaunt} title="A cat sends the next taunt on the list; throws take turns at every cat and you">Cat taunt</button>
         <button class="btn btn-sm" disabled={catWaiting} onclick={catChat} title="A random cat says something in the chat, 5 seconds later">Cat chat</button>
         {#if catNote}<span class="faint small" role="status">{catNote}</span>{/if}
       </div>

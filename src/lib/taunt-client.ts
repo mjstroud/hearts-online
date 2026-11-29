@@ -1,7 +1,7 @@
 /**
- * Where the table draws a taunt (Phase 4a). Worked out from the avatars' places as each one starts, since
- * they move when a phone turns and with the length of a name. Only TauntLayer.svelte imports this (types
- * aside), so it loads with the layer, not on every game page.
+ * Where the table draws a taunt (Phase 4a), and how a throw flies (5a). Worked out from the avatars' places
+ * as each one starts, since they move when a phone turns and with the length of a name. Only TauntLayer.svelte
+ * imports this in the browser (types aside), so it loads with the layer, not on every game page.
  */
 
 import type { TauntEvent } from './taunts';
@@ -125,19 +125,78 @@ export function beside(
   return { x, y, ux: dx / len, uy: dy / len, cost: avoid.reduce((c, o) => c + (meets(x, y, o, half) ? o.weight : 0), 0) };
 }
 
+// ----- Throws (Phase 5a): a lob from the thrower's avatar onto the target's, where it sticks for a moment.
+
 /**
- * A throw's flight from one avatar's centre to another's: five points on a lob, evenly spaced in time, so
- * at a steady pace between them it moves the way a thrown thing does. It rises in the middle, unless that
- * would leave the table (two top seats, with the screen's edge just above them), and then it dips instead.
+ * How each throw flies. Times in ms: in the air, then stuck on the target's avatar, then sliding off it.
+ * `move` names its turn in the air (TauntLayer's keyframes), `turns` how many whole turns it spins (whole,
+ * so it lands the right way up), `lift` how high it lobs against a full throw, and `splat` whether it
+ * squashes as it lands. A throw with no entry flies like the tomato.
  */
-export function arc(from: Spot, to: Spot): [number, number][] {
+export interface Flight {
+  fly: number;
+  stick: number;
+  off: number;
+  move: 'tumble' | 'frisbee' | 'flop' | 'sway';
+  turns: number;
+  lift: number;
+  splat: boolean;
+}
+
+export const FLIGHTS = {
+  // End over end.
+  tomato: { fly: 850, stick: 1100, off: 350, move: 'tumble', turns: 2, lift: 1, splat: true },
+  // Floats on a lower, slower lob with a gentle sway, and lands softly, tilted.
+  rose: { fly: 1000, stick: 1100, off: 350, move: 'sway', turns: 0, lift: 0.6, splat: false },
+  // Flips over and back, wiggling.
+  fish: { fly: 800, stick: 1100, off: 350, move: 'flop', turns: 0, lift: 1, splat: true },
+  // Spins flat like a frisbee, then turns to face its target.
+  pie: { fly: 900, stick: 1100, off: 350, move: 'frisbee', turns: 2, lift: 1, splat: true },
+} satisfies Record<string, Flight>;
+
+export const flightOf = (id: string): Flight => (FLIGHTS as Record<string, Flight | undefined>)[id] ?? FLIGHTS.tomato;
+
+/** The latest any throw lands after it starts, so a cat that's hit can answer after the impact (chatter.ts). */
+export const THROW_LANDS_MS = Math.max(...Object.values(FLIGHTS).map((f) => f.fly));
+/** How long a throw shows with reduced motion: already landed, and still. */
+export const THROW_STILL_MS = 1600;
+
+/** A thrown glyph's size at its largest (TauntLayer's .g): it only ever scales down, as scaling up blurs it. */
+export const THROW_PX = 38;
+/** How big it starts, at the thrower's avatar. */
+const LAUNCH = 0.5;
+/** Stuck, against the avatar and its ring. Squashed (TauntLayer's 1.25), an emoji laid out 1.37 times as wide
+ *  as its font size (Windows' emoji font) is still no wider than the avatar and its ring, so it can't reach
+ *  your hand's rank corners beside your own. */
+const STUCK = 0.58;
+/** How far a spinning emoji's box reaches from its centre, against its size (measured in Chrome on Windows),
+ *  so at the top of a lob near the arena's side it can't widen the page. */
+const REACH = 1;
+/** The highest a full lob rises; a short one rises 20px plus a quarter of its length. */
+const LOB = 90;
+
+/**
+ * A throw's lob from one avatar's centre to another's. It travels in a straight line at a steady pace while
+ * it rises and falls on a parabola: `h` above that line at the halfway point (below it, if negative). Its
+ * true peak never goes higher than TOP, and where there's next to no room above (two top seats held
+ * sideways, with the screen's edge just over them) it dips instead. `launch`, `peak` and `land` are its
+ * scale at the start, the top of the lob and stuck on the target, against THROW_PX; `width` is the arena's.
+ */
+export function lob(from: Spot, to: Spot, width: number, lift = 1): { h: number; launch: number; peak: number; land: number } {
+  const want = lift * Math.min(LOB, 20 + Math.hypot(to.x - from.x, to.y - from.y) / 4);
+  // Ends a and c below the highest it may go have room for a parabola (√a + √c)² / 4 high at the halfway point.
+  const top = Math.min(TOP, from.y, to.y);
+  const room = (Math.sqrt(from.y - top) + Math.sqrt(to.y - top)) ** 2 / 4;
+  // Half a lob still reads as one; with less room than that, a dip does better than a flat line.
+  const h = room >= want / 2 ? Math.min(want, room) : -want;
+  const land = Math.min(0.8, (STUCK * to.size) / THROW_PX);
+  // Nearer the viewer the higher it goes, but never so big at the top that it reaches past the arena's sides.
   const mx = (from.x + to.x) / 2;
-  const my = (from.y + to.y) / 2;
-  const h = Math.min(90, 20 + Math.hypot(to.x - from.x, to.y - from.y) / 4);
-  // The curve's halfway point is h from the middle when its control point is 2h away.
-  const cy = my - 2 * (my - h >= TOP ? h : -h);
-  return [0, 0.25, 0.5, 0.75, 1].map((t) => {
-    const s = 1 - t;
-    return [s * s * from.x + 2 * s * t * mx + t * t * to.x, Math.max(TOP, s * s * from.y + 2 * s * t * cy + t * t * to.y)];
-  });
+  const peak = clamp(LAUNCH + ((1 - LAUNCH) * Math.abs(h)) / LOB, land, Math.min(1, Math.min(mx, width - mx) / (REACH * THROW_PX)));
+  return { h, launch: LAUNCH, peak, land };
+}
+
+/** Where a lob is at time t (0 to 1): what TauntLayer's keyframes draw, for the tests. */
+export function lobAt(from: Spot, to: Spot, h: number, t: number): [number, number] {
+  return [from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t - 4 * h * t * (1 - t)];
 }
