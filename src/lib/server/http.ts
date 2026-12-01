@@ -28,10 +28,11 @@ export function siteOrigin(request: Request): string {
 
 /**
  * A page's address for link previews (og:url): the path alone, never the query. A join link opened
- * signed out lands on /login?next=/join/CODE, and a preview must not carry the code.
+ * signed out lands on /login?next=/join/CODE, and a preview must not carry the code. A password-reset
+ * link carries its token in the path, so its preview points at the sign-in page instead.
  */
 export function previewUrl(request: Request, url: URL): string {
-  return `${siteOrigin(request)}${url.pathname}`;
+  return `${siteOrigin(request)}${url.pathname.startsWith('/reset/') ? '/login' : url.pathname}`;
 }
 
 /**

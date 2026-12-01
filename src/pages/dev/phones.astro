@@ -182,12 +182,27 @@ const taunts =
     const path = `/games/${encodeURIComponent(game)}`;
     let loaded: Promise<void> | null = null;
 
-    /** Waits (up to 4s) until nothing in the frame is moving, leaving out anything that never ends. */
+    /** Waits (up to 4s) until nothing in the frame is moving, leaving out anything that never ends or repeats
+     *  (the turn ring spins three times). */
     const settle = async () => {
       const doc = frame.contentDocument;
       for (let tries = 0; doc && tries < 40; tries++) {
-        const moving = doc.getAnimations().some((a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity);
+        const moving = doc.getAnimations().some((a) => {
+          const t = a.effect?.getComputedTiming();
+          return a.playState === 'running' && t?.endTime !== Infinity && Number(t?.iterations ?? 1) <= 1;
+        });
         if (!moving) return;
+        await wait(100);
+      }
+    };
+
+    /** Sideways, the game scrolls its table into view when the phone turns (Table.svelte), a frame or more
+     *  after the resize and later still in a tab out of sight. Waits (up to 3s) for that, so the check
+     *  doesn't race it; a table that never gets there is still reported by the check. */
+    const placed = async () => {
+      for (let tries = 0; tries < 30; tries++) {
+        const r = frame.contentDocument?.querySelector('.arena')?.getBoundingClientRect();
+        if (!r || (r.top >= 0 && r.bottom <= (frame.contentWindow?.innerHeight ?? 0) + 1)) return;
         await wait(100);
       }
     };
@@ -214,6 +229,7 @@ const taunts =
       // come slowly in a tab that's out of sight), then for cards to finish sliding to their new places.
       await wait(1000);
       await settle();
+      if (s.sideways) await placed();
       // A game that isn't yours sends the frame to /games; a link followed inside it goes elsewhere.
       let at: string | undefined;
       try {
@@ -321,6 +337,8 @@ const taunts =
       const refusals = await sendAll(list);
       if (refusals.length) return refusals.map((text): Finding => ({ level: 'skip', text: `The taunts weren’t sent: ${text}` }));
       const showed = await until(() => up(overlay) >= list.length, 4000);
+      // None at all: they were held (the hand's end, chat open) or dropped (a hidden tab), so nothing gets checked.
+      if (!showed && !up(overlay)) return [{ level: 'skip', text: 'None of the taunts showed: held for the end of a hand or the chat, or the tab was hidden.' }];
       // Throws landed and done squashing, bubbles done popping. With reduced motion they're still from the start.
       const still = frame.contentWindow?.matchMedia('(prefers-reduced-motion: reduce)').matches;
       await wait(still ? 100 : overlay === 'throw' ? stuckMs : 500);

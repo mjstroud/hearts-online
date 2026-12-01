@@ -59,6 +59,9 @@ describe('canonical site address', () => {
     delete process.env.SITE_URL;
     const home = new URL('http://localhost:4321/');
     expect(previewUrl(req(home.href, { host: 'localhost:4321' }), home)).toBe('http://localhost:4321/');
+    // A reset link's token never goes in a preview.
+    const reset = new URL('http://localhost:4321/reset/s3cret-token');
+    expect(previewUrl(req(reset.href, { host: 'localhost:4321' }), reset)).toBe('http://localhost:4321/login');
   });
 
   it('leaves the real host, localhost and health checks alone', () => {

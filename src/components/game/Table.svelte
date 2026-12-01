@@ -127,6 +127,12 @@
 
   const t = $derived(view.table!);
   const n = $derived(view.players.length);
+  // The turn ring spins three times, then rests. A seat still on turn after a move (a trick's winner leading,
+  // or the last passer holding the opening card) keeps its class, so the ring swaps between two identical
+  // spins with every card played, which starts it again. Cards played this hand go up by one each move.
+  const spinAgain = $derived(
+    (t.handNumber + (t.phase === 'passing' ? 0 : 1 + (t.trickNumber - 1) * n + (t.current?.plays.length ?? 0))) % 2 === 1,
+  );
   const me = $derived(view.me.seat);
   const anchor = $derived(me ?? 0);
   const posOf = (seat: number): Pos => (n === 5 ? POS5 : POS4)[(seat - anchor + n) % n];
@@ -753,6 +759,7 @@
         <div
           class={`seat at-${pos}`}
           class:acting
+          class:again={acting && spinAgain}
           class:me={p.seat === me}
           class:glowing={glow?.seat === p.seat || fading?.seat === p.seat}
           data-user={p.userId}
@@ -1582,7 +1589,7 @@
   }
 
   /* Spinning ring on a pseudo-element so the badges on the avatar stay upright. The avatar (position: relative) sits on top.
-     It spins three times and then rests, still marking whose turn it is. It goes when the turn moves on, so it spins afresh at the seat's next turn. */
+     It spins three times and then rests, still marking whose turn it is; each move starts it again (spinAgain). */
   .acting .seat-avatar::before {
     content: '';
     position: absolute;
@@ -1593,7 +1600,17 @@
     will-change: transform;
   }
 
+  .acting.again .seat-avatar::before {
+    animation-name: spin-again;
+  }
+
   @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  @keyframes spin-again {
     to {
       transform: rotate(360deg);
     }
@@ -1602,7 +1619,8 @@
   /* Reduced motion: no spin, just a solid gold ring to match the gold plaque. Effects hold still
      for their moment (the global rule would finish them at once, invisible). */
   @media (prefers-reduced-motion: reduce) {
-    .acting .seat-avatar::before {
+    .acting .seat-avatar::before,
+    .acting.again .seat-avatar::before {
       animation: none;
       will-change: auto;
       background: var(--gold);

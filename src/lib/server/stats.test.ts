@@ -219,4 +219,25 @@ describe('stats kept between views', () => {
     }
     expect(gameStats(id).hands).toEqual([]);
   });
+
+  it('notice an undo of several hands that replays the newest one word for word', () => {
+    const owner = addUser();
+    const id = createPlaytest(owner, 'Sandbox', normalizeSettings({ scoreLimit: null }), 4);
+    performAction(id, owner, { type: 'dev:ai', scope: 'hand' });
+    performAction(id, owner, { type: 'dev:ai', scope: 'hand' });
+    expect(gameStats(id).hands.map((h) => h.number)).toEqual([1, 2]);
+    // As an undo back past hand 1 and a replay would leave it: hand 1 different, hand 2 the same text, both newer.
+    const rows = sql('SELECT number, record FROM hands WHERE game_id = ? ORDER BY number').all(id) as { number: number; record: string }[];
+    const first = JSON.parse(rows[0].record) as HandRecord;
+    const replayedFirst = JSON.stringify({ ...first, scores: first.scores.map((s, i) => (i === 0 ? s + 13 : s)) });
+    vi.advanceTimersByTime(60_000);
+    sql('DELETE FROM hands WHERE game_id = ?').run(id);
+    for (const [number, record] of [
+      [1, replayedFirst],
+      [2, rows[1].record],
+    ] as const)
+      sql('INSERT INTO hands (game_id, number, record, completed_at) VALUES (?, ?, ?, ?)').run(id, number, record, Date.now());
+    expect(gameStats(id).hands).toEqual(getHandRecords(id).map(handFacts));
+    expect(gameStats(id).hands[0].scores[0]).toBe(first.scores[0] + 13);
+  });
 });

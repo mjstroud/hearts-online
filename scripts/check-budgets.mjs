@@ -32,7 +32,7 @@ const BUDGETS = {
   image: 15 * KB,
   // Except the link preview (a name starting "og"), a 1200×630 picture shown when an invite link is pasted.
   ogImage: 150 * KB,
-  // All of restaurant mode's art together (names starting "diner"): ROADMAP.md's cap for Restaurant mode.
+  // All of restaurant mode's art together (named diner… or in diner/): ROADMAP.md's cap for Restaurant mode.
   diner: 30 * KB,
 };
 
@@ -336,11 +336,13 @@ const artFiles = clientFiles.filter((f) => isSvg(f) || isRaster(f));
 /** What a piece of art costs: an SVG gzipped, an image as stored. */
 const artSize = (f) => (isSvg(f) ? gzipSize(f) : rawSize(f));
 const byArtSize = (a, b) => artSize(b) - artSize(a) || label(a).localeCompare(label(b));
-const isOg = (f) => /^og/i.test(path.basename(f));
-const isDiner = (f) => /^diner/i.test(path.basename(f));
+// The link preview: og… or link-preview… (the art bench's name for it).
+const isOg = (f) => /^(og|link-preview)/i.test(path.basename(f));
+// Restaurant art ships named diner… or in a diner/ folder, whatever the drawing was called on the bench.
+const isDiner = (f) => /(^|\/)diner/i.test(label(f));
 
 console.log(
-  `\nArt: each SVG at most ${kb(BUDGETS.svg)} gzipped, each image at most ${kb(BUDGETS.image)} as stored (a link preview, og…, ${kb(BUDGETS.ogImage)})`,
+  `\nArt: each SVG at most ${kb(BUDGETS.svg)} gzipped, each image at most ${kb(BUDGETS.image)} as stored (a link preview, og… or link-preview…, ${kb(BUDGETS.ogImage)})`,
 );
 printTable([
   ['file', 'raw', 'gzip', ''],
@@ -355,7 +357,7 @@ if (!artFiles.length) console.log('  (No art files in the build.)');
 
 const dinerFiles = artFiles.filter(isDiner).sort(byArtSize);
 const dinerTotal = dinerFiles.reduce((t, f) => t + artSize(f), 0);
-console.log(`\nRestaurant art (names starting "diner"): at most ${kb(BUDGETS.diner)} together, SVGs gzipped and images as stored`);
+console.log(`\nRestaurant art (named diner… or in diner/): at most ${kb(BUDGETS.diner)} together, SVGs gzipped and images as stored`);
 printTable([
   ['file', 'counted', ''],
   ...dinerFiles.map((f) => [label(f), kb(artSize(f)), isSvg(f) ? 'gzipped' : 'as stored']),

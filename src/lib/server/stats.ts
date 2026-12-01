@@ -84,6 +84,7 @@ export function handFacts(r: HandRecord): HandFacts {
 interface StoredRow {
   number: number;
   record: string;
+  completedAt: number;
 }
 interface MemoEntry {
   newest: StoredRow;
@@ -94,7 +95,9 @@ interface MemoEntry {
 const MEMO_GAMES = 500;
 const memo = new Map<string, MemoEntry>();
 
-const sameRow = (a: StoredRow, b: StoredRow | undefined) => !!b && a.number === b.number && a.record === b.record;
+// The time as well as the text: a playtest undo can take back several hands and replay the newest one word for word.
+const sameRow = (a: StoredRow, b: StoredRow | undefined) =>
+  !!b && a.number === b.number && a.completedAt === b.completedAt && a.record === b.record;
 
 function readHands(gameId: string, after: number): HandFacts[] {
   const rows = sql('SELECT record FROM hands WHERE game_id = ? AND number > ? ORDER BY number').all(gameId, after) as { record: string }[];
@@ -102,14 +105,14 @@ function readHands(gameId: string, after: number): HandFacts[] {
 }
 
 const storedRow = (gameId: string, number: number) =>
-  sql('SELECT number, record FROM hands WHERE game_id = ? AND number = ?').get(gameId, number) as StoredRow | undefined;
+  sql('SELECT number, record, completed_at AS completedAt FROM hands WHERE game_id = ? AND number = ?').get(gameId, number) as StoredRow | undefined;
 
 /** Every finished hand of a game, oldest first. Shared between views, so never change it in place. */
 export function storedHands(gameId: string): readonly HandFacts[] {
   const had = memo.get(gameId);
   // Taken out and put back, so the Map's order runs from the game viewed longest ago.
   memo.delete(gameId);
-  const newest = sql('SELECT number, record FROM hands WHERE game_id = ? ORDER BY number DESC LIMIT 1').get(gameId) as StoredRow | undefined;
+  const newest = sql('SELECT number, record, completed_at AS completedAt FROM hands WHERE game_id = ? ORDER BY number DESC LIMIT 1').get(gameId) as StoredRow | undefined;
   if (!newest) return [];
   let hands: readonly HandFacts[];
   if (had && sameRow(had.newest, newest)) hands = had.hands;
