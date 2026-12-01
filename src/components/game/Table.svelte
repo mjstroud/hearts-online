@@ -1386,17 +1386,30 @@
     border: 1px solid transparent;
     color: var(--text);
     box-shadow: var(--plaque-shadow);
-    transition:
-      border-color 0.2s,
-      box-shadow 0.2s;
+    transition: border-color 0.2s;
+  }
+
+  /* The acting glow, on a layer of its own so it fades in and out by opacity rather than animating a shadow.
+     First in the plaque at z-index -1: over the plaque's own shadow, under a Sun or Moon glow. */
+  .plaque::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: -1px;
+    border-radius: inherit;
+    box-shadow:
+      0 0 0 1px var(--gold),
+      0 0 22px -4px var(--gold);
+    opacity: 0;
+    transition: opacity 0.2s;
   }
 
   .acting .plaque {
     border-color: var(--gold);
-    box-shadow:
-      0 0 0 1px var(--gold),
-      0 0 22px -4px var(--gold),
-      var(--plaque-shadow);
+  }
+
+  .acting .plaque::before {
+    opacity: 1;
   }
 
   .plaque-text {
@@ -1568,14 +1581,15 @@
     }
   }
 
-  /* Spinning ring on a pseudo-element so the badges on the avatar stay upright. The avatar (position: relative) sits on top. */
+  /* Spinning ring on a pseudo-element so the badges on the avatar stay upright. The avatar (position: relative) sits on top.
+     It spins three times and then rests, still marking whose turn it is. It goes when the turn moves on, so it spins afresh at the seat's next turn. */
   .acting .seat-avatar::before {
     content: '';
     position: absolute;
     inset: 0;
     border-radius: 50%;
     background: conic-gradient(from 0deg, var(--gold), var(--heart), var(--gold));
-    animation: spin 2.6s linear infinite;
+    animation: spin 2.6s linear 3;
     will-change: transform;
   }
 

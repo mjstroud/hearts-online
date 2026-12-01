@@ -85,7 +85,6 @@
     height: 14px;
     min-width: 2px;
     border-radius: 0 4px 4px 0;
-    transition: filter 0.15s;
   }
 
   .hovered .bar {
