@@ -7,6 +7,7 @@ import HandReviewDialog from '../../../components/game/HandReviewDialog.svelte';
 import Layout from '../../../layouts/Layout.astro';
 import { avatarSrc } from '../../../lib/avatars';
 import { passLabel } from '../../../lib/engine/rules';
+import { keptPlayingLabel, sheetRows } from '../../../lib/scoresheet';
 import { isMember, loadGame, wasRemoved } from '../../../lib/server/games';
 import { avg, gameStats } from '../../../lib/server/stats';
 import { fmtAvg, signed } from '../../../lib/ui';
@@ -25,7 +26,10 @@ const standings = seated
   .map((p) => ({ ...p, total: totals[p.seat], rank: 1 + totals.filter((t) => t < totals[p.seat]).length }))
   .sort((a, b) => a.total - b.total || a.seat - b.seat);
 const lastHand = hands.at(-1);
-const newestFirst = hands.slice().reverse();
+// Each "Keep playing" gets a divider in the sheet and a line on the chart, from the game's own history of them.
+const extensions = game.state?.extensions ?? [];
+const rows = sheetRows(hands.slice().reverse(), extensions);
+const marks = extensions.map((e) => ({ after: e.afterHand, label: keptPlayingLabel(e) }));
 // For the trick review: each hand number below is a button that HandReviewDialog listens for, so
 // the page carries no tricks and the review loads only when someone asks. Names are by seat.
 const names: string[] = [];
@@ -73,7 +77,7 @@ for (const p of seated) names[p.seat] = p.displayName;
 
       <section class="panel panel-pad stack">
         <h2 class="panel-title">Running totals</h2>
-        <ScoreChart client:visible series={series.map((s) => ({ name: s.name, totals: s.totals }))} height={300} />
+        <ScoreChart client:visible series={series.map((s) => ({ name: s.name, totals: s.totals }))} marks={marks} height={300} />
       </section>
     </div>
 
@@ -108,7 +112,16 @@ for (const p of seated) names[p.seat] = p.displayName;
                 </tr>
               </thead>
               <tbody>
-                {newestFirst.map((h) => {
+                {rows.map((row) => {
+                  if ('kept' in row)
+                    return (
+                      <tr class="kept">
+                        <td colspan={seated.length + 1}>
+                          <span>{keptPlayingLabel(row.kept)}</span>
+                        </td>
+                      </tr>
+                    );
+                  const h = row.hand;
                   const idx = h.number - 1;
                   const low = Math.min(...h.scores);
                   return (
@@ -301,6 +314,21 @@ for (const p of seated) names[p.seat] = p.displayName;
     display: block;
     font-size: 11.5px;
     color: var(--faint);
+  }
+
+  /* Where the host chose Keep playing. The words stay in view when a wide sheet scrolls sideways. */
+  tr.kept td {
+    padding-top: 7px;
+    padding-bottom: 7px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    background: rgb(var(--hi) / 0.03);
+  }
+
+  tr.kept span {
+    position: sticky;
+    left: 14px;
   }
 
   .legend {

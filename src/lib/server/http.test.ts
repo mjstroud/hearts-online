@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { canonicalRedirect, clientIp, safeNext, siteOrigin } from './http';
+import { canonicalRedirect, clientIp, previewUrl, safeNext, siteOrigin } from './http';
 
 describe('redirects after sign-in', () => {
   it('keeps paths on this site', () => {
@@ -49,6 +49,16 @@ describe('canonical site address', () => {
     const www = new URL('http://www.shootthesun.com/');
     expect(canonicalRedirect(req(www.href, { host: 'www.shootthesun.com' }), www)!.headers.get('location')).toBe('https://shootthesun.com/');
     expect(siteOrigin(req('http://x/', { host: 'hearts-table.fly.dev' }))).toBe('https://shootthesun.com');
+  });
+
+  it('gives link previews the page’s path on the public address, without the query', () => {
+    process.env.SITE_URL = 'https://shootthesun.com';
+    // A join link opened signed out lands here: the preview must not carry the code.
+    const login = new URL('http://hearts-table.fly.dev/login?next=%2Fjoin%2FABC123#top');
+    expect(previewUrl(req(login.href, { host: 'hearts-table.fly.dev' }), login)).toBe('https://shootthesun.com/login');
+    delete process.env.SITE_URL;
+    const home = new URL('http://localhost:4321/');
+    expect(previewUrl(req(home.href, { host: 'localhost:4321' }), home)).toBe('http://localhost:4321/');
   });
 
   it('leaves the real host, localhost and health checks alone', () => {
