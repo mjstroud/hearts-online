@@ -4,8 +4,21 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { ChatShow } from '../../lib/chat-client';
-  import { COVER, type Obstacle, type Rect, type Spot, THROW_STILL_MS, type TauntShow, beside, flightOf, lob } from '../../lib/taunt-client';
-  import { EMOTES, THROWS, tauntById } from '../../lib/taunts';
+  import {
+    COVER,
+    EMOTE_PX,
+    type Obstacle,
+    type Rect,
+    type Spot,
+    THROW_PX,
+    THROW_STILL_MS,
+    type TauntShow,
+    beside,
+    flightOf,
+    lob,
+  } from '../../lib/taunt-client';
+  import { EMOTES, THROWS, type Taunt, tauntById } from '../../lib/taunts';
+  import TauntArt from './TauntArt.svelte';
 
   interface Props {
     /** Taunts to draw, newest last (Game.svelte keeps them). */
@@ -30,7 +43,7 @@
   // never animationend).
   interface Item {
     key: number;
-    emoji: string;
+    taunt: Taunt;
     cls: string;
     style: string;
     /** A throw's turn in the air (taunt-client's FLIGHTS); none for an emote. */
@@ -111,7 +124,7 @@
       ms = still ? THROW_STILL_MS : f.fly + f.stick + f.off;
       item = {
         key,
-        emoji: t.emoji,
+        taunt: t,
         cls: f.splat ? 't splat' : 't',
         move: f.move,
         style:
@@ -125,7 +138,7 @@
       // An emote: a bubble beside the sender's avatar.
       const b = beside(from, { width: box.width, height: box.height }, obstacles(box, s.from), room(box));
       const origin = `${Math.round(50 - b.ux * 50)}% ${Math.round(50 - b.uy * 50)}%`;
-      item = { key, emoji: t.emoji, cls: 'b', style: `left:${px(b.x)};top:${px(b.y)};transform-origin:${origin}` };
+      item = { key, taunt: t, cls: 'b', style: `left:${px(b.x)};top:${px(b.y)};transform-origin:${origin}` };
     }
     items.push(item);
     setTimeout(() => {
@@ -259,11 +272,13 @@
   }
 </script>
 
-<!-- Everything drawn here is marked data-overlay, so /dev/phones can see it over a rank corner (src/lib/phone-check.ts). -->
+<!-- Everything drawn here is marked data-overlay, so /dev/phones can see it over a rank corner (src/lib/phone-check.ts).
+     Each taunt draws in TauntArt's square. The CSS writes out taunt-client's sizes: a bubble is BUBBLE_R × 2 across and
+     a throw's .up is THROW_PX square (taunt-art.test.ts checks). -->
 <div class="taunts" bind:this={layer} aria-hidden="true">
   {#each items as it (it.key)}{#if it.move}<span class={it.cls} style={it.style} data-overlay="throw"
-        ><span class="up"><span class="g {it.move}">{it.emoji}</span></span></span
-      >{:else}<span class={it.cls} style={it.style} data-overlay="bubble">{it.emoji}</span>{/if}{/each}
+        ><span class="up"><span class="g {it.move}"><TauntArt taunt={it.taunt} px={THROW_PX} at="table" /></span></span></span
+      >{:else}<span class={it.cls} style={it.style} data-overlay="bubble"><TauntArt taunt={it.taunt} px={EMOTE_PX} at="table" /></span>{/if}{/each}
   {#each notes as n (n.key)}<span class="note" data-key={n.key} data-overlay="chat-preview" style={`--ms: ${n.ms}ms`} {@attach place(n.from)}
       ><span>{n.text}</span></span
     >{/each}
@@ -293,7 +308,7 @@
             mine = { taunt: t.id, to };
             send(t.id, to);
             close();
-          }}>{t.emoji}</button
+          }}><TauntArt taunt={t} px={EMOTE_PX} at="tray" /></button
         >
       {/each}
     </div>
@@ -321,8 +336,6 @@
     border-radius: 50%;
     background: var(--card-face);
     box-shadow: var(--plaque-shadow);
-    font-size: 28px;
-    line-height: 1;
     animation: pop 2.2s var(--ease) both;
   }
 
@@ -382,8 +395,33 @@
     display: grid;
     place-items: center;
     height: 100%;
-    font-size: 38px;
-    line-height: 1;
+  }
+
+  /* As it always has, a thrown emoji wider than its square (Windows') starts at its left edge. */
+  .t .g > :global(.art) {
+    place-content: normal;
+  }
+
+  /* A drawn throw lands (taunt-art.ts) as a splat squashes. Reduced motion: landed only. */
+  .t :global([data-state='air']) {
+    opacity: 0;
+    animation: art-air 0.12s linear var(--f) backwards;
+  }
+
+  .t :global([data-state='landed']) {
+    animation: art-landed 0.12s linear var(--f) backwards;
+  }
+
+  @keyframes art-air {
+    from {
+      opacity: 1;
+    }
+  }
+
+  @keyframes art-landed {
+    from {
+      opacity: 0;
+    }
   }
 
   .tumble {
@@ -572,7 +610,8 @@
     .tumble,
     .frisbee,
     .flop,
-    .sway {
+    .sway,
+    .t :global([data-state]) {
       animation: none;
     }
   }
@@ -628,13 +667,13 @@
   }
 
   .grid button {
+    display: grid;
+    place-items: center;
     height: 48px;
     padding: 0;
     border: 1px solid var(--border);
     border-radius: 12px;
     background: rgb(var(--lo) / 0.25);
-    font-size: 28px;
-    line-height: 1;
     cursor: pointer;
     transition: transform 0.15s var(--ease);
   }

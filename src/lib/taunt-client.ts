@@ -27,6 +27,8 @@ export interface Box {
 
 /** Half an emote bubble's width, so a bubble near an edge stays whole. */
 export const BUBBLE_R = 22;
+/** The square a taunt is drawn in, in an emote's bubble and in the tray (TauntArt.svelte). */
+export const EMOTE_PX = 28;
 /** The gap between an avatar and its bubble: enough to clear the plaque's own padding around the avatar. */
 const GAP = 6;
 /** Grazing an edge by this much doesn't count as covering it. */
@@ -164,13 +166,13 @@ export const THROW_STILL_MS = 1600;
  *  0.3s), and still sticks a while. A function, so the taunts' layer can leave it out. */
 export const throwsStuckMs = () => THROW_LANDS_MS + 350;
 
-/** A thrown glyph's size at its largest (TauntLayer's .g): it only ever scales down, as scaling up blurs it. */
+/** The square a throw is drawn in, at its largest (TauntLayer's .up): it only ever scales down, as scaling up blurs it. */
 export const THROW_PX = 38;
 /** How big it starts, at the thrower's avatar. */
 const LAUNCH = 0.5;
 /** Stuck, against the avatar and its ring. Squashed (TauntLayer's 1.25), an emoji laid out 1.37 times as wide
  *  as its font size (Windows' emoji font) is still no wider than the avatar and its ring, so it can't reach
- *  your hand's rank corners beside your own. */
+ *  your hand's rank corners beside your own. A drawing stays inside its square, so it's narrower still. */
 const STUCK = 0.58;
 /** How far a spinning emoji's box reaches from its centre, against its size (measured in Chrome on Windows),
  *  so at the top of a lob near the arena's side it can't widen the page. */
