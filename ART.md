@@ -6,7 +6,7 @@ The [drawing spec](#drawing-spec) at the end covers colours, backgrounds to test
 
 ## 0. Settle the style first
 
-Draw three test pieces, then look at them at real size before drawing the rest. Between them they cover the smallest sizes, a face, and the site's namesake:
+Draw three test pieces, then look at them at real size on the **art bench** before drawing the rest. The bench is `/dev/art` on the dev site (or a local dev server). Choose a file, named as its card says (`tomato.svg`), and it shows everywhere that drawing appears, at real size, on every test background and felt. Nothing is uploaded. Between them they cover the smallest sizes, a face, and the site's namesake:
 
 - [ ] **The tomato**, in flight and splatted. It sticks on an avatar at about 20px, the smallest any detailed drawing gets.
 - [ ] **The laugh emote**, as a face at 28px.
@@ -256,9 +256,16 @@ A cartoony piece is usually 1.5–3 KB of drawing, about 0.6–1.2 KB once compr
 
 ## What the code needs before the art lands (not your job)
 
-- A dev-only review sheet (`/dev/art`): every slot at its real size, with today's stand-ins, on the cream felt, a diner table and a dark theme, with reduced motion on or off. You pick an SVG on your computer and see it in place, with no upload.
-- A check in `/dev/phones` that no art covers a card's corner. Today's check can't see overlays.
-- A size budget for art files, a way to ship still art as one file, and a slot in the taunts that falls back to the emoji.
-- Link-preview tags in the page header (text now, your image later).
-- A still Sun and Moon for the shot under reduced motion. Today it shows only the words.
-- The restaurant pieces' placement: rings building up hand by hand, props in the corners, the napkin and the waiter.
+Done on 2026-12-01:
+
+- [x] The art bench (`/dev/art`): every slot at its real size, with today's stand-ins, on any felt and ART.md's test backgrounds. It shows each file's compressed size against its budget.
+- [x] A check in `/dev/phones` that no art covers a card's corner, plus a run with the cats' throws and bubbles up.
+- [x] A size budget for art files (see [Why lean matters](#why-lean-matters)).
+- [x] A slot in the taunts for drawings, falling back to the emoji.
+- [x] Link-preview text on every page; your image is the last piece.
+
+Still to do, once the first drawings arrive:
+
+- [ ] A way to ship still art (icons, empty states, props) as one file.
+- [ ] A still Sun and Moon for the shot under reduced motion. Today it shows only the words.
+- [ ] The restaurant pieces' placement: rings building up hand by hand, props in the corners, the napkin and the waiter.
