@@ -78,7 +78,6 @@ Open ones first, then the fixed ones, oldest first.
 **Open**
 
 - **On small upright phones the tip toast covers the hand's middle rank corners while it shows.** "Tap any avatar to send one back" (Game.svelte's `.toast`, `pointer-events: none`) sits over the hand for a few seconds. It's a page notice, not art, so `/dev/phones` doesn't report it. Found 2026-12-01; the owner's call whether it matters.
-- **A thrown emoji sits a few pixels right of centre.** On Windows the emoji is wider than its 38px box and overflows to the right (about 7px at full size, 4px stuck). The drawn-taunt slot keeps that on purpose so today's emoji look exactly as before (`.t .g > :global(.art) { place-content: normal }` in TauntLayer.svelte); drawings are centred anyway. Deleting that rule centres the emoji too: a small visible change, so the owner's call.
 
 **Fixed**
 
@@ -106,6 +105,7 @@ The Phase 1 fixes are all commit `b103966`, live in `release-2026-11-26.1`.
 - **Fixed (2026-12-01): upright phones lost `.page`'s top and bottom room.** The 640px `.container` rule sets only the sides now, so pages get their 24px above and 64px below again. The live table didn't move (every box under `.layout` measured the same at all eight sizes).
 - **Fixed (2026-12-01): the scoreboard had no marker for extended games.** The score sheet has a divider row where a game was kept playing ("Kept playing · limit 100 → 150"), and the running-totals chart a dashed line (src/lib/scoresheet.ts).
 - **Fixed (2026-12-01): `/dev/phones` could fail a sideways size by racing the table's own scroll.** It checked one second after each switch, and a busy or hidden tab can take longer to scroll the table into place, so a sideways size sometimes reported your plaque "below the screen". It now waits (up to 3s) for the table to be placed, and no longer waits out the turn ring's spin.
+- **Fixed (2026-12-01): thrown emoji sat a few pixels right of centre.** On Windows a thrown emoji is wider than its 38px box and used to overflow to the right (about 7px at full size, 4px stuck). It's centred in its box now, as drawings will be; checked at every phone size with a throw stuck on every avatar.
 
 ## Phases
 
