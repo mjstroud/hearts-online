@@ -27,6 +27,14 @@ export function siteOrigin(request: Request): string {
 }
 
 /**
+ * A page's address for link previews (og:url): the path alone, never the query. A join link opened
+ * signed out lands on /login?next=/join/CODE, and a preview must not carry the code.
+ */
+export function previewUrl(request: Request, url: URL): string {
+  return `${siteOrigin(request)}${url.pathname}`;
+}
+
+/**
  * With SITE_URL set, requests that arrive on any other host (the fly.dev address, www.) are
  * permanently redirected there, so everyone shares one address and one sign-in cookie.
  * Health checks are left alone: the host polls the machine directly.
