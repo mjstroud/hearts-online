@@ -169,11 +169,11 @@ export const throwsStuckMs = () => THROW_LANDS_MS + 350;
 /** The square a throw is drawn in, at its largest (TauntLayer's .up): it only ever scales down, as scaling up blurs it. */
 export const THROW_PX = 38;
 /** How big it starts, at the thrower's avatar. */
-const LAUNCH = 0.5;
+export const LAUNCH = 0.5;
 /** Stuck, against the avatar and its ring. Squashed (TauntLayer's 1.25), an emoji laid out 1.37 times as wide
  *  as its font size (Windows' emoji font) is still no wider than the avatar and its ring, so it can't reach
  *  your hand's rank corners beside your own. A drawing stays inside its square, so it's narrower still. */
-const STUCK = 0.58;
+export const STUCK = 0.58;
 /** How far a spinning emoji's box reaches from its centre, against its size (measured in Chrome on Windows),
  *  so at the top of a lob near the arena's side it can't widen the page. */
 const REACH = 1;

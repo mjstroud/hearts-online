@@ -1,5 +1,6 @@
 ---
 import Layout from '../../layouts/Layout.astro';
+import DevNav from '../../components/dev/DevNav.astro';
 import { catTaunts } from '../../lib/phone-check';
 import { PHONES, SIDEWAYS, viewport } from '../../lib/phones';
 import { devToolsEnabled } from '../../lib/server/env';
@@ -45,6 +46,7 @@ const taunts =
           The sizes from CLAUDE.md’s phone rule. {inApp ? 'Each is the whole screen, as an installed app.' : 'Each is what a browser leaves the page, after its own bars (an estimate).'}
           Sideways iPhones lose their notch from the width. Play a few cards in the frame to check other moments.
         </p>
+        <DevNav />
       </div>
     </div>
 

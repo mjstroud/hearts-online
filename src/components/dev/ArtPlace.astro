@@ -1,0 +1,521 @@
+---
+/**
+ * One place a drawing shows on the art bench, drawn the way the site draws it today (a copy of its
+ * look, with the real cards and avatars). Styles are in src/pages/dev/art.astro.
+ */
+import { AVATARS, FELTS, FELTS_AT, PHOTO, glowPx, landedPx, type Place, type Slot } from '../../lib/art-bench';
+import { EMOTES, THROWS } from '../../lib/taunts';
+import Avatar from '../Avatar.astro';
+import PlayingCard from '../PlayingCard.svelte';
+import ArtImg from './ArtImg.astro';
+
+interface Props {
+  item: Slot;
+  place: Place;
+}
+
+const { item: slot, place: p } = Astro.props;
+const art = { drawing: slot.id, standIn: slot.standIn, standInSrc: slot.standInSrc, tint: slot.tint };
+// The test players: a photo, initials on a colour, and a cat with no photo.
+const PEOPLE = [
+  { name: 'Wolfe Schlegel', seed: 'wolfe', src: PHOTO },
+  { name: 'Ada Byron', seed: 'ada' },
+  { name: 'Cali', seed: 'cali', isBot: true },
+];
+const LONG = 'Wolfeschlegelsteinhausenbergerdo';
+// A four-player trick, laid out as Table.svelte lays it out.
+const TRICK = [
+  ['KS', 'top'],
+  ['9C', 'left'],
+  ['AD', 'right'],
+  ['2H', 'bottom'],
+] as const;
+const diner = FELTS.find((f) => f.id === 'diner')!.style;
+const round = (n: number) => Math.round(n * 10) / 10;
+const isThrow = THROWS.some((t) => t.id === slot.id);
+---
+
+<figure class="ab-place">
+  {
+    p.kind === 'tray' && (
+      <div class="ab-row">
+        {[false, true].map((off) => (
+          <div class="ab-tray panel" class:list={{ 'ab-off': off }}>
+            <p class="ab-tray-head">
+              {isThrow ? (
+                <>
+                  Throw at&nbsp;<span class="ab-nm">{LONG}</span>
+                </>
+              ) : (
+                'Send an emote'
+              )}
+              {off && <span class="ab-wait num">Ready in 12s</span>}
+            </p>
+            <div class="ab-tray-grid">
+              {(isThrow ? THROWS : EMOTES).map((t) => (
+                <span class="ab-tray-btn" class:list={{ 'ab-this': t.id === slot.id }}>
+                  <ArtImg drawing={t.id} w={28} standIn={t.emoji} />
+                </span>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    )
+  }
+
+  {
+    p.kind === 'bubble' && (
+      <div class="ab-patch ab-felt ab-row">
+        {PEOPLE.map((who) => (
+          <span class="ab-bubble-at">
+            <span class="ab-plate">
+              <span class="ab-sa">
+                <Avatar {...who} size={34} />
+              </span>
+            </span>
+            <span class="ab-bubble">
+              <ArtImg {...art} w={28} />
+            </span>
+          </span>
+        ))}
+      </div>
+    )
+  }
+
+  {
+    p.kind === 'flight' && (
+      <div class="ab-patch ab-felt ab-row ab-frames">
+        {p.frames.map((f) => (
+          <span class="ab-frame">
+            <ArtImg {...art} w={f.size} style={f.transform ? `transform:${f.transform}` : ''} />
+          </span>
+        ))}
+      </div>
+    )
+  }
+
+  {
+    p.kind === 'landed' && (
+      <div class="ab-landed">
+        {AVATARS.map((a) => (
+          <span class="faint ab-col">
+            {a.layout} {landedPx(a.box)}px
+          </span>
+        ))}
+        {PEOPLE.map((who) =>
+          AVATARS.map((a) => (
+            <span class="ab-plate">
+              <span class="ab-sa">
+                <Avatar {...who} size={a.av} />
+                <ArtImg {...art} w={landedPx(a.box)} class="ab-on-avatar" style={p.tilt ? `--tilt:${p.tilt}deg` : ''} />
+              </span>
+            </span>
+          )),
+        )}
+      </div>
+    )
+  }
+
+  {
+    (p.kind === 'counter' || p.kind === 'pill' || p.kind === 'card') && (
+      <div class="ab-patch ab-felt ab-row">
+        {p.kind === 'counter' && (
+          <div class="ab-counter">
+            <strong class="num">8</strong>
+            <span class="ab-ctext">
+              <span>tricks left</span>
+              <span class="ab-dots">
+                {Array.from({ length: 13 }, (_, i) => (
+                  <i class:list={{ on: i < 8 }} />
+                ))}
+              </span>
+            </span>
+            <span class="ab-facts">
+              {p.fact === 'watch' ? (
+                <>
+                  <span class="ab-heart" style="color: var(--heart)">
+                    ♥&#xFE0E;
+                  </span>
+                  <span class="ab-watch" style={`color:${p.color}`}>
+                    <ArtImg {...art} w={p.size} />
+                    &nbsp;<span class="ab-nm">{LONG}</span>
+                  </span>
+                </>
+              ) : (
+                <span class="ab-heart" style={`color:${p.color}`}>
+                  <ArtImg {...art} w={p.size} fs={p.fact === 'queen' ? 15 : p.size} />
+                </span>
+              )}
+            </span>
+          </div>
+        )}
+        {p.kind === 'pill' &&
+          p.sizes.map((s) => (
+            <span class="ab-msg">
+              <ArtImg {...art} w={s} />
+              &nbsp;<span class="ab-nm">{LONG}</span>&nbsp;eats the Queen · +13
+            </span>
+          ))}
+        {p.kind === 'card' &&
+          p.widths.map((w) => (
+            <span class="ab-cardx">
+              <span class="ab-cardbox">
+                <PlayingCard card="JD" width={w} />
+                <ArtImg {...art} w={w} h={round(w * 1.4)} class="ab-over" />
+                <span class="ab-ko ab-ko-rank" />
+                <span class="ab-ko ab-ko-tag" />
+              </span>
+              <span class="faint">{w}px</span>
+            </span>
+          ))}
+      </div>
+    )
+  }
+
+  {
+    p.kind === 'marks' && (
+      <div class="ab-patch ab-panel ab-row">
+        <span class="ab-marks" style={`color:${p.color}`}>
+          <ArtImg {...art} w={p.size} />
+          <span style="color: var(--muted)">Q♠</span>
+        </span>
+        <strong class="num">+13</strong>
+      </div>
+    )
+  }
+
+  {
+    p.kind === 'banner' && (
+      <div class={`ab-banner ab-${p.tone}`}>
+        <ArtImg {...art} w={30} />
+        <div>
+          <strong>{LONG} shot the {p.tone === 'sun' ? 'Sun' : 'Moon'}!</strong>
+          <span class="ab-sub">{p.tone === 'sun' ? 'Won every trick. Everyone else takes +52.' : 'All hearts and the Queen. Everyone else takes +26.'}</span>
+        </div>
+      </div>
+    )
+  }
+
+  {
+    (p.kind === 'glow' || p.kind === 'at-avatar') && (
+      <div class="ab-row">
+        {AVATARS.map((a) => (
+          <span class="ab-plate ab-roomy" style={slot.id === 'moon' ? 'color: var(--sky)' : 'color: var(--gold)'}>
+            <span class="ab-sa">
+              <ArtImg {...art} w={glowPx(a.box)} class={p.kind === 'glow' ? 'ab-behind' : 'ab-on-avatar'} />
+              <Avatar {...PEOPLE[0]} size={a.av} />
+            </span>
+            <span class="faint ab-small">
+              {a.layout} {glowPx(a.box)}px
+            </span>
+          </span>
+        ))}
+      </div>
+    )
+  }
+
+  {
+    p.kind === 'shot' &&
+      [
+        { name: 'iPhone SE in a browser', w: 375, h: 548 },
+        { name: 'A 1440×940 window', w: 1440, h: 940 },
+      ].map((f) => (
+        <div class="ab-canvas">
+          <div class="ab-fit">
+            <div class={`ab-shot ab-c-${p.tone}`} style={`width:${f.w}px;height:${f.h}px`}>
+              <ArtImg {...art} w={round(0.9 * Math.min(f.w, f.h))} class="ab-centre">
+                <span class="ab-orb" />
+              </ArtImg>
+              <p class="ab-shot-words">
+                <span class="ab-glyph">{p.tone === 'sun' ? '☀︎' : '☾'}</span>
+                <strong class="display">{LONG}</strong>
+                <span>shot the {p.tone === 'sun' ? 'Sun' : 'Moon'}!</span>
+              </p>
+            </div>
+          </div>
+          <p class="faint ab-small">
+            {f.name}, {f.w}×{f.h}: the drawing at {round(0.9 * Math.min(f.w, f.h))}px
+            <span class="ab-scale" />
+          </p>
+        </div>
+      ))
+  }
+
+  {
+    (p.kind === 'felt' || p.kind === 'decor' || p.kind === 'tabletop') && (
+      <div class="ab-canvases" style={p.kind === 'felt' && !p.diner ? '' : diner}>
+        {p.kind === 'tabletop' && (
+          <label class="ab-small muted ab-tile-pick">
+            Tile size{' '}
+            <select class="ab-select" data-tile>
+              {[32, 48, 64, 96, 128].map((n) => (
+                <option value={n} selected={n === 64}>
+                  {n}px
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {FELTS_AT.map((f, i) => {
+          const sizes = p.kind === 'decor' ? (i === 2 ? p.desktop : p.phone) : [];
+          const faint = p.kind === 'decor' ? (i < 2 ? (p.phoneFaint ?? p.faint) : p.faint) : undefined;
+          // A felt moment grows with the trick, so it still shows round the cards on a big table.
+          const spot = p.kind === 'felt' ? Math.round((p.spot * f.tw) / FELTS_AT[0].tw) : 0;
+          const drawn = spot ? [spot] : sizes;
+          return (
+            <div class="ab-canvas">
+              <div class="ab-fit">
+                <div class="ab-felt ab-table" style={`width:${f.w}px;height:${f.h}px;--tw:${f.tw}px`}>
+                  {p.kind === 'tabletop' && <span class="ab-tiled" data-slot={slot.id} />}
+                  {spot > 0 && <ArtImg {...art} w={spot} class="ab-centre" />}
+                  {sizes.map((s, j) => (
+                    <ArtImg
+                      {...art}
+                      w={round(s * (slot.aspect ?? 1))}
+                      h={s}
+                      class={`ab-corner ab-corner-${j}`}
+                      style={faint ? `opacity:${faint};color:var(--felt-strong)` : 'color:var(--felt-strong)'}
+                    />
+                  ))}
+                  {(p.kind !== 'felt' || p.cards) && (
+                    <div class="ab-trick">
+                      {TRICK.map(([card, at]) => (
+                        <div class={`ab-played ab-at-${at}`}>
+                          <PlayingCard card={card} width="var(--tw)" />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <p class="faint ab-small">
+                {f.name}, {f.w}×{f.h}, cards {f.tw}px{drawn.length ? `; the drawing at ${drawn.join(' and ')}px` : ''}
+                <span class="ab-scale" />
+              </p>
+            </div>
+          );
+        })}
+      </div>
+    )
+  }
+
+  {
+    p.kind === 'napkin' && (
+      <div class="ab-row ab-top">
+        {[268, 310].map((w) => (
+          <div class="ab-canvas">
+            <div class="ab-fit">
+              <div class="ab-napkin" style={`width:${w}px`}>
+                <ArtImg drawing="napkin-top" w={w} h="auto" />
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <div class="ab-nrow">
+                    <ArtImg drawing="napkin-middle" w={w} h="auto" />
+                    <span class="ab-nline">
+                      <span class="ab-nm">{n === 1 ? LONG : ['Ada', 'Cali', 'Carlito', 'Jo'][n - 2]}</span>
+                      <ArtImg drawing={`tally-${n}`} w={28} h={18} tint />
+                    </span>
+                  </div>
+                ))}
+                <ArtImg drawing="napkin-bottom" w={w} h="auto" />
+              </div>
+            </div>
+            <p class="faint ab-small">
+              {w}px wide<span class="ab-scale" />
+            </p>
+          </div>
+        ))}
+      </div>
+    )
+  }
+
+  {
+    p.kind === 'receipt' && (
+      <div class="ab-receipt">
+        <p class="ab-rline">
+          <span class="ab-nm">{LONG}</span>
+          <span>13.00</span>
+        </p>
+        {p.sizes.map((s) => (
+          <p class="ab-order">
+            <ArtImg {...art} w={s} />
+            <strong>Order up!</strong>
+          </p>
+        ))}
+      </div>
+    )
+  }
+
+  {
+    p.kind === 'inline' && (
+      <div class:list={['ab-patch ab-row', p.look.startsWith('tag') || p.look === 'clock' ? 'ab-plate-bg' : 'ab-page']}>
+        {p.look === 'chat' && (
+          <span class="ab-chat">
+            <ArtImg {...art} w={p.size} />
+            <span class="ab-count num">2</span>
+          </span>
+        )}
+        {p.look === 'button' && (
+          <span class="btn btn-ghost btn-sm ab-btn">
+            <ArtImg {...art} w={p.size} /> {p.text}
+          </span>
+        )}
+        {p.look.startsWith('chip') && (
+          <span class:list={['badge', { gold: p.look === 'chip-gold', sky: p.look === 'chip-sky' }]}>
+            <ArtImg {...art} w={p.size} /> {p.text}
+          </span>
+        )}
+        {(p.look.startsWith('tag') || p.look === 'clock') && (
+          <span class:list={['ab-tag', p.look, { 'ab-big-clock': p.look === 'clock' && p.size > 12 }]}>
+            <ArtImg {...art} w={p.size} /> {p.text}
+          </span>
+        )}
+        {p.look === 'birthday' && (
+          <span class="ab-bday">
+            {slot.id !== 'party-popper' && <ArtImg {...art} w={p.size} />} Happy birthday, <strong class="ab-nm">{LONG}</strong>!
+            {slot.id === 'party-popper' && <ArtImg {...art} w={p.size} />}
+          </span>
+        )}
+      </div>
+    )
+  }
+
+  {
+    p.kind === 'tile' && (
+      <div class="ab-patch ab-panel ab-row">
+        <span class={`ab-tile ab-t-${p.look}`} style={`width:${p.box}px;height:${p.box}px;border-radius:${p.radius}px`}>
+          <ArtImg {...art} w={p.size} />
+        </span>
+      </div>
+    )
+  }
+
+  {
+    p.kind === 'plain' && (
+      <div class:list={['ab-patch ab-plain', p.on === 'felt' ? 'ab-felt' : 'ab-panel']} style={p.color ? `color:${p.color}` : ''}>
+        <ArtImg {...art} w={p.w} h={p.h ?? p.w} fs={p.fs} />
+        {p.text && <p class:list={[p.on === 'felt' ? 'ab-felt-text' : 'muted']}>{p.text}</p>}
+      </div>
+    )
+  }
+
+  {
+    p.kind === 'avatars' && (
+      <div class="ab-patch ab-plate-bg ab-row">
+        {p.sizes.map((s) => (
+          <span class="avatar" style={`--size:${s}px;--avatar:#444`}>
+            <ArtImg {...art} w={round(s * 0.38)} fs={round(s * 0.38)} />
+          </span>
+        ))}
+      </div>
+    )
+  }
+
+  {
+    p.kind === 'brand' && (
+      <div class="ab-row">
+        <span class="ab-tabs">
+          <span class="ab-tab">
+            <ArtImg {...art} w={16} standInSrc="/favicon.svg" /> Shoot the Sun
+          </span>
+        </span>
+        <span class="ab-header">
+          <ArtImg {...art} w={30}>
+            <span class="ab-markbox" style="border-radius: 9px; font-size: 16px">
+              ♥
+            </span>
+          </ArtImg>
+          <span class="ab-brandname">Shoot the Sun</span>
+        </span>
+        <span class="panel ab-auth">
+          <ArtImg {...art} w={44}>
+            <span class="ab-markbox" style="border-radius: 13px; font-size: 22px">
+              ♥
+            </span>
+          </ArtImg>
+          <strong class="display">Welcome back</strong>
+        </span>
+      </div>
+    )
+  }
+
+  {
+    p.kind === 'tab' && (
+      <div class="ab-row">
+        <span class="ab-tabs">
+          <span class="ab-tab">
+            <ArtImg {...art} w={16} /> Shoot the Sun
+          </span>
+        </span>
+        <span class="ab-tabs ab-light">
+          <span class="ab-tab">
+            <ArtImg {...art} w={16} /> Shoot the Sun
+          </span>
+        </span>
+        {p.sizes
+          .filter((s) => s > 16)
+          .map((s) => (
+            <span class="ab-patch ab-page">
+              <ArtImg {...art} w={s} />
+            </span>
+          ))}
+      </div>
+    )
+  }
+
+  {
+    p.kind === 'app-icon' && (
+      <div class="ab-row ab-top">
+        {[
+          { cls: 'ab-round', size: 180, label: 'An iPhone’s corners' },
+          { cls: '', size: 180, label: 'The safe zone (central 80%)', safe: true },
+          { cls: 'ab-circle', size: 180, label: 'Cropped to a circle' },
+          { cls: 'ab-round', size: 60, label: 'On a home screen' },
+        ].map((icon) => (
+          <span class="ab-cardx">
+            <span class={`ab-app ${icon.cls}`}>
+              <ArtImg {...art} w={icon.size} />
+              {icon.safe && <span class="ab-safe" />}
+            </span>
+            <span class="faint">{icon.label}</span>
+          </span>
+        ))}
+      </div>
+    )
+  }
+
+  {
+    p.kind === 'status-bar' && (
+      <div class="ab-row">
+        <span class="ab-status num">
+          9:41 <ArtImg {...art} w={24} />
+          <span class="ab-status-end">5G ▮▮▮</span>
+        </span>
+        <span class="ab-patch ab-plate-bg" style="color: #fff">
+          <ArtImg {...art} w={96} />
+        </span>
+      </div>
+    )
+  }
+
+  {
+    p.kind === 'og' && (
+      <div class="ab-canvas">
+        <div class="ab-fit">
+          <div class="ab-og" style="width: 1200px; height: 630px">
+            <ArtImg {...art} w={1200} h={630} />
+            <span class="ab-square" />
+          </div>
+        </div>
+        <p class="faint ab-small">
+          1200×630, the dashed square is what a square crop keeps<span class="ab-scale" />
+        </p>
+      </div>
+    )
+  }
+
+  <figcaption class="ab-cap">
+    <strong>{p.title}</strong>
+    {p.from.map((line) => <span class="ab-src">{line}</span>)}
+  </figcaption>
+</figure>

@@ -1,0 +1,42 @@
+---
+/**
+ * One drawing on the art bench (/dev/art): today's stand-in until the owner picks a file, then the file,
+ * drawn by an <img> (or, for one-colour art, as a mask in the place's own colour). The page's script
+ * fills in every copy of a drawing at once by data-slot. Nothing from the file ever enters the page's
+ * markup. A stand-in that isn't text or a picture comes in as children.
+ */
+interface Props {
+  /** Which drawing: its file name in ART.md (tomato, sun…). */
+  drawing: string;
+  /** The box the drawing is fitted into, in px. */
+  w: number;
+  /** Its height: the same as w unless given, or 'auto' to follow the drawing's own shape. */
+  h?: number | 'auto';
+  standIn?: string;
+  standInSrc?: string;
+  /** The stand-in's font size, when it isn't the box's height. */
+  fs?: number;
+  tint?: boolean;
+  class?: string;
+  style?: string;
+}
+
+const { drawing, w, h = w, standIn = '', standInSrc, fs, tint = false, class: cls, style = '' } = Astro.props;
+const auto = h === 'auto';
+const custom = Astro.slots.has('default');
+const size = `--w:${w}px;${auto ? '' : `--h:${h}px;`}${fs ? `--fs:${fs}px;` : ''}`;
+---
+
+<span class:list={['ai', cls, { auto, tint, 'ai-none': !custom && !standIn && !standInSrc }]} data-slot={drawing} style={size + style} aria-hidden="true"
+  >{
+    custom ? (
+      <span class="si">
+        <slot />
+      </span>
+    ) : standInSrc ? (
+      <img class="si" src={standInSrc} alt="" />
+    ) : (
+      standIn && <span class="si">{standIn}</span>
+    )
+  }<img class="f" alt="" />{tint && <span class="m" />}</span
+>
