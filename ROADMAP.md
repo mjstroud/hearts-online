@@ -1,6 +1,6 @@
 # Roadmap
 
-Updated 2026-12-01: [art prep and fixes](#art-prep-and-fixes-2026-12-01) are on the dev site, and [ART.md](ART.md) lists the drawings for the art pass. Before that, updated 2026-11-28, checked against the code and the git history. Phases 1 to 3 are live, and so is the [phone pass](#phone-pass-before-phase-4) (`release-2026-11-27.1`, polished in `.2`). Phase 4 was planned on 2026-11-26 after a read of the code it touches, and its [code pointers](#phase-4-code-pointers) cover the sideways layout. Every open question is answered (see [Decisions](#decisions)). Phase 4 is live: 4a (taunts) as `release-2026-11-27.4` and 4b (chat, migration v9) as `release-2026-11-28.1`, with back closing the chat added in `.2` (see [Phase 4](#phase-4-talk-and-tease)). Neither needed a budget rise. Phase 5 (personality) started on 2026-11-28 without new graphics: 5a and 5b are live as `release-2026-11-28.4`, and 5c (your colours, migration v10) as `release-2026-11-28.5`. The graphics moved to an [art pass](#art-pass-when-the-owners-designs-are-ready) once the owner has designed them.
+Updated 2026-12-01: [art prep and fixes](#art-prep-and-fixes-2026-12-01) are live as `release-2026-12-01.1`, and [ART.md](ART.md) lists the drawings for the art pass. Before that, updated 2026-11-28, checked against the code and the git history. Phases 1 to 3 are live, and so is the [phone pass](#phone-pass-before-phase-4) (`release-2026-11-27.1`, polished in `.2`). Phase 4 was planned on 2026-11-26 after a read of the code it touches, and its [code pointers](#phase-4-code-pointers) cover the sideways layout. Every open question is answered (see [Decisions](#decisions)). Phase 4 is live: 4a (taunts) as `release-2026-11-27.4` and 4b (chat, migration v9) as `release-2026-11-28.1`, with back closing the chat added in `.2` (see [Phase 4](#phase-4-talk-and-tease)). Neither needed a budget rise. Phase 5 (personality) started on 2026-11-28 without new graphics: 5a and 5b are live as `release-2026-11-28.4`, and 5c (your colours, migration v10) as `release-2026-11-28.5`. The graphics moved to an [art pass](#art-pass-when-the-owners-designs-are-ready) once the owner has designed them.
 
 Sizes are in Claude Code working sessions:
 
@@ -403,13 +403,13 @@ The tabletop, glass rings, props, napkin scoreboard and cat waiter wait for the 
 
 ### Art prep and fixes (2026-12-01)
 
-While the owner designs the art from [ART.md](ART.md), everything the art pass could build without drawings, plus the open bugs. **Status: on the dev site, not released.** No migration, no new `GameView` fields. Built in four parallel branches, merged, then reviewed by four reviewers with a skeptic each (six small findings, all fixed).
+While the owner designs the art from [ART.md](ART.md), everything the art pass could build without drawings, plus the open bugs. **Status (2026-12-01): live** as `release-2026-12-01.1` (main facfe6a, Fly release v25), at the owner's go-ahead, after the real site had been quiet for over two hours. No migration, no new `GameView` fields; a volume snapshot was taken anyway, `vs_D2aj6vp741GhVQ3Y2aLoOb`. The owner OK'd the link-preview wording, and asked for thrown emoji to be centred, which went out in the same release. Built in four parallel branches, merged, then reviewed by four reviewers with a skeptic each (six small findings, all fixed).
 
 - **Art prep:** ART.md, the `/dev/art` bench, art budgets, `/dev/phones` seeing overlays (plus a taunt check), and a slot for drawn taunts. See [Art pass](#art-pass-when-the-owners-designs-are-ready).
 - **Bugs fixed:** /stats re-reading every hand, the two endless loops, shadow and filter transitions, the 13px admin box, upright pages' lost top and bottom room, and no marker for kept-playing games (see [Bugs found](#bugs-found)).
-- **Link previews:** og and twitter tags on every page (the wording is the owner's to OK): "Online Hearts with house rules, for family games that run all year.", with each page's title. `og:url` is path-only, and a reset link's points at /login.
+- **Link previews:** og and twitter tags on every page (wording OK'd by the owner): "Online Hearts with house rules, for family games that run all year.", with each page's title. `og:url` is path-only, and a reset link's points at /login.
 - **Budgets:** game page JS 54.0 of 55 KB, its CSS 13.2 of 14 KB; TauntLayer 6.8 KB.
-- **Checked:** 673 tests, the type check, the build and the budgets. In headless Edge on a production build: `/dev/phones` at all eight sizes with 4 and 5 players and 32-character names, plain, with a throw stuck on every avatar and with a bubble by every cat (all fine); today's emoji taunts pixel-identical before and after; the turn ring starting again when a trick's winner leads, and holding still in gold under reduced motion; `/dev/art` with no sideways scroll at 360px. **Not checked:** a real phone, Firefox (the plaque's new glow layer is worth a look there) and Safari.
+- **Checked:** 673 tests, the type check, the build and the budgets. In headless Edge on a production build: `/dev/phones` at all eight sizes with 4 and 5 players and 32-character names, plain, with a throw stuck on every avatar and with a bubble by every cat (all fine); today's emoji taunts pixel-identical before and after; thrown emoji centred on their box once stuck (0–0.1px off, from about 4px), the turn ring starting again when a trick's winner leads, and holding still in gold under reduced motion; `/dev/art` with no sideways scroll at 360px. **Not checked:** a real phone, Firefox (the plaque's new glow layer is worth a look there) and Safari.
 
 ### Art pass (when the owner's designs are ready)
 
@@ -420,7 +420,7 @@ Moved out of Phase 5 on 2026-11-28: the owner wants to design the graphics befor
 - **M–L: restaurant decor:** the diner tabletop, glass rings, props, the napkin scoreboard and the cat waiter (see [Restaurant mode](#restaurant-mode)), plus the personal restaurant preset.
 - **Maybe:** cat-only taunts, drawn.
 
-**Prep done 2026-12-01, without any drawings** (on dev, see [Art prep and fixes](#art-prep-and-fixes-2026-12-01)):
+**Prep done 2026-12-01, without any drawings** (live in `release-2026-12-01.1`, see [Art prep and fixes](#art-prep-and-fixes-2026-12-01)):
 
 - **[ART.md](ART.md)**: the owner's list of every drawing, with sizes, states and a drawing spec.
 - **`/dev/art`, the art bench:** every drawing in ART.md at the sizes the site draws it, with today's stand-in. The owner chooses an SVG or PNG and sees it in place, on the test backgrounds and on any felt.
