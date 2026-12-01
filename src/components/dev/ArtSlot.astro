@@ -1,0 +1,67 @@
+---
+/**
+ * One drawing's card on the art bench: its name and file name, a picker, every place it shows, and a
+ * strip of ART.md's test backgrounds at its smallest size.
+ */
+import { BACKGROUNDS, PHOTO, type Slot } from '../../lib/art-bench';
+import ArtImg from './ArtImg.astro';
+import ArtPlace from './ArtPlace.astro';
+
+interface Props {
+  item: Slot;
+}
+
+const { item: slot } = Astro.props;
+// The strip keeps big pieces (a felt moment, the link preview) to a thumbnail of the same shape.
+const aspect = slot.aspect ?? 1;
+const round = (n: number) => Math.round(n * 10) / 10;
+const fitH = Math.min(slot.min, 56, 112 / aspect);
+const h = round(fitH);
+const w = round(fitH * aspect);
+---
+
+<article class="panel ab-slot" id={`slot-${slot.id}`} data-slot-card={slot.id}>
+  <header class="ab-slot-head">
+    <div class="ab-slot-name">
+      <h3>{slot.name}</h3>
+      <p class="faint ab-small">
+        <span class="num">{slot.id}.svg</span>{slot.tint ? ' · one colour' : ''}
+      </p>
+    </div>
+    <div class="ab-pick">
+      <label class="btn btn-sm">
+        Choose a file
+        <input class="ab-file" type="file" accept=".svg,image/svg+xml,.png,image/png" data-for={slot.id} />
+      </label>
+      <button class="btn btn-ghost btn-sm" type="button" data-clear={slot.id} hidden>Clear</button>
+    </div>
+  </header>
+  <p class="ab-small ab-info" data-info={slot.id} aria-live="polite">
+    {slot.standIn || slot.standInSrc ? 'Showing today’s stand-in.' : 'Nothing stands in yet: the dashed box is the drawing’s space.'}
+  </p>
+  {slot.note && <p class="muted ab-small">{slot.note}</p>}
+  {slot.places.map((place) => <ArtPlace item={slot} place={place} />)}
+  <figure class="ab-place">
+    <div class="ab-strip">
+      {
+        BACKGROUNDS.map((b) => (
+          <span class="ab-swatch" style={`background:${b.color ?? `url("${PHOTO}") center / cover`};color:${b.ink}`} title={b.label}>
+            <ArtImg
+              drawing={slot.id}
+              w={w}
+              h={h}
+              fs={slot.standInScale ? round(h * slot.standInScale) : undefined}
+              standIn={slot.standIn}
+              standInSrc={slot.standInSrc}
+              tint={slot.tint}
+            />
+          </span>
+        ))
+      }
+    </div>
+    <figcaption class="ab-cap">
+      <strong>ART.md’s test backgrounds, at {h}px</strong>
+      <span class="ab-src">{BACKGROUNDS.map((b) => b.label).join(', ')}</span>
+    </figcaption>
+  </figure>
+</article>

@@ -271,7 +271,8 @@ const groups: { title: string; items: GameListItem[] }[] = [
     color: var(--gold);
   }
 
-  /* Pulse an opacity ring (composited) instead of animating box-shadow (repaints every frame). */
+  /* Pulse an opacity ring (composited) instead of animating box-shadow (repaints every frame). Three pulses,
+     then the plain badge, which still says Your turn. */
   .pulse {
     position: relative;
     z-index: 0;
@@ -285,7 +286,7 @@ const groups: { title: string; items: GameListItem[] }[] = [
     border-radius: inherit;
     background: rgb(240 71 91 / 0.14);
     opacity: 0;
-    animation: pulse 2s ease-in-out infinite;
+    animation: pulse 2s ease-in-out 3;
     pointer-events: none;
   }
 

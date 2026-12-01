@@ -42,6 +42,7 @@
   <div class="confetti" aria-hidden="true">
     {#each pieces as p, i (i)}
       <span
+        data-overlay="confetti"
         class:round={p.round}
         style={`left: ${p.x}%; width: ${p.w}px; height: ${p.round ? p.w : p.h}px; background: ${p.colour}; --dx: ${p.dx}vw; --turn: ${p.turn}deg; animation-duration: ${p.ms}ms; animation-delay: ${p.delay}ms`}
       ></span>

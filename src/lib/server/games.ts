@@ -229,7 +229,7 @@ export function wasRemoved(gameId: string, userId: number): boolean {
 
 /** Whoever played one seat of one hand. */
 export type Occupant = Pick<SeatedPlayer, 'userId' | 'displayName' | 'isBot'>;
-export type OccupantOf = (record: HandRecord, seat: number) => Occupant | undefined;
+export type OccupantOf = (record: Pick<HandRecord, 'number' | 'players'>, seat: number) => Occupant | undefined;
 
 /** Someone the host took out mid-game. The hands up to `throughHand` are theirs. */
 export interface RemovedPlayer {

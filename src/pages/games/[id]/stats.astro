@@ -21,7 +21,7 @@ const avgCrib = avg(
   hands.reduce((sum, h) => sum + h.cribPoints, 0),
   handCount,
 );
-const queenInCrib = hands.filter((h) => h.crib.includes('QS')).length;
+const queenInCrib = hands.filter((h) => h.queenInCrib).length;
 
 /** Leader for a metric, or null if nobody stands out yet. */
 function top(metric: (s: PlayerStats) => number, lowest = false) {

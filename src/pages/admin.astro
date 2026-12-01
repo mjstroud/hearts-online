@@ -275,9 +275,10 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
     font-size: 13px;
   }
 
+  /* No smaller than .input's 16px, or an iPhone zooms the page in when the box is tapped. */
   .mono {
     font-family: var(--font-mono, monospace);
-    font-size: 13px;
+    font-size: 16px;
   }
 
   .made {

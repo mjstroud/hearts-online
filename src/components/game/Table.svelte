@@ -127,6 +127,12 @@
 
   const t = $derived(view.table!);
   const n = $derived(view.players.length);
+  // The turn ring spins three times, then rests. A seat still on turn after a move (a trick's winner leading,
+  // or the last passer holding the opening card) keeps its class, so the ring swaps between two identical
+  // spins with every card played, which starts it again. Cards played this hand go up by one each move.
+  const spinAgain = $derived(
+    (t.handNumber + (t.phase === 'passing' ? 0 : 1 + (t.trickNumber - 1) * n + (t.current?.plays.length ?? 0))) % 2 === 1,
+  );
   const me = $derived(view.me.seat);
   const anchor = $derived(me ?? 0);
   const posOf = (seat: number): Pos => (n === 5 ? POS5 : POS4)[(seat - anchor + n) % n];
@@ -753,6 +759,7 @@
         <div
           class={`seat at-${pos}`}
           class:acting
+          class:again={acting && spinAgain}
           class:me={p.seat === me}
           class:glowing={glow?.seat === p.seat || fading?.seat === p.seat}
           data-user={p.userId}
@@ -779,7 +786,7 @@
               {#if glow?.seat === p.seat}{#key glow.kind}<WatchGlow kind={glow.kind} level={glow.level} ignite={glow.ignite} flare={glow.flare} />{/key}{/if}
               <Avatar name={p.name} seed={p.username} isBot={p.isBot} src={p.avatar} size="var(--av)" />
               {#if p.birthday}
-                <svg class="hat" viewBox="0 0 24 30" aria-hidden="true"
+                <svg class="hat" viewBox="0 0 24 30" aria-hidden="true" data-overlay="party-hat"
                   ><path d="M12 4 21 27q-9 3-18 0z" fill="#ff4f8b" stroke="#1d1b19" stroke-width=".8" /><circle cx="10" cy="15" r="1.6" fill="#ffd23f" /><circle
                     cx="14.6"
                     cy="20.5"
@@ -1386,17 +1393,30 @@
     border: 1px solid transparent;
     color: var(--text);
     box-shadow: var(--plaque-shadow);
-    transition:
-      border-color 0.2s,
-      box-shadow 0.2s;
+    transition: border-color 0.2s;
+  }
+
+  /* The acting glow, on a layer of its own so it fades in and out by opacity rather than animating a shadow.
+     First in the plaque at z-index -1: over the plaque's own shadow, under a Sun or Moon glow. */
+  .plaque::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: -1px;
+    border-radius: inherit;
+    box-shadow:
+      0 0 0 1px var(--gold),
+      0 0 22px -4px var(--gold);
+    opacity: 0;
+    transition: opacity 0.2s;
   }
 
   .acting .plaque {
     border-color: var(--gold);
-    box-shadow:
-      0 0 0 1px var(--gold),
-      0 0 22px -4px var(--gold),
-      var(--plaque-shadow);
+  }
+
+  .acting .plaque::before {
+    opacity: 1;
   }
 
   .plaque-text {
@@ -1568,15 +1588,20 @@
     }
   }
 
-  /* Spinning ring on a pseudo-element so the badges on the avatar stay upright. The avatar (position: relative) sits on top. */
+  /* Spinning ring on a pseudo-element so the badges on the avatar stay upright. The avatar (position: relative) sits on top.
+     It spins three times and then rests, still marking whose turn it is; each move starts it again (spinAgain). */
   .acting .seat-avatar::before {
     content: '';
     position: absolute;
     inset: 0;
     border-radius: 50%;
     background: conic-gradient(from 0deg, var(--gold), var(--heart), var(--gold));
-    animation: spin 2.6s linear infinite;
+    animation: spin 2.6s linear 3;
     will-change: transform;
+  }
+
+  .acting.again .seat-avatar::before {
+    animation-name: spin-again;
   }
 
   @keyframes spin {
@@ -1585,10 +1610,17 @@
     }
   }
 
+  @keyframes spin-again {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
   /* Reduced motion: no spin, just a solid gold ring to match the gold plaque. Effects hold still
      for their moment (the global rule would finish them at once, invisible). */
   @media (prefers-reduced-motion: reduce) {
-    .acting .seat-avatar::before {
+    .acting .seat-avatar::before,
+    .acting.again .seat-avatar::before {
       animation: none;
       will-change: auto;
       background: var(--gold);

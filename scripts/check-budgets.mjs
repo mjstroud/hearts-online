@@ -3,8 +3,8 @@
 //   node scripts/check-budgets.mjs [dist folder]
 //
 // Prints every size it measures, and exits with 1 if anything is over budget or can't be measured.
-// Sizes are gzipped at zlib's default level, and 1 KB is 1024 bytes. Plain Node with no dependencies,
-// so CI can run it straight after the build.
+// Sizes are gzipped at zlib's default level (except raster images, measured as stored), and 1 KB is
+// 1024 bytes. Plain Node with no dependencies, so CI can run it straight after the build.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,6 +25,15 @@ const BUDGETS = {
   // table visuals: about the most a page should need before it can draw (roughly what one round trip of a
   // fresh connection carries). Measured per page since the phone pass, so the inline CSS counts too.
   css: 14 * KB,
+  // Each drawing or icon the site serves (ART.md). A cartoony piece is about 1 KB gzipped, so this leaves
+  // room for a detailed one without letting a pasted-in photo or editor junk through.
+  svg: 15 * KB,
+  // Each raster image (PNG, WebP, AVIF, JPEG, the favicon's ICO) as stored: they're compressed already.
+  image: 15 * KB,
+  // Except the link preview (a name starting "og"), a 1200×630 picture shown when an invite link is pasted.
+  ogImage: 150 * KB,
+  // All of restaurant mode's art together (named diner… or in diner/): ROADMAP.md's cap for Restaurant mode.
+  diner: 30 * KB,
 };
 
 const distDir = path.resolve(process.argv[2] ?? fileURLToPath(new URL('../dist', import.meta.url)));
@@ -253,9 +262,9 @@ function printTable(rows) {
 }
 
 const problems = [];
-const status = (bytes, budget, what) => {
+const status = (bytes, budget, what, measured = 'gzipped') => {
   if (bytes <= budget) return 'ok';
-  problems.push(`${what} is ${kb(bytes)} gzipped (${bytes} bytes), over its ${kb(budget)} budget (${budget} bytes).`);
+  problems.push(`${what} is ${kb(bytes)} ${measured} (${bytes} bytes), over its ${kb(budget)} budget (${budget} bytes).`);
   return 'OVER';
 };
 
@@ -317,6 +326,42 @@ printTable([
     return [label(f), kb(rawSize(f)), kb(gzipSize(f)), pages ? `${pages} page${pages === 1 ? '' : 's'}` : 'not linked by any page'];
   }),
   ['all files', kb(cssFiles.reduce((t, f) => t + rawSize(f), 0)), kb(sum(cssFiles)), ''],
+]);
+
+// Art: everything public/ copies in (the favicon, the home-screen icons, ART.md's drawings) and any image
+// a page imports. An SVG is text, sent gzipped like the code; a raster image counts as stored.
+const isSvg = (f) => /\.svg$/i.test(f);
+const isRaster = (f) => /\.(png|webp|avif|jpe?g|gif|ico)$/i.test(f);
+const artFiles = clientFiles.filter((f) => isSvg(f) || isRaster(f));
+/** What a piece of art costs: an SVG gzipped, an image as stored. */
+const artSize = (f) => (isSvg(f) ? gzipSize(f) : rawSize(f));
+const byArtSize = (a, b) => artSize(b) - artSize(a) || label(a).localeCompare(label(b));
+// The link preview: og… or link-preview… (the art bench's name for it).
+const isOg = (f) => /^(og|link-preview)/i.test(path.basename(f));
+// Restaurant art ships named diner… or in a diner/ folder, whatever the drawing was called on the bench.
+const isDiner = (f) => /(^|\/)diner/i.test(label(f));
+
+console.log(
+  `\nArt: each SVG at most ${kb(BUDGETS.svg)} gzipped, each image at most ${kb(BUDGETS.image)} as stored (a link preview, og… or link-preview…, ${kb(BUDGETS.ogImage)})`,
+);
+printTable([
+  ['file', 'raw', 'gzip', ''],
+  ...[...artFiles].sort(byArtSize).map((f) => {
+    if (isSvg(f)) return [label(f), kb(rawSize(f)), kb(gzipSize(f)), status(gzipSize(f), BUDGETS.svg, label(f))];
+    const budget = isOg(f) ? BUDGETS.ogImage : BUDGETS.image;
+    const verdict = status(rawSize(f), budget, label(f), 'as stored');
+    return [label(f), kb(rawSize(f)), '–', isOg(f) ? `${verdict} (link preview)` : verdict];
+  }),
+]);
+if (!artFiles.length) console.log('  (No art files in the build.)');
+
+const dinerFiles = artFiles.filter(isDiner).sort(byArtSize);
+const dinerTotal = dinerFiles.reduce((t, f) => t + artSize(f), 0);
+console.log(`\nRestaurant art (named diner… or in diner/): at most ${kb(BUDGETS.diner)} together, SVGs gzipped and images as stored`);
+printTable([
+  ['file', 'counted', ''],
+  ...dinerFiles.map((f) => [label(f), kb(artSize(f)), isSvg(f) ? 'gzipped' : 'as stored']),
+  ['total', kb(dinerTotal), `budget ${kb(BUDGETS.diner)}: ${status(dinerTotal, BUDGETS.diner, 'Restaurant art', 'in all')}`],
 ]);
 
 if (problems.length) {
