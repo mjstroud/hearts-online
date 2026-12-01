@@ -1,8 +1,8 @@
 /**
  * The checks /dev/phones runs on the game page inside its frame (same origin, so it can look in): a page
  * wider than the screen, the wrong layout for the way the phone is held, table pieces on top of each other,
- * a rank corner that's covered, and, sideways, anything you need to play that's off the screen. Browser
- * only; nothing here runs for players.
+ * a rank corner that's covered (by art and taunts too), and, sideways, anything you need to play that's off
+ * the screen. Browser only; nothing here runs for players.
  */
 
 /** 'skip': there was nothing to check, so the size gets no tick. */
@@ -42,6 +42,38 @@ function seatName(seat: Element): string {
 
 const posOf = (el: Element) => [...el.classList].find((c) => c.startsWith('at-'))?.slice(3) ?? '';
 
+/**
+ * Anything drawn over the table that lets taps through (pointer-events: none) is marked data-overlay="<name>":
+ * a bubble, a throw, a watch glow, a party hat. elementFromPoint can't see those, so while the rank corners are
+ * checked, OVERLAYS turns taps back on for them; what's painted under a card still isn't found. Mark what's
+ * drawn, never a layer that spans the table (it would cover every corner), and give new art the same mark.
+ * An <svg> counts by its painted shapes, not its whole box.
+ */
+export const OVERLAY = 'data-overlay';
+export const OVERLAYS = `[${OVERLAY}],[${OVERLAY}] *{pointer-events:auto!important}svg[${OVERLAY}],[${OVERLAY}] svg{pointer-events:none!important}`;
+
+/** Runs `look` with the overlays hit-testable, then puts them back. */
+export function seeingOverlays<T>(doc: Document, look: () => T): T {
+  const style = doc.createElement('style');
+  style.textContent = OVERLAYS;
+  doc.head.append(style);
+  try {
+    return look();
+  } finally {
+    style.remove();
+  }
+}
+
+/** Whether something can be seen at all, counting the opacity of everything it's in (a throw sliding off fades to nothing, but stays). */
+function shows(el: Element, win: Window): boolean {
+  let opacity = 1;
+  for (let e: Element | null = el; e; e = e.parentElement) {
+    opacity *= Number(win.getComputedStyle(e).opacity);
+    if (opacity <= 0.05) return false;
+  }
+  return true;
+}
+
 /** The solid pieces of the table: none of these may sit on another. */
 function solidPieces(doc: Document, win: Window): Piece[] {
   const pieces: Piece[] = [];
@@ -63,20 +95,29 @@ function solidPieces(doc: Document, win: Window): Piece[] {
   return pieces;
 }
 
-/** What's drawn on top at a point, unless it's part of `own` or an overlay allowed over everything. */
-function coveredBy(doc: Document, own: Element, x: number, y: number): Element | null | 'offscreen' {
-  const top = doc.elementFromPoint(x, y);
-  if (!top) return 'offscreen';
-  if (own.contains(top)) return null;
+/**
+ * What's drawn on top at a point, unless it's part of `own` or something allowed over everything. Run inside
+ * seeingOverlays, so a bubble or a throw counts; one that has faded right out is looked past.
+ */
+export function coveredBy(doc: Document, win: Window, own: Element, x: number, y: number): Element | null | 'offscreen' {
+  const stack = doc.elementsFromPoint(x, y);
+  if (!stack.length) return 'offscreen';
+  const top = stack.find((el) => !el.closest(`[${OVERLAY}]`) || shows(el, win));
+  if (!top || own.contains(top)) return null;
   // The trick inspector and the taunt tray open over the table on purpose, and a moment's message sits on
-  // top for a moment. (Bubbles and throws let taps through, so they're never what's found here.) Astro's own
-  // toolbar only exists under npm run dev.
+  // top for a moment. Astro's own toolbar only exists under npm run dev.
   // The chat sheet too, once it's opened: it covers the table on purpose (its button doesn't count).
   if (top.closest('.insp, .taunt-tray, .msg, [data-chat]:not(.chat-btn), astro-dev-toolbar')) return null;
   return top;
 }
 
-function describe(el: Element): string {
+/** What's covering a rank corner, in words. */
+export function coverName(el: Element): string {
+  const overlay = el.closest(`[${OVERLAY}]`);
+  if (overlay) {
+    const whose = overlay.closest('.seat');
+    return `${whose ? `${seatName(whose)}’s` : 'the'} “${overlay.getAttribute(OVERLAY)}” overlay`;
+  }
   const seat = el.closest('.seat');
   if (seat) return `${seatName(seat)}’s plaque`;
   if (el.closest('.trick')) return `the ${posOf(el.closest('.played') ?? el) || ''} trick card`.replace('  ', ' ');
@@ -85,6 +126,37 @@ function describe(el: Element): string {
   if (el.closest('.action-bar')) return 'the action bar';
   if (el.closest('.statusbar')) return 'the heading';
   return `<${el.tagName.toLowerCase()}${el.classList[0] ? `.${el.classList[0]}` : ''}>`;
+}
+
+/** A taunt /dev/phones sends as one of a playtest table's cats: POST /api/games/:id/taunt with `as`. */
+export interface CatTaunt {
+  taunt: string;
+  to: number | null;
+  as: number;
+}
+
+/**
+ * What /dev/phones puts on the table to check with taunts up, sent as the cats: a throw at every seat, each
+ * from the next cat round the table from its target, and an emote from every cat. Two rounds, since the
+ * table draws six taunts at most. `seats` in seat order.
+ */
+export function catTaunts(
+  seats: readonly { userId: number; cat: boolean }[],
+  emotes: readonly string[],
+  throws: readonly string[],
+): { throws: CatTaunt[]; emotes: CatTaunt[] } {
+  const n = seats.length;
+  return {
+    throws: throws.length
+      ? seats.flatMap((target, i) => {
+          // The next cat round the table from its target, which is never the target itself.
+          let from: (typeof seats)[number] | undefined;
+          for (let k = 1; k < n && !from; k++) if (seats[(i + k) % n].cat) from = seats[(i + k) % n];
+          return from ? [{ taunt: throws[i % throws.length], to: target.userId, as: from.userId }] : [];
+        })
+      : [],
+    emotes: emotes.length ? seats.filter((s) => s.cat).map((c, i) => ({ taunt: emotes[i % emotes.length], to: null, as: c.userId })) : [],
+  };
 }
 
 /**
@@ -160,23 +232,25 @@ export function checkFrame(frame: HTMLIFrameElement, sideways: boolean, query: s
   // Rank corners: the middle of each rank (and in your hand, each suit) must show the card itself. Trick
   // cards overlap by design, so the suit under a rank may be partly covered; each card is its suit's colour.
   const corners = (card: Element) => [...card.querySelectorAll('.index > *')];
-  for (const card of trickCards) {
-    for (const part of card.querySelectorAll('.index > :first-child')) {
-      const r = part.getBoundingClientRect();
-      const top = coveredBy(doc, card, r.left + r.width / 2, r.top + r.height / 2);
-      if (top === 'offscreen') {
-        if (sideways) bad(`The ${posOf(card)} trick card’s rank is off the screen.`);
-      } else if (top) bad(`The ${posOf(card)} trick card’s rank is covered by ${describe(top)}.`);
-    }
-  }
   let handOff = 0;
-  handCards.forEach((card, i) => {
-    for (const part of corners(card)) {
-      const r = part.getBoundingClientRect();
-      const top = coveredBy(doc, card, r.left + r.width / 2, r.top + r.height / 2);
-      if (top === 'offscreen') handOff++;
-      else if (top) bad(`Card ${i + 1} in your hand has its rank covered by ${describe(top)}.`);
+  seeingOverlays(doc, () => {
+    for (const card of trickCards) {
+      for (const part of card.querySelectorAll('.index > :first-child')) {
+        const r = part.getBoundingClientRect();
+        const top = coveredBy(doc, win, card, r.left + r.width / 2, r.top + r.height / 2);
+        if (top === 'offscreen') {
+          if (sideways) bad(`The ${posOf(card)} trick card’s rank is off the screen.`);
+        } else if (top) bad(`The ${posOf(card)} trick card’s rank is covered by ${coverName(top)}.`);
+      }
     }
+    handCards.forEach((card, i) => {
+      for (const part of corners(card)) {
+        const r = part.getBoundingClientRect();
+        const top = coveredBy(doc, win, card, r.left + r.width / 2, r.top + r.height / 2);
+        if (top === 'offscreen') handOff++;
+        else if (top) bad(`Card ${i + 1} in your hand has its rank covered by ${coverName(top)}.`);
+      }
+    });
   });
 
   // Within reach: sideways, everything you need to play must be on the screen without scrolling.
