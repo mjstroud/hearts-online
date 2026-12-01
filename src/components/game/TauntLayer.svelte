@@ -397,11 +397,6 @@
     height: 100%;
   }
 
-  /* As it always has, a thrown emoji wider than its square (Windows') starts at its left edge. */
-  .t .g > :global(.art) {
-    place-content: normal;
-  }
-
   /* A drawn throw lands (taunt-art.ts) as a splat squashes. Reduced motion: landed only. */
   .t :global([data-state='air']) {
     opacity: 0;
