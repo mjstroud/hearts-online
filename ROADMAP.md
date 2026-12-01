@@ -399,7 +399,7 @@ The tabletop, glass rings, props, napkin scoreboard and cat waiter wait for the 
 
 ### Art pass (when the owner's designs are ready)
 
-Moved out of Phase 5 on 2026-11-28: the owner wants to design the graphics before they're built (decision 24). It starts once the owner has a style in mind, with a dev-only sheet of the first drawings to approve on the dev site (ground rule 10).
+Moved out of Phase 5 on 2026-11-28: the owner wants to design the graphics before they're built (decision 24). It starts once the owner has a style in mind, with a dev-only sheet of the first drawings to approve on the dev site (ground rule 10). **[ART.md](ART.md)** (2026-12-01) lists every drawing the code has room for, with sizes, states and a drawing spec; the owner draws from it on the side while other work goes on.
 
 - **M: a cartoony SVG set** for moments (hearts broken, the Q♠ eaten, the J♦ glint the roadmap promised but never built, the Sun and Moon shots), empty states and a link-preview image.
 - **M: taunts, drawn.** The emotes and throwables swap their emoji for art from that set, landing states included (a tomato's splat, a pie's cream). The flight itself ships in 5a.
