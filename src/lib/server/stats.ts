@@ -7,7 +7,6 @@ import {
   type OccupantOf,
   type RemovedPlayer,
   type SeatedPlayer,
-  getHandRecords,
   getPlayers,
   occupants,
   removedPlayers,
@@ -19,6 +18,115 @@ export type { RemovedPlayer };
 export function handNames(gameId: string, record: HandRecord): string[] {
   const occupant = occupants(getPlayers(gameId), removedPlayers(gameId));
   return Array.from({ length: record.numPlayers }, (_, seat) => occupant(record, seat)?.displayName ?? '');
+}
+
+/**
+ * What the stats pages need from one finished hand: everything but the cards. User ids only (the
+ * record's own `players`), never names, which are looked up fresh on every view.
+ */
+export interface HandFacts
+  extends Pick<
+    HandRecord,
+    | 'number'
+    | 'numPlayers'
+    | 'passOffset'
+    | 'scores'
+    | 'hearts'
+    | 'queen'
+    | 'jack'
+    | 'jackScored'
+    | 'cribWinner'
+    | 'cribPoints'
+    | 'moon'
+    | 'sun'
+    | 'players'
+  > {
+  /** Tricks each seat won in play. Tricks played out on their own once nothing could score aren't anyone's doing. */
+  tricks: number[];
+  /** The seats the Q♠ was passed from and to, when it was passed. */
+  queenPass: { from: number; to: number } | null;
+  queenInCrib: boolean;
+}
+
+export function handFacts(r: HandRecord): HandFacts {
+  const from = r.passes ? r.passes.findIndex((cards) => cards.includes(QUEEN_OF_SPADES)) : -1;
+  return {
+    number: r.number,
+    numPlayers: r.numPlayers,
+    passOffset: r.passOffset,
+    scores: r.scores,
+    hearts: r.hearts,
+    queen: r.queen,
+    jack: r.jack,
+    jackScored: r.jackScored,
+    cribWinner: r.cribWinner,
+    cribPoints: r.cribPoints,
+    moon: r.moon,
+    sun: r.sun,
+    players: r.players,
+    tricks: tableTricksWon(r),
+    queenPass: from < 0 ? null : { from, to: (from + r.passOffset) % r.numPlayers },
+    queenInCrib: r.crib.includes(QUEEN_OF_SPADES),
+  };
+}
+
+/*
+ * Reading and parsing every stored hand on each view of /stats or a scoreboard costs more as the
+ * season goes on, so each game's hands are worked out once and kept here, one entry per game.
+ *
+ * Hands are only ever added after the newest one, or cut from the end (a playtest's undo). So the
+ * newest hand's stored record tells whether anything changed, and the record we last had tells
+ * whether only new hands came since: then only those are read. Anything else reads the game afresh.
+ * Seats and removals aren't part of it: who played a seat is worked out on each view.
+ *
+ * Module state, not on globalThis like the bot timers: after a reload in dev it should start afresh.
+ */
+interface StoredRow {
+  number: number;
+  record: string;
+  completedAt: number;
+}
+interface MemoEntry {
+  newest: StoredRow;
+  hands: readonly HandFacts[];
+}
+
+/** Games kept at most, far more than the family will ever have; the one viewed longest ago goes first. */
+const MEMO_GAMES = 500;
+const memo = new Map<string, MemoEntry>();
+
+// The time as well as the text: a playtest undo can take back several hands and replay the newest one word for word.
+const sameRow = (a: StoredRow, b: StoredRow | undefined) =>
+  !!b && a.number === b.number && a.completedAt === b.completedAt && a.record === b.record;
+
+function readHands(gameId: string, after: number): HandFacts[] {
+  const rows = sql('SELECT record FROM hands WHERE game_id = ? AND number > ? ORDER BY number').all(gameId, after) as { record: string }[];
+  return rows.map((r) => handFacts(JSON.parse(r.record) as HandRecord));
+}
+
+const storedRow = (gameId: string, number: number) =>
+  sql('SELECT number, record, completed_at AS completedAt FROM hands WHERE game_id = ? AND number = ?').get(gameId, number) as StoredRow | undefined;
+
+/** Every finished hand of a game, oldest first. Shared between views, so never change it in place. */
+export function storedHands(gameId: string): readonly HandFacts[] {
+  const had = memo.get(gameId);
+  // Taken out and put back, so the Map's order runs from the game viewed longest ago.
+  memo.delete(gameId);
+  const newest = sql('SELECT number, record, completed_at AS completedAt FROM hands WHERE game_id = ? ORDER BY number DESC LIMIT 1').get(gameId) as StoredRow | undefined;
+  if (!newest) return [];
+  let hands: readonly HandFacts[];
+  if (had && sameRow(had.newest, newest)) hands = had.hands;
+  else if (had && newest.number > had.newest.number && sameRow(had.newest, storedRow(gameId, had.newest.number)))
+    hands = [...had.hands, ...readHands(gameId, had.newest.number)];
+  else hands = readHands(gameId, 0);
+  memo.set(gameId, { newest, hands });
+  if (memo.size > MEMO_GAMES) memo.delete(memo.keys().next().value!);
+  return hands;
+}
+
+/** Forget every game's hands. For tests, which change stored hands behind the server's back. */
+export function forgetStoredHands() {
+  memo.clear();
 }
 
 export interface PlayerStats {
@@ -73,46 +181,41 @@ function emptyStats(p: Occupant): PlayerStats {
   };
 }
 
-function accumulate(stats: Map<number, PlayerStats>, record: HandRecord, occupant: OccupantOf) {
-  const n = record.numPlayers;
-  const low = Math.min(...record.scores);
-  const players = Array.from({ length: n }, (_, seat) => occupant(record, seat));
-  // Tricks played out on their own once nothing could score aren't anyone's doing.
-  const tricksWon = tableTricksWon(record);
+function accumulate(stats: Map<number, PlayerStats>, hand: HandFacts, occupant: OccupantOf) {
+  const n = hand.numPlayers;
+  const low = Math.min(...hand.scores);
+  const players = Array.from({ length: n }, (_, seat) => occupant(hand, seat));
   for (let seat = 0; seat < n; seat++) {
     const p = players[seat];
     if (!p) continue;
     let s = stats.get(p.userId);
     if (!s) stats.set(p.userId, (s = emptyStats(p)));
-    const score = record.scores[seat];
+    const score = hand.scores[seat];
     s.hands += 1;
     s.total += score;
-    if (record.queen === seat) s.queens += 1;
-    if (record.jack === seat) s.jacks += 1;
-    if (record.cribWinner === seat) {
+    if (hand.queen === seat) s.queens += 1;
+    if (hand.jack === seat) s.jacks += 1;
+    if (hand.cribWinner === seat) {
       s.cribs += 1;
-      s.cribValue += record.cribPoints;
+      s.cribValue += hand.cribPoints;
     }
-    if (record.moon === seat) s.moons += 1;
-    if (record.sun === seat) s.suns += 1;
-    const shooter = record.sun ?? record.moon;
+    if (hand.moon === seat) s.moons += 1;
+    if (hand.sun === seat) s.suns += 1;
+    const shooter = hand.sun ?? hand.moon;
     if (shooter !== null && shooter !== seat) s.shotOn += 1;
     if (score <= 0) s.clean += 1;
-    s.hearts += record.hearts[seat];
-    s.tricks += tricksWon[seat];
+    s.hearts += hand.hearts[seat];
+    s.tricks += hand.tricks[seat];
     s.best = s.best === null ? score : Math.min(s.best, score);
     s.worst = s.worst === null ? score : Math.max(s.worst, score);
     if (score === low) s.handWins += 1;
   }
-  if (record.passes) {
-    record.passes.forEach((cards, from) => {
-      if (!cards.includes(QUEEN_OF_SPADES)) return;
-      const to = (from + record.passOffset) % n;
-      const giver = players[from] && stats.get(players[from].userId);
-      const taker = players[to] && stats.get(players[to].userId);
-      if (giver) giver.queenPassed += 1;
-      if (taker) taker.queenReceived += 1;
-    });
+  if (hand.queenPass) {
+    const { from, to } = hand.queenPass;
+    const giver = players[from] && stats.get(players[from].userId);
+    const taker = players[to] && stats.get(players[to].userId);
+    if (giver) giver.queenPassed += 1;
+    if (taker) taker.queenReceived += 1;
   }
 }
 
@@ -128,7 +231,7 @@ export interface GameStats {
   players: PlayerStats[];
   /** By seat, whoever played it: a seat's total is the game's. */
   series: ScoreSeries[];
-  hands: HandRecord[];
+  hands: readonly HandFacts[];
   seated: SeatedPlayer[];
   /** People the host removed mid-game, earliest first. */
   removed: RemovedPlayer[];
@@ -137,7 +240,7 @@ export interface GameStats {
 export function gameStats(gameId: string): GameStats {
   const seated = getPlayers(gameId);
   const removed = removedPlayers(gameId);
-  const hands = getHandRecords(gameId);
+  const hands = storedHands(gameId);
   const occupant = occupants(seated, removed);
   const stats = new Map<number, PlayerStats>();
   for (const p of seated) stats.set(p.userId, emptyStats(p));
@@ -178,9 +281,11 @@ export interface UserOverview {
 
 /** Lifetime stats for a user, plus everyone they've shared a table with. */
 export function userOverview(userId: number, displayName: string): UserOverview {
-  // The games you're seated at, and any you were removed from (rp is set only for those).
+  // The games you're seated at, and any you were removed from (rp is set only for those). Only the
+  // two things needed from each game's state, rather than the whole of it with the hand in progress.
   const rows = sql(
-    `SELECT g.id, g.name, g.status, g.state, g.updated_at, rp.through_hand, rp.removed_at FROM games g
+    `SELECT g.id, g.name, g.status, json_extract(g.state, '$.scores') AS scores, json_extract(g.state, '$.handsPlayed') AS hands_played,
+       g.updated_at, rp.through_hand, rp.removed_at FROM games g
      LEFT JOIN removed_players rp ON rp.game_id = g.id AND rp.user_id = ?
      WHERE g.id IN (SELECT game_id FROM game_players WHERE user_id = ? UNION SELECT game_id FROM removed_players WHERE user_id = ?)
        AND g.status != 'lobby' AND g.mode = 'normal'
@@ -189,7 +294,9 @@ export function userOverview(userId: number, displayName: string): UserOverview 
     id: string;
     name: string;
     status: GameStatus;
-    state: string | null;
+    /** JSON text of the running totals, or null. */
+    scores: string | null;
+    hands_played: number | null;
     updated_at: number;
     through_hand: number | null;
     removed_at: number | null;
@@ -205,7 +312,7 @@ export function userOverview(userId: number, displayName: string): UserOverview 
     const through = mySeat === undefined ? (row.through_hand ?? 0) : Infinity;
     let myHands = 0;
     let myTotal = 0;
-    for (const h of getHandRecords(row.id)) {
+    for (const h of storedHands(row.id)) {
       if (h.number > through) continue;
       accumulate(stats, h, occupant);
       for (let seat = 0; seat < h.numPlayers; seat++) {
@@ -230,9 +337,9 @@ export function userOverview(userId: number, displayName: string): UserOverview 
       });
       continue;
     }
-    const scores: number[] = row.state ? JSON.parse(row.state).scores : [];
+    const scores: number[] = row.scores ? JSON.parse(row.scores) : [];
     const myScore = scores[mySeat] ?? 0;
-    const handsPlayed: number = row.state ? JSON.parse(row.state).handsPlayed : 0;
+    const handsPlayed = row.hands_played ?? 0;
     const rank = 1 + scores.filter((s) => s < myScore).length;
     games.push({
       id: row.id,

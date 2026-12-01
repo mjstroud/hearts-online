@@ -140,9 +140,8 @@
     user-select: none;
     -webkit-user-select: none;
     container-type: inline-size;
-    transition:
-      transform 0.18s var(--ease),
-      box-shadow 0.18s var(--ease);
+    /* Only the lift glides: the gold ring and its shadow come on in the same frame as the tap. */
+    transition: transform 0.18s var(--ease);
   }
 
   /* Each card is a solid tile of its suit colour. */

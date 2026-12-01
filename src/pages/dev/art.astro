@@ -1,0 +1,1166 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import ArtSlot from '../../components/dev/ArtSlot.astro';
+import DevNav from '../../components/dev/DevNav.astro';
+import { FELTS, SECTIONS } from '../../lib/art-bench';
+import { devToolsEnabled } from '../../lib/server/env';
+
+/**
+ * Dev only: the owner's art bench. Every drawing in ART.md at the size the site draws it, with today's
+ * stand-in in place. Pick an SVG (or PNG) on this device and it shows in every place that drawing
+ * appears, on the test backgrounds and on any felt. Nothing is uploaded or kept: see the script.
+ */
+if (!devToolsEnabled()) return new Response(null, { status: 404 });
+if (!Astro.locals.user) return Astro.redirect(`/login?next=${encodeURIComponent(Astro.url.pathname)}`);
+---
+
+<Layout title="Art bench">
+  <div class="container page" id="bench" data-tint="on" data-boxes="off" data-keepout="on" data-only="off">
+    <div class="page-head">
+      <div class="stack" style="--gap: 8px">
+        <span class="eyebrow">Dev · Art bench</span>
+        <h1 class="display">Every drawing, in place</h1>
+        <p class="muted">
+          Each card is one drawing from ART.md, at the sizes the site draws it, with today’s stand-in. Choose a file and it takes the
+          stand-in’s place everywhere on this page. It stays on this device and is gone when you reload.
+        </p>
+        <DevNav />
+      </div>
+    </div>
+
+    <!-- Stays in view, so the felt can change while you look at a drawing on it. -->
+    <div class="ab-bar">
+      <span class="ab-small muted">Felt</span>
+      <div class="ab-felts" role="group" aria-label="Felt">
+        {
+          FELTS.map((f, i) => (
+            <button type="button" data-felt={f.style} aria-pressed={i === 0 ? 'true' : 'false'} title={f.title}>
+              {f.label}
+            </button>
+          ))
+        }
+      </div>
+    </div>
+
+    <div class="panel panel-pad stack" style="--gap: 12px">
+      <div class="row" style="--gap: 10px">
+        <label class="btn btn-primary btn-sm ab-pick-many">
+          Choose files…
+          <input class="ab-file" id="ab-many" type="file" multiple accept=".svg,image/svg+xml,.png,image/png" />
+        </label>
+        <p class="ab-small muted">Each goes to the card with its name: tomato.svg to the tomato.</p>
+      </div>
+      <p class="ab-small" id="ab-picked" aria-live="polite"></p>
+      <p class="ab-small muted">
+        The felt buttons change the table behind the felt drawings (cream paper, the diner’s mint, a dark and a bright theme). The
+        restaurant’s pieces always sit on the diner’s.
+      </p>
+      <div class="ab-toggles">
+        <label class="toggle">
+          <input type="checkbox" data-flag="only" />
+          <span><strong>Only the drawings you’ve chosen</strong><small>Hides every card still showing a stand-in.</small></span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" data-flag="tint" checked />
+          <span><strong>Tint one-colour icons</strong><small>As the code will: each in its place’s colour. Off shows the file’s own colours.</small></span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" data-flag="boxes" />
+          <span><strong>Show each drawing’s box</strong><small>A dashed line round the space a drawing gets.</small></span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" data-flag="keepout" checked />
+          <span><strong>Show the J♦’s keep-out areas</strong><small>The rank corner and the −10 tag.</small></span>
+        </label>
+      </div>
+      <nav class="ab-sections ab-small" aria-label="Sections">
+        {
+          SECTIONS.map((s) => (
+            <a href={`#s${s.n}`}>
+              {s.n}. {s.title}
+            </a>
+          ))
+        }
+      </nav>
+    </div>
+
+    <div id="ab-felts" style={FELTS[0].style}>
+      {
+        SECTIONS.map((s) => (
+          <section class="ab-section stack" id={`s${s.n}`} style="--gap: 14px">
+            <h2 class="display">
+              {s.n}. {s.title}
+            </h2>
+            {s.note && <p class="muted ab-small">{s.note}</p>}
+            {s.slots.map((slot) => (
+              <ArtSlot item={slot} />
+            ))}
+          </section>
+        ))
+      }
+    </div>
+  </div>
+</Layout>
+
+<!-- Inline, so this dev page never counts against the CSS budget of the pages players load. Every rule is
+     under #bench, with ab- names, so nothing here reaches the real components (PlayingCard, Avatar). -->
+<style is:inline>
+  #bench .ai {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: var(--w);
+    height: var(--h);
+    font-size: var(--fs, var(--h));
+    line-height: 1;
+    vertical-align: middle;
+  }
+  #bench .ai > * {
+    grid-area: 1 / 1;
+  }
+  #bench .ai > .si {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    white-space: nowrap;
+  }
+  #bench .ai > img.si,
+  #bench .ai > .f {
+    object-fit: contain;
+  }
+  #bench .ai > .f,
+  #bench .ai > .m {
+    display: none;
+    width: 100%;
+    height: 100%;
+  }
+  #bench .ai.on > .si {
+    display: none;
+  }
+  #bench .ai.on > .f {
+    display: block;
+  }
+  /* One-colour art as the code will draw it: the file's shape, filled with the place's colour. */
+  #bench[data-tint='on'] .ai.tint.on > .f {
+    display: none;
+  }
+  #bench[data-tint='on'] .ai.tint.on > .m {
+    display: block;
+    background: currentColor;
+    -webkit-mask: var(--art) center / contain no-repeat;
+    mask: var(--art) center / contain no-repeat;
+  }
+  #bench .ai.auto {
+    height: auto;
+    min-height: 24px;
+  }
+  #bench .ai.auto > .f {
+    height: auto;
+  }
+  #bench .ai.ai-none:not(.on),
+  #bench[data-boxes='on'] .ai {
+    outline: 1px dashed #ff2d95;
+    outline-offset: -1px;
+  }
+  #bench .ai.ai-none:not(.on) {
+    outline-color: rgb(128 128 128 / 0.8);
+  }
+
+  /* ----- The page ----- */
+  #bench [hidden],
+  #bench #ab-picked:empty {
+    display: none;
+  }
+  #bench[data-only='on'] .ab-slot:not(.ab-has),
+  #bench[data-only='on'] .ab-section:not(:has(.ab-has)) {
+    display: none;
+  }
+  #bench .ab-small {
+    font-size: 12.5px;
+  }
+  #bench .ab-bar {
+    position: sticky;
+    top: calc(60px + env(safe-area-inset-top, 0px));
+    z-index: 20;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+    padding: 8px 0;
+    background: var(--bg);
+  }
+  #bench .ab-felts {
+    display: inline-flex;
+    gap: 3px;
+    padding: 3px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: rgb(var(--lo) / 0.25);
+  }
+  #bench .ab-felts button {
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 9px;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  #bench .ab-felts button[aria-pressed='true'] {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+  /* The file input covers its button, so a tap anywhere on it opens the picker (a hidden input can't, on some phones). */
+  #bench .ab-pick-many,
+  #bench .ab-pick label {
+    position: relative;
+    overflow: hidden;
+  }
+  #bench .ab-file {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  #bench label:focus-within {
+    outline: 2px solid var(--gold);
+    outline-offset: 2px;
+  }
+  #bench .ab-toggles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 8px;
+  }
+  #bench .ab-sections {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+  }
+  #bench .ab-section {
+    margin-top: 36px;
+    scroll-margin-top: 120px;
+  }
+  #bench .ab-section > h2 {
+    font-size: 24px;
+  }
+  #bench .ab-slot {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    padding: 18px;
+    scroll-margin-top: 120px;
+  }
+  #bench .ab-slot-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  #bench .ab-slot-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  #bench .ab-slot h3 {
+    font-size: 17px;
+  }
+  #bench .ab-pick {
+    display: flex;
+    gap: 6px;
+  }
+  #bench .ab-info.ab-warn {
+    color: var(--alert-ink);
+  }
+  #bench .ab-place {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    margin: 0;
+  }
+  #bench .ab-cap {
+    display: grid;
+    gap: 2px;
+    font-size: 12.5px;
+    color: var(--faint);
+    overflow-wrap: anywhere;
+  }
+  #bench .ab-cap strong {
+    color: var(--muted);
+    font-weight: 600;
+  }
+  #bench .ab-src {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+  }
+  #bench .ab-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  #bench .ab-top {
+    align-items: flex-start;
+  }
+  #bench .ab-nm {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #bench .ab-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  #bench .ab-swatch {
+    display: grid;
+    place-items: center;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 8px;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  /* ----- Grounds: the felt (switchable), a panel, the page, a seat plate ----- */
+  #bench .ab-patch {
+    justify-self: start;
+    max-width: 100%;
+    padding: 14px;
+    border-radius: 16px;
+  }
+  #bench .ab-felt {
+    background: var(--felt-bg);
+    box-shadow: var(--felt-shadow);
+    color: var(--felt-ink);
+  }
+  #bench .ab-panel {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+  #bench .ab-page {
+    border: 1px solid var(--border);
+    background: var(--bg);
+  }
+  #bench .ab-plate-bg {
+    background: var(--plaque-bg);
+  }
+  #bench .ab-felt-text {
+    color: var(--felt-strong);
+    font-family: var(--font-display);
+    font-size: 22px;
+    font-weight: 560;
+  }
+  #bench .ab-plain {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    text-align: center;
+  }
+
+  /* ----- Shrinking a big frame to fit (the script sets the scale) ----- */
+  #bench .ab-canvases,
+  #bench .ab-canvas {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    min-width: 0;
+  }
+  #bench .ab-canvases {
+    gap: 14px;
+  }
+  #bench .ab-fit {
+    overflow: hidden;
+  }
+  #bench .ab-fit > * {
+    transform-origin: 0 0;
+  }
+
+  /* ----- Avatars, as Table.svelte's plaques hold them ----- */
+  #bench .ab-plate {
+    display: inline-grid;
+    justify-items: center;
+    gap: 6px;
+    padding: 6px;
+    border-radius: 14px;
+    background: var(--plaque-bg);
+  }
+  #bench .ab-roomy {
+    padding: 20px 20px 8px;
+    gap: 20px;
+  }
+  #bench .ab-sa {
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    padding: 2px;
+    border-radius: 50%;
+  }
+  #bench .ab-on-avatar,
+  #bench .ab-behind,
+  #bench .ab-centre {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    translate: -50% -50%;
+  }
+  #bench .ab-on-avatar {
+    z-index: 1;
+    rotate: var(--tilt, 0deg);
+  }
+  #bench .ab-behind {
+    z-index: -1;
+  }
+  #bench .ab-landed {
+    display: grid;
+    grid-template-columns: repeat(3, max-content);
+    gap: 8px 10px;
+    align-items: center;
+    justify-items: center;
+    font-size: 12px;
+  }
+
+  /* ----- Taunts (TauntLayer.svelte) ----- */
+  #bench .ab-tray {
+    width: 240px;
+    max-width: 100%;
+    padding: 10px;
+    font-size: 12px;
+  }
+  #bench .ab-tray-head {
+    display: flex;
+    white-space: nowrap;
+    color: var(--muted);
+  }
+  #bench .ab-wait {
+    flex: none;
+    margin-left: auto;
+    padding-left: 8px;
+    color: var(--gold);
+    font-weight: 600;
+  }
+  #bench .ab-tray-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(44px, 1fr));
+    gap: 6px;
+    margin-top: 8px;
+  }
+  #bench .ab-tray-btn {
+    display: grid;
+    place-items: center;
+    height: 48px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: rgb(var(--lo) / 0.25);
+  }
+  #bench .ab-off .ab-tray-btn {
+    opacity: 0.4;
+  }
+  #bench .ab-tray-btn.ab-this {
+    border-color: var(--gold);
+  }
+  #bench .ab-bubble-at {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  #bench .ab-bubble {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: var(--card-face);
+    box-shadow: var(--plaque-shadow);
+  }
+  #bench .ab-frame {
+    display: grid;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+  }
+
+  /* ----- The corner counter (Table.svelte's .counter) ----- */
+  #bench .ab-counter {
+    display: grid;
+    grid-template-columns: auto auto;
+    align-items: center;
+    gap: 4px 9px;
+    max-width: 100%;
+    padding: 6px 12px 6px 10px;
+    border-radius: 12px;
+    background: var(--counter-bg);
+    color: var(--counter-ink);
+  }
+  #bench .ab-counter > strong {
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -0.02em;
+  }
+  #bench .ab-ctext {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    line-height: 1;
+    opacity: 0.9;
+  }
+  #bench .ab-dots {
+    display: flex;
+    gap: 3px;
+  }
+  #bench .ab-dots i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: color-mix(in srgb, currentColor 22%, transparent);
+  }
+  #bench .ab-dots i.on {
+    background: var(--gold);
+  }
+  #bench .ab-facts {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  #bench .ab-heart {
+    display: inline-flex;
+    font-size: 20px;
+    line-height: 20px;
+  }
+  #bench .ab-watch {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+  #bench .ab-watch .ab-nm {
+    max-width: 5em;
+  }
+  #bench .ab-marks {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+  #bench .ab-msg {
+    display: flex;
+    align-items: center;
+    max-width: min(240px, 100%);
+    padding: 5px 12px;
+    border-radius: 99px;
+    background: rgb(0 0 0 / 0.6);
+    color: var(--gold);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  /* ----- The hand result banner (HandResult.svelte) and the shot (HandEndCelebration.svelte) ----- */
+  #bench .ab-banner {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    max-width: 520px;
+    padding: 14px 16px;
+    border-radius: 14px;
+  }
+  #bench .ab-banner > div {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  #bench .ab-banner strong {
+    color: var(--text);
+    overflow-wrap: anywhere;
+  }
+  #bench .ab-sub {
+    font-size: 13.5px;
+    color: var(--muted);
+  }
+  #bench .ab-sun {
+    border: 1px solid rgb(242 196 109 / 0.35);
+    background: linear-gradient(120deg, rgb(242 196 109 / 0.22), rgb(240 71 91 / 0.12));
+    color: var(--gold);
+  }
+  #bench .ab-moon {
+    border: 1px solid rgb(124 180 255 / 0.3);
+    background: linear-gradient(120deg, rgb(124 180 255 / 0.18), rgb(139 99 210 / 0.12));
+    color: var(--sky);
+  }
+  #bench .ab-shot {
+    --c: 255 197 49;
+    position: relative;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    background: linear-gradient(rgb(10 9 8 / 0.72), rgb(10 9 8 / 0.72)), var(--felt-bg);
+  }
+  #bench .ab-c-moon {
+    --c: 124 180 255;
+  }
+  #bench .ab-orb {
+    border-radius: 50%;
+    background: radial-gradient(rgb(var(--c) / 0.5), transparent 70%);
+  }
+  #bench .ab-shot-words {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    max-width: calc(100% - 32px);
+    color: rgb(var(--c));
+    font-weight: 600;
+    text-align: center;
+  }
+  #bench .ab-glyph {
+    font-size: 64px;
+    line-height: 1.1;
+  }
+  #bench .ab-shot-words strong {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 30px;
+  }
+
+  /* ----- The felt, with a trick on it (Table.svelte's .felt and .played) ----- */
+  #bench .ab-table {
+    position: relative;
+    overflow: hidden;
+    border-radius: 34px;
+  }
+  /* The tile, with the felt's rim drawn again over it, as the rim sits on top at a diner table. */
+  #bench .ab-tiled {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+  }
+  #bench .ab-tiled.on {
+    background: var(--art) 0 0 / var(--tile, 64px) repeat;
+    box-shadow: var(--felt-shadow);
+  }
+  #bench .ab-corner {
+    position: absolute;
+    top: 18px;
+  }
+  #bench .ab-corner-0 {
+    left: 22px;
+  }
+  #bench .ab-corner-1 {
+    right: 22px;
+  }
+  #bench .ab-trick {
+    position: absolute;
+    left: 50%;
+    top: calc(50% + 8px);
+    isolation: isolate;
+    width: var(--tw);
+    height: calc(var(--tw) * 1.4);
+    translate: -50% -50%;
+  }
+  #bench .ab-played {
+    position: absolute;
+    inset: 0;
+  }
+  #bench .ab-at-top {
+    z-index: 1;
+    transform: translate(0, -40%) rotate(3deg);
+  }
+  #bench .ab-at-left {
+    z-index: 1;
+    transform: translate(-72%, 0) rotate(-6deg);
+  }
+  #bench .ab-at-right {
+    z-index: 2;
+    transform: translate(72%, 0) rotate(5deg);
+  }
+  #bench .ab-at-bottom {
+    z-index: 3;
+    transform: translate(0, 40%) rotate(-2deg);
+  }
+  #bench .ab-tile-pick {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  #bench .ab-select {
+    padding: 4px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-3);
+    color: var(--text);
+    font: inherit;
+  }
+
+  /* ----- The J♦ and where a glint mustn't go ----- */
+  #bench .ab-cardx {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+  }
+  #bench .ab-cardbox {
+    position: relative;
+  }
+  #bench .ab-over {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 3;
+  }
+  #bench .ab-ko {
+    position: absolute;
+    z-index: 4;
+    pointer-events: none;
+    background: repeating-linear-gradient(45deg, rgb(255 45 149 / 0.5) 0 3px, transparent 3px 6px);
+    box-shadow: inset 0 0 0 1px #ff2d95;
+  }
+  #bench .ab-ko-rank {
+    left: 0;
+    top: 0;
+    width: 50%;
+    height: 50%;
+  }
+  #bench[data-keepout='off'] .ab-ko {
+    display: none;
+  }
+
+  /* ----- Restaurant pieces ----- */
+  #bench .ab-napkin {
+    display: grid;
+    border-radius: 4px;
+    background: #fbf8f1;
+    color: #2b2622;
+  }
+  #bench .ab-napkin .ai.auto {
+    width: 100%;
+  }
+  #bench .ab-nrow {
+    display: grid;
+  }
+  #bench .ab-nrow > * {
+    grid-area: 1 / 1;
+  }
+  #bench .ab-nrow > .ai.auto:not(.on) {
+    min-height: 30px;
+  }
+  #bench .ab-nline {
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    padding: 0 16px;
+    font-family: var(--font-mono);
+    font-size: 13px;
+  }
+  #bench .ab-receipt {
+    width: 260px;
+    max-width: 100%;
+    padding: 14px 16px;
+    border-radius: 4px;
+    background: #fffdf7;
+    color: #2b2622;
+    font-family: var(--font-mono);
+    font-size: 13px;
+  }
+  #bench .ab-rline {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  #bench .ab-order {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  /* ----- Small icons in their places ----- */
+  #bench .ab-chat {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 30px;
+    padding: 0 9px;
+    border: 1px solid var(--border-strong);
+    border-radius: 99px;
+    background: var(--surface-3);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1;
+  }
+  #bench .ab-count {
+    display: grid;
+    place-items: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 99px;
+    background: var(--heart);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  #bench .ab-btn {
+    pointer-events: none;
+  }
+  #bench .ab-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25em;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: rgb(var(--lo) / 0.5);
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  #bench .ab-tag.tag-auto {
+    background: rgb(var(--lo) / 0.75);
+    color: var(--gold);
+  }
+  #bench .ab-tag.tag-done {
+    color: var(--mint);
+  }
+  #bench .ab-tag.clock {
+    color: var(--text);
+  }
+  #bench .ab-tag.ab-big-clock {
+    padding: 4px 10px;
+    border-radius: 99px;
+    font-size: 14px;
+  }
+  #bench .ab-bday {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35em;
+    max-width: 100%;
+    padding: 10px 18px;
+    border-radius: 999px;
+    background: var(--gold);
+    color: #2a1a02;
+    font-size: 15px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  #bench .ab-bday .ab-nm {
+    max-width: 8em;
+  }
+  #bench .ab-tile {
+    display: grid;
+    place-items: center;
+  }
+  #bench .ab-t-heart {
+    background: var(--heart-soft);
+    color: var(--heart);
+  }
+  #bench .ab-t-gold {
+    background: var(--gold-soft);
+    color: var(--gold);
+  }
+  #bench .ab-t-plain {
+    border: 1px solid var(--border);
+    background: rgb(var(--hi) / 0.05);
+    color: var(--text);
+  }
+
+  /* ----- Brand ----- */
+  #bench .ab-tabs {
+    display: inline-flex;
+    padding: 6px 6px 0;
+    border-radius: 10px 10px 0 0;
+    background: #1c1b22;
+  }
+  #bench .ab-tabs.ab-light {
+    background: #dcdce3;
+  }
+  #bench .ab-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 12px;
+    border-radius: 8px 8px 0 0;
+    background: #2b2a33;
+    color: #fbfbfe;
+    font: 12px system-ui, sans-serif;
+  }
+  #bench .ab-light .ab-tab {
+    background: #fff;
+    color: #15141a;
+  }
+  #bench .ab-header {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    height: 60px;
+    padding: 0 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--header-bg);
+  }
+  #bench .ab-brandname {
+    font-family: var(--font-display);
+    font-size: 19px;
+    font-weight: 700;
+    font-variation-settings: 'wdth' 108;
+    letter-spacing: -0.02em;
+  }
+  #bench .ab-auth {
+    display: inline-grid;
+    justify-items: center;
+    gap: 12px;
+    padding: 20px 28px;
+  }
+  #bench .ab-auth strong {
+    font-size: 22px;
+  }
+  #bench .ab-markbox {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(135deg, var(--heart-2), var(--heart));
+    color: #fff;
+  }
+  #bench .ab-app {
+    position: relative;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    background: #0f0e0d;
+    outline: 1px solid var(--border-strong);
+  }
+  #bench .ab-round {
+    border-radius: 22.4%;
+  }
+  #bench .ab-circle {
+    border-radius: 50%;
+  }
+  #bench .ab-safe {
+    position: absolute;
+    inset: 10%;
+    border: 2px dashed #ff2d95;
+    border-radius: 50%;
+    pointer-events: none;
+  }
+  #bench .ab-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    width: 240px;
+    max-width: 100%;
+    height: 28px;
+    padding: 0 12px;
+    border-radius: 8px;
+    background: #000;
+    color: #fff;
+    font: 600 13px system-ui, sans-serif;
+  }
+  #bench .ab-status-end {
+    margin-left: auto;
+    font-size: 11px;
+  }
+  #bench .ab-og {
+    position: relative;
+    display: grid;
+    place-items: center;
+    background: #0f0e0d;
+  }
+  #bench .ab-square {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    width: 630px;
+    height: 630px;
+    translate: -50% 0;
+    border: 4px dashed #ff2d95;
+    pointer-events: none;
+  }
+</style>
+
+<script>
+  // Every picked file stays on this device: it's read into memory and shown through a blob: URL, by an
+  // <img> or as a CSS mask, so nothing is uploaded and nothing inside the file can run. It's gone on reload.
+  const bench = document.getElementById('bench');
+  const felts = document.getElementById('ab-felts');
+  if (bench && felts) {
+    const KB = 1024;
+    const urls = new Map<string, string>();
+    const cards = new Map([...bench.querySelectorAll<HTMLElement>('[data-slot-card]')].map((c) => [c.dataset.slotCard!, c]));
+    const infoOf = (id: string) => cards.get(id)?.querySelector<HTMLElement>('[data-info]') ?? null;
+    for (const card of cards.values()) {
+      const info = card.querySelector<HTMLElement>('[data-info]');
+      if (info) info.dataset.was = info.textContent ?? '';
+    }
+
+    const kb = (n: number) => `${(n / KB).toFixed(1)} KB`;
+    const isSvg = (f: File) => f.type === 'image/svg+xml' || /\.svg$/i.test(f.name);
+    const isPng = (f: File) => f.type === 'image/png' || /\.png$/i.test(f.name);
+    const gzipped = async (blob: Blob) => {
+      try {
+        return (await new Response(blob.stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()).byteLength;
+      } catch {
+        return null;
+      }
+    };
+
+    /** Shows a slot's file everywhere the slot appears, or its stand-in again (url null). */
+    const show = (id: string, url: string | null) => {
+      for (const el of bench.querySelectorAll<HTMLElement>(`[data-slot="${CSS.escape(id)}"]`)) {
+        el.classList.toggle('on', !!url);
+        if (url) el.style.setProperty('--art', `url("${url}")`);
+        else el.style.removeProperty('--art');
+        const img = el.querySelector<HTMLImageElement>(':scope > img.f');
+        if (img && url) img.src = url;
+        else img?.removeAttribute('src');
+      }
+      const card = cards.get(id);
+      card?.classList.toggle('ab-has', !!url);
+      card?.querySelector<HTMLButtonElement>('[data-clear]')?.toggleAttribute('hidden', !url);
+    };
+
+    const assign = async (id: string, file: File) => {
+      const info = infoOf(id);
+      if (!isSvg(file) && !isPng(file)) {
+        if (info) info.textContent = `${file.name} isn’t an SVG or a PNG.`;
+        return;
+      }
+      // Read now, so saving the file again later can't break the picture; typed by its name too, for a
+      // system that gives an SVG no type.
+      const blob = new Blob([await file.arrayBuffer()], { type: isSvg(file) ? 'image/svg+xml' : 'image/png' });
+      const url = URL.createObjectURL(blob);
+      const old = urls.get(id);
+      if (old) URL.revokeObjectURL(old);
+      urls.set(id, url);
+      show(id, url);
+      // The limits in scripts/check-budgets.mjs: an SVG gzipped, a PNG as stored, the link preview 150 KB.
+      const gz = isSvg(file) ? await gzipped(blob) : null;
+      if (!info || urls.get(id) !== url) return;
+      const budget = (id === 'link-preview' ? 150 : 15) * KB;
+      const counted = gz ?? file.size;
+      info.textContent = `${file.name}: ${kb(file.size)}${gz === null ? '' : `, ${kb(gz)} gzipped`}${counted > budget ? `, over the ${kb(budget)} budget` : ''}`;
+      info.classList.toggle('ab-warn', counted > budget);
+    };
+
+    const clear = (id: string) => {
+      const old = urls.get(id);
+      if (old) URL.revokeObjectURL(old);
+      urls.delete(id);
+      show(id, null);
+      const info = infoOf(id);
+      if (info) {
+        info.textContent = info.dataset.was ?? '';
+        info.classList.remove('ab-warn');
+      }
+    };
+
+    // Several files at once, each to the card with its name.
+    const picked = document.getElementById('ab-picked');
+    const many = (files: File[]) => {
+      if (!picked) return;
+      const put: string[] = [];
+      const missed: string[] = [];
+      for (const f of files) {
+        const id = f.name.replace(/\.[^.]*$/, '').trim().toLowerCase();
+        if (cards.has(id)) {
+          put.push(id);
+          void assign(id, f);
+        } else missed.push(f.name);
+      }
+      const parts: Node[] = [];
+      if (put.length) {
+        parts.push(document.createTextNode('In place: '));
+        put.forEach((id, i) => {
+          const a = document.createElement('a');
+          a.href = `#slot-${id}`;
+          a.textContent = id;
+          parts.push(...(i ? [document.createTextNode(', '), a] : [a]));
+        });
+        parts.push(document.createTextNode('. '));
+      }
+      if (missed.length) parts.push(document.createTextNode(`No drawing is called ${missed.join(', ')}: name a file as its card does, like tomato.svg.`));
+      picked.replaceChildren(...parts);
+    };
+
+    bench.addEventListener('change', (e) => {
+      const t = e.target;
+      if (t instanceof HTMLInputElement && t.type === 'file') {
+        const files = [...(t.files ?? [])];
+        if (t.dataset.for && files[0]) void assign(t.dataset.for, files[0]);
+        else if (t.id === 'ab-many') many(files);
+        // So choosing the same file again, after editing it, still counts.
+        t.value = '';
+      } else if (t instanceof HTMLInputElement && t.dataset.flag) {
+        bench.dataset[t.dataset.flag] = t.checked ? 'on' : 'off';
+      } else if (t instanceof HTMLSelectElement && t.dataset.tile !== undefined) {
+        bench.style.setProperty('--tile', `${t.value}px`);
+      }
+    });
+
+    const feltButtons = [...bench.querySelectorAll<HTMLButtonElement>('[data-felt]')];
+    bench.addEventListener('click', (e) => {
+      const b = e.target instanceof Element ? e.target.closest('button') : null;
+      if (!b) return;
+      if (b.dataset.clear) clear(b.dataset.clear);
+      else if (b.dataset.felt !== undefined) {
+        // Only the server's own felt tokens ever go in here.
+        felts.setAttribute('style', b.dataset.felt);
+        for (const o of feltButtons) o.setAttribute('aria-pressed', String(o === b));
+      }
+    });
+
+    // Frames bigger than the column (a desktop felt on a phone) shrink to fit, with the scale said under them.
+    const fit = (frame: HTMLElement) => {
+      const inner = frame.firstElementChild;
+      if (!(inner instanceof HTMLElement) || !inner.offsetWidth) return;
+      const s = Math.min(1, frame.clientWidth / inner.offsetWidth);
+      inner.style.transform = s < 1 ? `scale(${s})` : '';
+      frame.style.height = `${inner.offsetHeight * s}px`;
+      const note = frame.parentElement?.querySelector('.ab-scale');
+      if (note) note.textContent = s < 1 ? `, shown at ${Math.round(s * 100)}%` : '';
+    };
+    const resized = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const frame = entry.target.closest<HTMLElement>('.ab-fit');
+        if (frame) fit(frame);
+      }
+    });
+    for (const frame of bench.querySelectorAll<HTMLElement>('.ab-fit')) {
+      resized.observe(frame);
+      if (frame.firstElementChild) resized.observe(frame.firstElementChild);
+    }
+
+    // The −10 tag's keep-out box, measured from the real card once its font is in.
+    const placeTags = () => {
+      for (const box of bench.querySelectorAll<HTMLElement>('.ab-cardbox')) {
+        const tag = box.querySelector('.pc .tag');
+        const ko = box.querySelector<HTMLElement>('.ab-ko-tag');
+        if (!tag || !ko) continue;
+        const b = box.getBoundingClientRect();
+        const t = tag.getBoundingClientRect();
+        ko.style.cssText = `left:${t.left - b.left}px;top:${t.top - b.top}px;width:${t.width}px;height:${t.height}px`;
+      }
+    };
+    placeTags();
+    void document.fonts?.ready.then(placeTags);
+  }
+</script>

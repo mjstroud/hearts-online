@@ -1,0 +1,25 @@
+---
+/** Links between the dev pages (dev tools only, so only ever on a dev server or the dev site). */
+const PAGES = [
+  { href: '/dev/phones', label: 'Phone sizes' },
+  { href: '/dev/checklist', label: 'Phone check' },
+  { href: '/dev/art', label: 'Art bench' },
+];
+const here = Astro.url.pathname.replace(/\/$/, '');
+---
+
+<nav class="row" style="--gap: 4px" aria-label="Dev pages">
+  {
+    PAGES.map((p) =>
+      p.href === here ? (
+        <span class="btn btn-ghost btn-sm" aria-current="page" style="color: var(--text)">
+          {p.label}
+        </span>
+      ) : (
+        <a class="btn btn-ghost btn-sm" href={p.href}>
+          {p.label}
+        </a>
+      ),
+    )
+  }
+</nav>

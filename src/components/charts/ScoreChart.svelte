@@ -6,7 +6,12 @@
     /** Running total after each hand. */
     totals: number[];
   }
-  let { series, height = 320 }: { series: Series[]; height?: number } = $props();
+  /** Where the host chose Keep playing: after which hand, and what to say about it. */
+  interface Mark {
+    after: number;
+    label: string;
+  }
+  let { series, height = 320, marks = [] }: { series: Series[]; height?: number; marks?: Mark[] } = $props();
 
   let width = $state(760);
   let hover = $state<number | null>(null);
@@ -28,6 +33,24 @@
     if (hands === 0) return [];
     const target = Math.max(2, Math.floor(plotW / 90));
     return niceTicks(0, hands, target).filter((t) => Number.isInteger(t) && t >= 0 && t <= hands);
+  });
+
+  // A dashed line at each Keep playing, with its words above the plot on whichever side has room.
+  // A label that would run into the one before it is left off; the line's title still says it.
+  const MARK_W = 72;
+  const markLines = $derived.by(() => {
+    let clear = -Infinity;
+    return marks
+      .filter((m) => m.after >= 0 && m.after <= hands)
+      .sort((a, b) => a.after - b.after)
+      .map((m) => {
+        const at = x(m.after);
+        const before = at + 6 + MARK_W > M.left + plotW;
+        const from = before ? at - 6 - MARK_W : at + 6;
+        const show = from >= clear;
+        if (show) clear = from + MARK_W + 8;
+        return { at, title: m.label, show, before };
+      });
   });
 
   const paths = $derived(
@@ -102,6 +125,16 @@
         {/each}
         {#each xTicks as t}
           <text class="tick" x={x(t)} y={height - 8} text-anchor="middle">{t === 0 ? 'Start' : t}</text>
+        {/each}
+
+        {#each markLines as m}
+          <g class="kept">
+            <title>{m.title}</title>
+            <line x1={m.at} x2={m.at} y1={M.top} y2={M.top + plotH} />
+            {#if m.show}
+              <text x={m.before ? m.at - 6 : m.at + 6} y={M.top - 3} text-anchor={m.before ? 'end' : 'start'}>Kept playing</text>
+            {/if}
+          </g>
         {/each}
 
         {#if hover !== null}
@@ -221,6 +254,18 @@
     stroke: rgb(var(--hi) / 0.3);
     stroke-width: 1;
     shape-rendering: crispEdges;
+  }
+
+  .kept line {
+    stroke: rgb(var(--hi) / 0.3);
+    stroke-width: 1;
+    stroke-dasharray: 3 4;
+    shape-rendering: crispEdges;
+  }
+
+  .kept text {
+    fill: var(--faint);
+    font-size: 11px;
   }
 
   .tooltip {

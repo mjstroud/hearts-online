@@ -7,6 +7,7 @@ import Avatar from '../components/Avatar.astro';
 import { avatarSrc } from '../lib/avatars';
 import { isAdmin } from '../lib/server/auth';
 import { isDevSite } from '../lib/server/env';
+import { previewUrl } from '../lib/server/http';
 import { themeColor, themeStyle } from '../lib/themes';
 import { DECK_COOKIE, SITE_NAME } from '../lib/ui';
 
@@ -23,6 +24,7 @@ const path = Astro.url.pathname;
 // The dev site wears a DEV badge and a "Dev ·" tab title, so nobody plays the season game there by mistake.
 const devSite = isDevSite();
 const pageTitle = `${devSite ? 'Dev · ' : ''}${title ? `${title} · ${SITE_NAME}` : SITE_NAME}`;
+const pageUrl = previewUrl(Astro.request, Astro.url);
 const nav = user
   ? [
       { href: '/games', label: 'Games' },
@@ -45,6 +47,13 @@ const style = themeStyle(theme) || undefined;
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="description" content={description} />
+    {/* Link previews in chats. Signed out, every page with a game's name or code redirects to sign in, so none reaches a preview. */}
+    <meta property="og:site_name" content={SITE_NAME} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={pageUrl} />
+    <meta name="twitter:card" content="summary" />
     <meta name="theme-color" content={themeColor(theme)} />
     {/* Home-screen app. iPhones prefer the two Apple tags to the manifest for the icon and name. */}
     <link rel="manifest" href="/manifest.webmanifest" />

@@ -102,7 +102,9 @@ npm start              # run the production server
 
 In dev, `/dev/long-names?players=5` (or `4`) makes a playtest table full of 32-character names for checking layouts; add `&me=long` to lengthen your own, and `&restaurant=1` for a diner table (`/dev/phones` has a button for one).
 
-**Phone sizes.** Every change that affects phones is checked at four sizes, each upright and sideways, with 4 and 5 players and 32-character names: a small Android (360×780), an iPhone SE (375×667), a standard iPhone (393×852) and a large phone (430×932). `/dev/phones` shows a game at each one and checks for overflow, overlaps and a hand that's out of reach. `/dev/checklist` is a five-minute check for anyone to run on their own phone on the dev site. Both are dev tools: the real site answers 404.
+**Phone sizes.** Every change that affects phones is checked at four sizes, each upright and sideways, with 4 and 5 players and 32-character names: a small Android (360×780), an iPhone SE (375×667), a standard iPhone (393×852) and a large phone (430×932). `/dev/phones` shows a game at each one and checks for overflow, overlaps and a hand that's out of reach. At a playtest table of yours, **Check this size with taunts** has the cats throw at every seat and emote, then checks again while they show. `/dev/checklist` is a five-minute check for anyone to run on their own phone on the dev site. Both are dev tools: the real site answers 404.
+
+**Art bench.** `/dev/art` shows every drawing in [ART.md](ART.md) at the sizes the site draws it, with today's stand-in. Choose an SVG or PNG and it takes the stand-in's place everywhere on the page, on every test background and felt. Nothing is uploaded. Dev only, like the phone tools.
 
 To try it on a real phone, run `npm run dev -- --host` and open the PC's network address on the same Wi-Fi (leave `SITE_URL` unset). `CLAUDE.md` has the project's ground rules and [ROADMAP.md](ROADMAP.md) the plan.
 
@@ -197,7 +199,7 @@ Two long-lived branches, each deployed by CI when it's pushed:
 `dev.shootthesun.com` is a second Fly app (`hearts-table-dev`) with its own volume and database. Accounts and games there are separate from the real site, so test freely.
 
 - It has a gold **DEV** badge by the logo, a "Dev ·" tab title, and headers that keep search engines out.
-- The `/dev/long-names` table, `/dev/phones` and `/dev/checklist` work there too.
+- The `/dev/long-names` table, `/dev/phones`, `/dev/checklist` and `/dev/art` work there too.
 - It sleeps when nobody's using it (`auto_stop_machines`), so the first visit after a while takes a few seconds to wake it.
 - **Manual deploy:** `fly deploy --remote-only --config fly.dev.toml` deploys whatever is in your working copy, committed or not. It's handy for a quick check before pushing.
 
