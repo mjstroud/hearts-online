@@ -160,6 +160,9 @@ export const flightOf = (id: string): Flight => (FLIGHTS as Record<string, Fligh
 export const THROW_LANDS_MS = Math.max(...Object.values(FLIGHTS).map((f) => f.fly));
 /** How long a throw shows with reduced motion: already landed, and still. */
 export const THROW_STILL_MS = 1600;
+/** When /dev/phones checks the table with throws up: every one has landed and finished squashing (TauntLayer's
+ *  0.3s), and still sticks a while. A function, so the taunts' layer can leave it out. */
+export const throwsStuckMs = () => THROW_LANDS_MS + 350;
 
 /** A thrown glyph's size at its largest (TauntLayer's .g): it only ever scales down, as scaling up blurs it. */
 export const THROW_PX = 38;

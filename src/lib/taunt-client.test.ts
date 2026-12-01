@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { BUBBLE_R, COVER, FLIGHTS, type Rect, type Spot, THROW_LANDS_MS, THROW_PX, beside, flightOf, lob, lobAt } from './taunt-client';
+import {
+  BUBBLE_R,
+  COVER,
+  FLIGHTS,
+  type Rect,
+  type Spot,
+  THROW_LANDS_MS,
+  THROW_PX,
+  beside,
+  flightOf,
+  lob,
+  lobAt,
+  throwsStuckMs,
+} from './taunt-client';
 import { EMOTES, THROWS } from './taunts';
 
 // A 360px phone held upright (a 328 × 330 arena) and sideways on the small Android (a 676 × 264 arena).
@@ -190,6 +203,15 @@ describe('the throws’ timings', () => {
     // The rose is the slow, soft one.
     expect(FLIGHTS.rose.fly).toBe(THROW_LANDS_MS);
     expect(FLIGHTS.rose.splat).toBe(false);
+  });
+
+  it('leave every throw stuck when /dev/phones checks, with time to spare for sends that arrive apart', () => {
+    for (const f of Object.values(FLIGHTS)) {
+      // Landed and done squashing (TauntLayer's 0.3s)...
+      expect(throwsStuckMs()).toBeGreaterThanOrEqual(f.fly + 300);
+      // ...and a good half second before it starts to slide off.
+      expect(throwsStuckMs() + 500).toBeLessThanOrEqual(f.fly + f.stick);
+    }
   });
 });
 

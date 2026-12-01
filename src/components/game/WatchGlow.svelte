@@ -65,7 +65,7 @@
   const id = $props.id();
 </script>
 
-<svg class={`glow ${kind} l${level}`} class:lit class:out viewBox="-40 -40 80 80" aria-hidden="true">
+<svg class={`glow ${kind} l${level}`} class:lit class:out viewBox="-40 -40 80 80" aria-hidden="true" data-overlay="watch-glow">
   <defs>
     {#if kind === 'sun'}
       <radialGradient id={`${id}r`}><stop offset=".5" stop-color="#fff6cc" /><stop offset=".66" stop-color="#ffc531" /><stop offset="1" stop-color="#f0651a" /></radialGradient>

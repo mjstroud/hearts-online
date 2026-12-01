@@ -779,7 +779,7 @@
               {#if glow?.seat === p.seat}{#key glow.kind}<WatchGlow kind={glow.kind} level={glow.level} ignite={glow.ignite} flare={glow.flare} />{/key}{/if}
               <Avatar name={p.name} seed={p.username} isBot={p.isBot} src={p.avatar} size="var(--av)" />
               {#if p.birthday}
-                <svg class="hat" viewBox="0 0 24 30" aria-hidden="true"
+                <svg class="hat" viewBox="0 0 24 30" aria-hidden="true" data-overlay="party-hat"
                   ><path d="M12 4 21 27q-9 3-18 0z" fill="#ff4f8b" stroke="#1d1b19" stroke-width=".8" /><circle cx="10" cy="15" r="1.6" fill="#ffd23f" /><circle
                     cx="14.6"
                     cy="20.5"

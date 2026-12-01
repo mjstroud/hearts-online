@@ -259,11 +259,12 @@
   }
 </script>
 
+<!-- Everything drawn here is marked data-overlay, so /dev/phones can see it over a rank corner (src/lib/phone-check.ts). -->
 <div class="taunts" bind:this={layer} aria-hidden="true">
-  {#each items as it (it.key)}{#if it.move}<span class={it.cls} style={it.style}
+  {#each items as it (it.key)}{#if it.move}<span class={it.cls} style={it.style} data-overlay="throw"
         ><span class="up"><span class="g {it.move}">{it.emoji}</span></span></span
-      >{:else}<span class={it.cls} style={it.style}>{it.emoji}</span>{/if}{/each}
-  {#each notes as n (n.key)}<span class="note" data-key={n.key} style={`--ms: ${n.ms}ms`} {@attach place(n.from)}
+      >{:else}<span class={it.cls} style={it.style} data-overlay="bubble">{it.emoji}</span>{/if}{/each}
+  {#each notes as n (n.key)}<span class="note" data-key={n.key} data-overlay="chat-preview" style={`--ms: ${n.ms}ms`} {@attach place(n.from)}
       ><span>{n.text}</span></span
     >{/each}
 </div>

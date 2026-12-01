@@ -1,13 +1,18 @@
 ---
 import Layout from '../../layouts/Layout.astro';
+import { catTaunts } from '../../lib/phone-check';
 import { PHONES, SIDEWAYS, viewport } from '../../lib/phones';
 import { devToolsEnabled } from '../../lib/server/env';
+import { getPlayers, loadGame } from '../../lib/server/games';
+import { throwsStuckMs } from '../../lib/taunt-client';
+import { EMOTES, THROWS } from '../../lib/taunts';
 
 /**
  * Dev only: one of your games at every phone size in CLAUDE.md's phone rule, upright and sideways, with
  * automatic checks for a page wider than the screen, things on top of each other, and a hand that's out
  * of reach. One size shows at a time: every copy of the table holds a live stream open, and a browser
- * allows only six at once to a site over plain http.
+ * allows only six at once to a site over plain http. At a playtest table of yours, a size can also be
+ * checked with the cats' throws and bubbles up.
  */
 if (!devToolsEnabled()) return new Response(null, { status: 404 });
 if (!Astro.locals.user) return Astro.redirect(`/login?next=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`);
@@ -17,6 +22,17 @@ const game = (Astro.url.searchParams.get('game') ?? '').trim().replace(/^.*\/gam
 const inApp = Astro.url.searchParams.get('fit') === 'app';
 const sizes = PHONES.flatMap((p) => [viewport(p, false, !inApp), viewport(p, true, !inApp)]);
 const here = (fit: string) => `/dev/phones?game=${encodeURIComponent(game)}${fit ? `&fit=${fit}` : ''}`;
+
+// A playtest table of yours can have taunts put on it, since its owner may send as its cats.
+const record = game ? loadGame(game) : null;
+const taunts =
+  record?.mode === 'playtest' && record.ownerId === Astro.locals.user.id
+    ? catTaunts(
+        getPlayers(game).map((p) => ({ userId: p.userId, cat: p.isBot })),
+        EMOTES.map((t) => t.id),
+        THROWS.map((t) => t.id),
+      )
+    : null;
 ---
 
 <Layout title="Phone sizes">
@@ -34,11 +50,31 @@ const here = (fit: string) => `/dev/phones?game=${encodeURIComponent(game)}${fit
 
     {
       game ? (
-        <div class="stack" id="phones" data-game={game} data-sizes={JSON.stringify(sizes)} data-sideways={SIDEWAYS}>
+        <div
+          class="stack"
+          id="phones"
+          data-game={game}
+          data-sizes={JSON.stringify(sizes)}
+          data-sideways={SIDEWAYS}
+          data-taunts={taunts ? JSON.stringify(taunts) : undefined}
+          data-stuck-ms={throwsStuckMs()}
+        >
           <div class="row" style="--gap: 8px">
             <button class="btn btn-primary btn-sm" type="button" data-all>
               Check every size
             </button>
+            {
+              taunts && (
+                <button
+                  class="btn btn-sm"
+                  type="button"
+                  data-taunt
+                  title="The cats throw something at every seat and send an emote each, and this size is checked again while they’re showing"
+                >
+                  Check this size with taunts
+                </button>
+              )
+            }
             <a class="btn btn-ghost btn-sm" href={here(inApp ? '' : 'app')}>
               {inApp ? 'Show in a browser instead' : 'Show as an installed app instead'}
             </a>
@@ -123,9 +159,10 @@ const here = (fit: string) => `/dev/phones?game=${encodeURIComponent(game)}${fit
 </style>
 
 <script>
-  import { checkFrame, type Finding } from '../../lib/phone-check';
+  import { type CatTaunt, type Finding, checkFrame } from '../../lib/phone-check';
 
   type Size = { phone: string; sideways: boolean; width: number; height: number };
+  type Row = { size: Size; findings: Finding[]; what?: string };
 
   const root = document.getElementById('phones');
   if (root) {
@@ -186,14 +223,14 @@ const here = (fit: string) => `/dev/phones?game=${encodeURIComponent(game)}${fit
       return checkFrame(frame, s.sideways, sidewaysQuery);
     };
 
-    const render = (rows: { size: Size; findings: Finding[] }[]) => {
+    const render = (rows: Row[]) => {
       report.replaceChildren(
-        ...rows.flatMap(({ size, findings }) => {
+        ...rows.flatMap(({ size, findings, what }) => {
           const bad = findings.filter((f) => f.level === 'bad');
           const skipped = findings.some((f) => f.level === 'skip');
           const head = document.createElement('li');
           head.className = bad.length ? 'bad' : '';
-          head.textContent = `${label(size)}: ${skipped ? 'not checked' : bad.length ? `${bad.length} problem${bad.length === 1 ? '' : 's'}` : 'fine'}`;
+          head.textContent = `${label(size)}${what ? `, with ${what}` : ''}: ${skipped ? 'not checked' : bad.length ? `${bad.length} problem${bad.length === 1 ? '' : 's'}` : 'fine'}`;
           const list = document.createElement('ul');
           for (const f of findings) {
             const li = document.createElement('li');
@@ -214,12 +251,14 @@ const here = (fit: string) => `/dev/phones?game=${encodeURIComponent(game)}${fit
 
     // One check at a time: there's one frame, so a second would measure the first one's size.
     const all = root.querySelector<HTMLButtonElement>('[data-all]')!;
+    const tauntButton = root.querySelector<HTMLButtonElement>('[data-taunt]');
+    const controls = [all, ...buttons, ...(tauntButton ? [tauntButton] : [])];
     const busy = async (job: () => Promise<void>) => {
-      [all, ...buttons].forEach((b) => (b.disabled = true));
+      controls.forEach((b) => (b.disabled = true));
       try {
         await job();
       } finally {
-        [all, ...buttons].forEach((b) => (b.disabled = false));
+        controls.forEach((b) => (b.disabled = false));
       }
     };
     const checkOne = (i: number) =>
@@ -233,7 +272,7 @@ const here = (fit: string) => `/dev/phones?game=${encodeURIComponent(game)}${fit
 
     all.addEventListener('click', () =>
       busy(async () => {
-        const rows: { size: Size; findings: Finding[] }[] = [];
+        const rows: Row[] = [];
         for (let i = 0; i < sizes.length; i++) {
           const findings = await show(i);
           mark(i, findings);
@@ -242,6 +281,69 @@ const here = (fit: string) => `/dev/phones?game=${encodeURIComponent(game)}${fit
         }
       }),
     );
+
+    // ----- With taunts up: the cats throw at every seat, then send an emote each, and the size is checked again
+    // while they show, so a bubble or a stuck throw over a rank corner is found (phone-check's data-overlay).
+    const plan = root.dataset.taunts ? (JSON.parse(root.dataset.taunts) as { throws: CatTaunt[]; emotes: CatTaunt[] }) : null;
+    const stuckMs = Number(root.dataset.stuckMs);
+    const up = (overlay: string) => frame.contentDocument?.querySelectorAll(`[data-overlay="${overlay}"]`).length ?? 0;
+    const until = async (done: () => boolean, ms: number) => {
+      for (const end = Date.now() + ms; !done(); await wait(50)) if (Date.now() > end) return false;
+      return true;
+    };
+
+    /** All at once (the owner sending as a cat has no cooldown). Any refusals, each said once. */
+    const sendAll = async (list: CatTaunt[]) => {
+      const refusals = await Promise.all(
+        list.map(async (body) => {
+          try {
+            const res = await fetch(`/api/games/${encodeURIComponent(game)}/taunt`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(body),
+            });
+            if (res.ok) return '';
+            return ((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Failed (${res.status}).`;
+          } catch {
+            return 'Network hiccup.';
+          }
+        }),
+      );
+      return [...new Set(refusals.filter(Boolean))];
+    };
+
+    const checkWith = async (s: Size, list: CatTaunt[], overlay: 'throw' | 'bubble'): Promise<Finding[]> => {
+      if (!list.length) return [{ level: 'skip', text: 'No cats at this table to send them.' }];
+      // The last round's have to go first: the table draws six taunts at most.
+      await until(() => !up('throw') && !up('bubble'), 4000);
+      const refusals = await sendAll(list);
+      if (refusals.length) return refusals.map((text): Finding => ({ level: 'skip', text: `The taunts weren’t sent: ${text}` }));
+      const showed = await until(() => up(overlay) >= list.length, 4000);
+      // Throws landed and done squashing, bubbles done popping. With reduced motion they're still from the start.
+      const still = frame.contentWindow?.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      await wait(still ? 100 : overlay === 'throw' ? stuckMs : 500);
+      const findings = checkFrame(frame, s.sideways, sidewaysQuery);
+      if (!showed) findings.unshift({ level: 'note', text: `Only ${up(overlay)} of ${list.length} showed.` });
+      return findings;
+    };
+
+    if (plan && tauntButton) {
+      tauntButton.addEventListener('click', () =>
+        busy(async () => {
+          const i = Math.max(0, buttons.findIndex((b) => b.getAttribute('aria-pressed') === 'true'));
+          const s = sizes[i];
+          const rows: Row[] = [{ size: s, findings: await show(i) }];
+          render(rows);
+          if (!rows[0].findings.some((f) => f.level === 'skip')) {
+            rows.push({ size: s, what: 'a throw stuck on every avatar', findings: await checkWith(s, plan.throws, 'throw') });
+            render(rows);
+            rows.push({ size: s, what: 'a bubble by every cat', findings: await checkWith(s, plan.emotes, 'bubble') });
+          }
+          mark(i, rows.flatMap((r) => r.findings));
+          render(rows);
+        }),
+      );
+    }
 
     addEventListener('resize', () => {
       const i = buttons.findIndex((b) => b.getAttribute('aria-pressed') === 'true');
