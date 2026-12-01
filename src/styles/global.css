@@ -753,8 +753,8 @@ table.data tbody tr:hover td {
     padding: 18px;
   }
 
+  /* Sides only: every .page is also a .container, and .page's top and bottom above must stand. */
   .container {
-    padding: 0 16px;
     padding-left: max(16px, env(safe-area-inset-left, 0px));
     padding-right: max(16px, env(safe-area-inset-right, 0px));
   }
