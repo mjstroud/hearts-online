@@ -1,3 +1,5 @@
+import { isIPv6 } from 'node:net';
+
 /** True when the browser reached us over HTTPS (directly or via a TLS-terminating proxy). */
 export function isSecure(request: Request): boolean {
   const proto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
@@ -66,12 +68,34 @@ export function safeNext(next: string | null | undefined, fallback = '/games'): 
 }
 
 /**
- * Best guess at the client's IP for rate limiting. On Fly.io the proxy sets Fly-Client-IP itself,
- * so it can't be faked. Elsewhere, fall back to the first X-Forwarded-For hop.
+ * One home gets a whole /64 of IPv6 addresses to pick from, so a limit counts the /64, not the address.
+ * IPv4 comes back as it is, and so does anything that isn't an address.
+ */
+function ipNetwork(ip: string): string {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+  if (mapped) return mapped[1];
+  if (!isIPv6(ip)) return ip;
+  const [head, tail] = ip.split('%')[0].split('::');
+  const groups = head ? head.split(':') : [];
+  // "::" stands for as many zero groups as it takes to make eight.
+  if (tail !== undefined) {
+    const end = tail ? tail.split(':') : [];
+    while (groups.length + end.length < 8) groups.push('0');
+    groups.push(...end);
+  }
+  return `${groups
+    .slice(0, 4)
+    .map((g) => parseInt(g, 16).toString(16))
+    .join(':')}::/64`;
+}
+
+/**
+ * Best guess at where a request comes from, for rate limiting. On Fly.io the proxy sets Fly-Client-IP
+ * itself, so it can't be faked. Elsewhere, fall back to the first X-Forwarded-For hop.
  */
 export function clientIp(request: Request, fallback = 'unknown'): string {
-  return (
-    request.headers.get('fly-client-ip')?.trim() || request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || fallback
+  return ipNetwork(
+    request.headers.get('fly-client-ip')?.trim() || request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || fallback,
   );
 }
 

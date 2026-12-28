@@ -380,11 +380,14 @@ function snapshot(game: GameRecord, by: Snapshot['by']): Snapshot | null {
   return { state: JSON.stringify(game.state), status: game.status, finishedAt: game.finishedAt, by };
 }
 
+/** About two hands' worth. Each step is a whole saved game, kept in memory. */
+export const UNDO_STEPS = 100;
+
 function remember(gameId: string, snap: Snapshot | null) {
   if (!snap) return;
   const stack = undoStacks.get(gameId) ?? [];
   stack.push(snap);
-  if (stack.length > 400) stack.splice(0, stack.length - 400);
+  if (stack.length > UNDO_STEPS) stack.splice(0, stack.length - UNDO_STEPS);
   undoStacks.set(gameId, stack);
 }
 

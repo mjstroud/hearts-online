@@ -88,9 +88,9 @@ const mailto = contactHref();
         <h2>IP addresses</h2>
         <p>
           To slow down password guessing, the server counts sign-in, sign-up and password-reset attempts by IP address, and
-          sign-in attempts by username. Those counts are held only in the server’s memory for up to 15 minutes. They’re never
-          written to the database, and they’re forgotten whenever the server restarts. The site doesn’t keep a log of
-          visitors’ IP addresses.
+          sign-in attempts by username. It also counts how many accounts were made from one address in a day. Those counts are
+          held only in the server’s memory, for up to 15 minutes (a day for new accounts). They’re never written to the
+          database, and they’re forgotten whenever the server restarts. The site doesn’t keep a log of visitors’ IP addresses.
         </p>
       </section>
 
@@ -107,7 +107,7 @@ const mailto = contactHref();
           </li>
           <li>
             <strong>Anyone signed in with a game’s join code</strong> can see the game’s name and who’s sitting at it before
-            they join.
+            they join. Once the game starts or the table is full, the code shows them nothing.
           </li>
           <li><strong>People you’ve shared a table with</strong> see your stats from the games you played together.</li>
           <li>
@@ -116,7 +116,9 @@ const mailto = contactHref();
           </li>
           <li>
             <strong>Site admins</strong> can see the list of accounts (usernames, display names, sign-up dates, how many devices
-            are signed in, and whether a reset link is waiting), can remove a photo, and add the cats’ photos.
+            are signed in, and whether a reset link is waiting), can remove a photo, and add the cats’ photos. They can also see
+            how many people have a game open and when the last move and chat message were, and can download a backup of the
+            whole database.
           </li>
           <li>
             <strong>The people who run the site</strong> have access to the server, so they can see everything listed on this
@@ -158,8 +160,10 @@ const mailto = contactHref();
       <section class="panel panel-pad">
         <h2>Backups</h2>
         <p>
-          Fly.io takes daily snapshots of the disk the database lives on and keeps them for a few days. Something you delete,
-          like an old photo or a deleted game, can stay in those snapshots until they expire.
+          Fly.io takes daily snapshots of the disk the database lives on. The site also copies its own database before an
+          update changes how it’s laid out, and a site admin can download a copy to keep somewhere safe. Every one of these is
+          deleted within 30 days, so something you delete, like an old photo or a deleted game, is gone from all of them by
+          then.
         </p>
       </section>
 

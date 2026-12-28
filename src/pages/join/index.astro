@@ -1,21 +1,23 @@
 ---
 import AuthCard from '../../components/AuthCard.astro';
 import Layout from '../../layouts/Layout.astro';
-import { GameError, findGameIdByCode, joinGame } from '../../lib/server/games';
+import { GameError, joinGame } from '../../lib/server/games';
 import { readForm } from '../../lib/server/http';
+import { codesBlocked, lookUpCode } from '../../lib/server/joining';
 
 const user = Astro.locals.user!;
-let error = '';
+// A followed link with a wrong code ends up here too, so say so if that was one too many.
+let error = codesBlocked(user.id) ?? '';
 let code = '';
 if (Astro.request.method === 'POST') {
   const form = await readForm(Astro.request);
   code = (form.code ?? '').toUpperCase();
-  const id = findGameIdByCode(code);
-  if (!id) error = 'No game uses that code. Double-check it with the host.';
+  const found = lookUpCode(user.id, code);
+  if ('error' in found) error = found.error;
   else {
     try {
-      joinGame(id, user.id);
-      return Astro.redirect(`/games/${id}`, 303);
+      joinGame(found.id, user.id);
+      return Astro.redirect(`/games/${found.id}`, 303);
     } catch (err) {
       error = err instanceof GameError ? err.message : 'Could not join that game.';
     }

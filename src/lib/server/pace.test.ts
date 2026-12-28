@@ -12,6 +12,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-pace-test-'));
 process.env.DATABASE_PATH = path.join(dir, 'test.db');
 const { sql } = await import('./db');
 const {
+  UNDO_STEPS,
   createGame,
   createPlaytest,
   deleteGame,
@@ -528,14 +529,14 @@ describe('queued cards', () => {
     performAction(id, owner, { type: 'dev:deal', preset: 'custom', custom, passOffset: 0 });
     // At its limit, so every step added pushes the oldest off.
     const filler = { state: JSON.stringify(state(id)), status: 'active', finishedAt: null, by: 'bot' };
-    undoMap().set(id, Array.from({ length: 400 }, () => ({ ...filler })));
+    undoMap().set(id, Array.from({ length: UNDO_STEPS }, () => ({ ...filler })));
     queue(id, owner, '9C');
     performAction(id, owner, { type: 'dev:ai', scope: 'move' });
     expect(hand(id).current!.plays).toEqual([
       { seat: 3, card: '2C' },
       { seat: 0, card: '9C' },
     ]);
-    expect(undoMap().get(id)).toHaveLength(400);
+    expect(undoMap().get(id)).toHaveLength(UNDO_STEPS);
     performAction(id, owner, { type: 'dev:undo' });
     expect(hand(id).current!.plays).toEqual([{ seat: 3, card: '2C' }]);
     performAction(id, owner, { type: 'dev:undo' });

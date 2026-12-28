@@ -3,16 +3,27 @@ import Avatar from '../components/Avatar.astro';
 import AvatarEditor from '../components/AvatarEditor.svelte';
 import Layout from '../layouts/Layout.astro';
 import { avatarSrc, catAvatarApi } from '../lib/avatars';
-import { type CatSummary, createPasswordReset, findCat, getUser, isAdmin, listAccounts, listCats } from '../lib/server/auth';
+import {
+  type CatSummary,
+  confirmPassword,
+  createPasswordReset,
+  findCat,
+  getUser,
+  isAdmin,
+  listAccounts,
+  listCats,
+} from '../lib/server/auth';
 import { removeAvatar } from '../lib/server/avatars';
 import { publishPlayerChange } from '../lib/server/games';
 import { readForm, siteOrigin } from '../lib/server/http';
+import { makeBackup, siteStatus } from '../lib/server/site-status';
 
 const user = Astro.locals.user!;
 if (!isAdmin(user)) return Astro.rewrite('/404');
 
 let error = '';
 let notice = '';
+let backupError = '';
 let catError = '';
 let catNotice = '';
 let made: { link: string; name: string; expires: Date } | null = null;
@@ -24,6 +35,9 @@ if (Astro.request.method === 'POST') {
     const res = createPasswordReset(Number(form.userId), user.id);
     if (!res) error = 'That account doesn’t exist.';
     else made = { link: `${siteOrigin(Astro.request)}/reset/${res.token}`, name: res.user.displayName, expires: res.expires };
+  } else if (form.intent === 'backup') {
+    backupError = (await confirmPassword(user.id, form.password ?? '')) ?? '';
+    if (!backupError) return makeBackup();
   } else if (form.intent === 'removeAvatar' && form.cat !== undefined) {
     // Cats go by username and must be is_bot = 1, as in the cat photo routes.
     const cat = findCat(form.cat);
@@ -44,7 +58,7 @@ if (Astro.request.method === 'POST') {
       notice = `Removed ${target.displayName}’s photo.`;
     }
   }
-  if (error || catError) Astro.response.status = 400;
+  if (error || catError || backupError) Astro.response.status = 400;
 } else {
   // ?cat=bot-3 opens the photo editor for that cat. The editor comes back with &photo=saved or removed.
   const picked = findCat(Astro.url.searchParams.get('cat') ?? '');
@@ -54,6 +68,19 @@ if (Astro.request.method === 'POST') {
   else editing = picked;
 }
 Astro.response.headers.set('Cache-Control', 'no-store');
+const status = siteStatus();
+const MINUTE = 60_000;
+/** "4 min ago", or a date once it's over a day old. */
+const ago = (t: number | null, never: string) => {
+  if (t === null) return never;
+  const min = Math.floor((Date.now() - t) / MINUTE);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  return min < 24 * 60 ? `${Math.floor(min / 60)} hr ago` : when(t);
+};
+/** The bigger of the two is what matters before a release: a restart interrupts a game or a chat. */
+const lastActive = Math.max(status.lastMoveAt ?? 0, status.lastChatAt ?? 0);
+const quiet = Date.now() - lastActive >= 20 * MINUTE;
 const accounts = listAccounts();
 const cats = listCats();
 const when = (t: number) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -65,8 +92,8 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
     <div class="page-head">
       <div class="stack" style="--gap: 6px">
         <span class="eyebrow">Site admin</span>
-        <h1 class="display">Accounts</h1>
-        <p class="muted">Forgot a password? Make a reset link here and send it to them by text or email.</p>
+        <h1 class="display">Running the site</h1>
+        <p class="muted">How it’s doing, a backup to keep, everyone’s accounts, and the cats.</p>
       </div>
     </div>
 
@@ -86,6 +113,54 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
         )
       }
 
+      <section class="panel panel-pad stack" style="--gap: 14px" aria-labelledby="now-title">
+        <h2 class="panel-title" id="now-title">Right now</h2>
+        <dl class="facts">
+          <div>
+            <dt>Playing</dt>
+            <dd>
+              {status.people === 0
+                ? 'Nobody has a game open'
+                : `${status.people} ${status.people === 1 ? 'person' : 'people'} at ${status.tables} ${status.tables === 1 ? 'table' : 'tables'}`}
+            </dd>
+          </div>
+          <div>
+            <dt>Last move</dt>
+            <dd>{ago(status.lastMoveAt, 'No games in play')}</dd>
+          </div>
+          <div>
+            <dt>Last chat</dt>
+            <dd>{ago(status.lastChatAt, 'None in the last day')}</dd>
+          </div>
+          <div>
+            <dt>Good time to restart?</dt>
+            <dd>{quiet ? 'Yes, 20 quiet minutes' : 'Not yet, someone’s been playing'}</dd>
+          </div>
+          <div>
+            <dt>This version</dt>
+            <dd>{status.build.at ? `Built ${when(status.build.at)}` : 'Development'}</dd>
+          </div>
+          <div>
+            <dt>Database</dt>
+            <dd>
+              Version {status.database.version}, {(status.database.bytes / 1_000_000).toFixed(1)} MB
+            </dd>
+          </div>
+          <div>
+            <dt>Last safety copy</dt>
+            <dd>{ago(status.lastCopyAt, 'None yet')}</dd>
+          </div>
+          <div>
+            <dt>Last backup download</dt>
+            <dd>{ago(status.lastDownloadAt, 'Never')}</dd>
+          </div>
+        </dl>
+      </section>
+
+      <div class="stack" style="--gap: 6px">
+        <h2 class="display section-title">Accounts</h2>
+        <p class="muted">Forgot a password? Make a reset link here and send it to them by text or email.</p>
+      </div>
       <section class="panel accounts-wrap">
         <table class="accounts">
           <thead>
@@ -144,7 +219,7 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
 
       <section class="stack cats-section" id="cats" style="--gap: 14px" aria-labelledby="cats-title">
         <div class="stack" style="--gap: 6px">
-          <h2 class="display cats-title" id="cats-title">Cats</h2>
+          <h2 class="display section-title" id="cats-title">Cats</h2>
           <p class="muted">The computer players. A cat without a photo shows 🐱.</p>
         </div>
         {catError && <p class="alert" role="alert">{catError}</p>}
@@ -198,6 +273,24 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
         </div>
       </section>
 
+      <form method="post" action="/admin#backup" class="panel panel-pad stack" id="backup" style="--gap: 12px">
+        <input type="hidden" name="intent" value="backup" />
+        <h2 class="panel-title">Download a backup</h2>
+        <p class="muted small">
+          Everything the site knows, in one file: accounts, password hashes, photos, chat and every hand. Do this on a computer,
+          not a phone, keep the file somewhere private, and delete it within 30 days.
+        </p>
+        {backupError && <p class="alert" role="alert">{backupError}</p>}
+        <input type="text" name="username" value={user.username} autocomplete="username" hidden />
+        <div class="backup-row">
+          <label class="field">
+            <span>Your password, again</span>
+            <input class="input" name="password" type="password" autocomplete="current-password" required />
+          </label>
+          <button class="btn" type="submit">Download backup</button>
+        </div>
+      </form>
+
       <p class="faint small">Admins are the usernames listed in the <code>ADMIN_USERNAMES</code> setting on the server.</p>
     </div>
   </div>
@@ -214,6 +307,40 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
 </script>
 
 <style>
+  #backup {
+    scroll-margin-top: calc(76px + env(safe-area-inset-top, 0px));
+  }
+
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px 18px;
+    margin: 0;
+    font-size: 15px;
+  }
+
+  .facts dt {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .facts dd {
+    margin: 2px 0 0;
+  }
+
+  .backup-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 10px;
+  }
+
+  .backup-row .field {
+    flex: 1 1 14em;
+    max-width: 320px;
+  }
+
   .accounts {
     width: 100%;
     border-collapse: collapse;
@@ -295,7 +422,7 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
     scroll-margin-top: calc(76px + env(safe-area-inset-top, 0px));
   }
 
-  .cats-title {
+  .section-title {
     font-size: 24px;
   }
 
@@ -333,6 +460,10 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
 
   /* Phones: each account becomes a little card, name on top, details and buttons beneath. */
   @media (max-width: 560px) {
+    .facts {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
     .accounts,
     .accounts tbody {
       display: block;

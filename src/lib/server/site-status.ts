@@ -1,0 +1,79 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
+import { copyDatabase, listCopies, stamp } from './backup';
+import { databaseFile, db, now, sql } from './db';
+import { whoIsHere } from './hub';
+
+/** For site admins: how the site is doing right now, and a copy of the whole database to keep. */
+
+// Tests run without the build's defines.
+const BUILD_ID = typeof __BUILD_ID__ === 'string' ? __BUILD_ID__ : 'dev';
+
+/** When a backup was last downloaded, kept in a file beside the database. */
+const downloadMark = () => path.join(path.dirname(databaseFile()), 'last-backup.txt');
+
+export interface SiteStatus {
+  /** People with a game open, and the tables they're at. */
+  people: number;
+  tables: number;
+  /** The newest change to a game in play, and the newest chat message. Null when there isn't one. */
+  lastMoveAt: number | null;
+  lastChatAt: number | null;
+  build: { id: string; at: number | null };
+  database: { version: number; bytes: number };
+  /** The newest copy taken before a migration that's still on the server's disk. */
+  lastCopyAt: number | null;
+  lastDownloadAt: number | null;
+}
+
+export function siteStatus(): SiteStatus {
+  const file = databaseFile();
+  const size = (f: string) => fs.statSync(f, { throwIfNoEntry: false })?.size ?? 0;
+  let downloaded = NaN;
+  try {
+    downloaded = Date.parse(fs.readFileSync(downloadMark(), 'utf8').trim());
+  } catch {
+    // Never downloaded.
+  }
+  // astro.config.mjs makes the id from the build time.
+  const builtAt = BUILD_ID === 'dev' ? NaN : parseInt(BUILD_ID, 36);
+  return {
+    ...whoIsHere(),
+    lastMoveAt: (sql("SELECT MAX(updated_at) AS t FROM games WHERE status = 'active'").get() as { t: number | null }).t,
+    lastChatAt: (sql('SELECT MAX(created_at) AS t FROM chat_messages').get() as { t: number | null }).t,
+    build: { id: BUILD_ID, at: builtAt || null },
+    database: {
+      version: (sql('PRAGMA user_version').get() as { user_version: number }).user_version,
+      bytes: size(file) + size(`${file}-wal`),
+    },
+    lastCopyAt: listCopies(path.dirname(file)).find((c) => c.kind === 'pre')?.at ?? null,
+    lastDownloadAt: downloaded || null,
+  };
+}
+
+/**
+ * A checked, zipped copy of the whole database. It holds every account, password hash, photo and hand,
+ * so only hand it to an admin who has just given their password again (confirmPassword in auth.ts).
+ */
+export async function makeBackup(): Promise<Response> {
+  const t = now();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-backup-'));
+  try {
+    const copy = path.join(dir, 'backup.db');
+    copyDatabase(db, copy);
+    const body = await promisify(gzip)(fs.readFileSync(copy));
+    fs.writeFileSync(downloadMark(), new Date(t).toISOString());
+    return new Response(new Uint8Array(body), {
+      headers: {
+        'Content-Type': 'application/gzip',
+        'Content-Disposition': `attachment; filename="shoot-the-sun-${stamp(t)}.db.gz"`,
+        'Cache-Control': 'no-store',
+      },
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
