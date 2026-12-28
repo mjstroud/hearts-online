@@ -146,6 +146,8 @@ function open(): DatabaseSync {
   restoreIfAsked(file);
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
+  // Wipe what's deleted instead of leaving it in the file's empty space, where every backup would copy it.
+  db.exec('PRAGMA secure_delete = ON');
   return db;
 }
 
@@ -156,16 +158,20 @@ const g = globalThis as typeof globalThis & {
   __heartsStmts?: Map<string, StatementSync>;
   __heartsPrune?: ReturnType<typeof setInterval>;
 };
-export const db: DatabaseSync = (g.__heartsDb ??= open());
-try {
-  migrate(db, databaseFile(), MIGRATIONS);
-} catch (err) {
-  console.error('The database couldn’t be brought up to date. Nothing in it was changed.', err);
-  // Node remembers a module that failed to load, so staying up would mean answering 500 for good.
-  // Stopping shows the deploy as failed, and the next start tries again.
-  if (import.meta.env.PROD) process.exit(1);
-  throw err;
+function ready(): DatabaseSync {
+  try {
+    const db = (g.__heartsDb ??= open());
+    migrate(db, databaseFile(), MIGRATIONS);
+    return db;
+  } catch (err) {
+    console.error('The database couldn’t be opened or brought up to date. Nothing in it was changed.', err);
+    // Node remembers a module that failed to load, so staying up would mean answering 500 for good.
+    // Stopping shows the deploy as failed, and the next start tries again.
+    if (import.meta.env.PROD) process.exit(1);
+    throw err;
+  }
 }
+export const db: DatabaseSync = ready();
 const statements: Map<string, StatementSync> = (g.__heartsStmts ??= new Map());
 
 /** Old copies go on time, even if the server doesn't restart for months. */

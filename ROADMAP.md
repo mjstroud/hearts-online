@@ -444,6 +444,10 @@ What the read of the code found (2026-11-28), for when it starts:
 
 This is everything a stranger needs before they can sit down.
 
+**Started 2026-12-28,** because a few friends from outside the family want to play. It goes out in four releases: a safety net, admin controls, email for the people who already play, then open sign-up by email. Public tables stay for later. See Decisions 29–32.
+
+- **Safety net (no migration):** backups that can be put back, a **Right now** card on `/admin`, limits on what one account can pile up, and small security gaps closed. Astro and its adapters were updated first, alone. README → Backups and Security notes describe it.
+
 - **M–L: sign in with email** (a migration). Email replaces usernames for signing in.
   - New accounts sign up with an email and verify it. Anyone can reset their own password by email.
   - Family accounts sign in once more with their username, add an email, and use the email from then on. Usernames stay stored, but stop being a way to sign in. Admin reset links stay as a backup.
@@ -585,7 +589,7 @@ Ideas worth keeping that aren't planned:
 
 ## Rollout
 
-- **Try everything on the dev site first** (dev.shootthesun.com, deployed from the `dev` branch), then release `dev` to `main` between play sessions. Take a Fly volume snapshot of the real site before each migration: v7 (terms acceptance, done), v8 (removed players, done), v9 (chat, Phase 4b, done), v10 (themes, Phase 5c, done), then later ones for email sign-in and public lobbies.
+- **Try everything on the dev site first** (dev.shootthesun.com, deployed from the `dev` branch), then release `dev` to `main` between play sessions. CI takes a Fly volume snapshot of the real site before every deploy. Migrations so far, each with a snapshot: v7 (terms acceptance, done), v8 (removed players, done), v9 (chat, Phase 4b, done), v10 (themes, Phase 5c, done), then later ones for email sign-in and public lobbies.
 - **The dev site is the https test bed** for service workers, home-screen installs and push on real phones.
 - **Real-iPhone loop:** run `npm run dev -- --host`, then open the PC's network address on an iPhone on the same Wi-Fi. Sign-in works over plain http there. Service workers, home-screen installs and push need https, so test those on the dev site (dev.shootthesun.com).
 - **The GitHub repo is public.** Cat photos go in the database, not the repo.
@@ -635,6 +639,13 @@ Made when starting Phase 5, 2026-11-28:
 26. **The poker-style throw ships now,** with today's emoji (5a).
 27. **The owner describes each cat** before their personalities are filled in.
 28. **Themes: the builder only,** with no presets beyond Color Block for now (5c).
+
+Made when starting Phase 6, 2026-12-28:
+
+29. **Anyone can make an account.** No invites and no approval: it's a family-friendly card game, and what matters is that nobody can sit at a table without its code. A shared `SIGNUP_CODE` still works as an off switch.
+30. **Admin is a role on the account,** set in the database, instead of a list of usernames in a Fly secret (the admin controls release).
+31. **Email goes through an outside service,** the free plan first, with sending in one place so it's easy to switch.
+32. **13 and up stays,** as a line people agree to. The site never asks for an age or a birth date.
 
 ## Code pointers
 

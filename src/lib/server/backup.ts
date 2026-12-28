@@ -15,12 +15,19 @@ const DAY = 24 * 60 * 60 * 1000;
  * 14 days (scripts/snapshot-volume.sh sets that), so the two together have to stay under 30.
  */
 const COPY_DAYS = 14;
-/** Copies kept of each kind. */
-const COPIES_KEPT = 2;
+/**
+ * Copies kept of each kind. What a restore replaced goes by age alone: after trying a few copies to find
+ * the right one, the oldest of those is the one with everybody's latest games.
+ */
+const COPIES_KEPT = { pre: 2, refused: 2, replaced: Infinity };
+/** How long restore.db may wait for a restart. One forgotten there mustn't replace the database weeks later. */
+const RESTORE_WAIT = 60 * 60 * 1000;
 
 /** pre-v11-20261228T232050Z.db: made before migrating to v11. replaced-… and refused-… come from a restore. */
 const COPY_NAME = /^(pre-v\d+|replaced|refused)-(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z\.db(\.gz)?$/;
 const HALF_MADE = /^pre-v\d+-\w+\.db\.tmp/;
+/** What SQLite keeps beside a copy that's been opened, or that was never folded in. Goes when its copy does. */
+const COPY_EXTRA = /^((?:pre-v\d+|replaced|refused)-\w+\.db)-(?:wal|shm|journal)$/;
 
 /** 20261228T232050Z */
 export const stamp = (t: number) => new Date(t).toISOString().replace(/[-:]|\.\d+/g, '');
@@ -85,13 +92,30 @@ export function listCopies(dir: string): SavedCopy[] {
     .sort((a, b) => b.at - a.at);
 }
 
-/** Delete copies past their 14 days, all but the newest two of each kind, and any left half made. */
+/** Delete copies past their 14 days, more than are kept of a kind, and any left half made. */
 export function pruneCopies(dir: string, t = Date.now()): void {
   for (const name of fs.readdirSync(dir)) if (HALF_MADE.test(name)) fs.rmSync(path.join(dir, name), { force: true });
   const kept = { pre: 0, replaced: 0, refused: 0 };
   for (const { name, kind, at } of listCopies(dir)) {
-    if (t - at < COPY_DAYS * DAY && kept[kind] < COPIES_KEPT) kept[kind] += 1;
-    else for (const suffix of ['', '-wal', '-shm']) fs.rmSync(path.join(dir, name + suffix), { force: true });
+    if (t - at < COPY_DAYS * DAY && kept[kind] < COPIES_KEPT[kind]) kept[kind] += 1;
+    else fs.rmSync(path.join(dir, name), { force: true });
+  }
+  const left = new Set(fs.readdirSync(dir));
+  for (const name of left) {
+    const copy = COPY_EXTRA.exec(name)?.[1];
+    if (copy && !left.has(copy)) fs.rmSync(path.join(dir, name), { force: true });
+  }
+}
+
+/**
+ * Rewrite the file without its empty space, where something deleted before secure_delete was switched on
+ * (db.ts) could still be read. Only a tidy-up, and only right after a good copy: failing doesn't matter.
+ */
+function tidy(db: DatabaseSync) {
+  try {
+    db.exec('VACUUM');
+  } catch (err) {
+    console.error('Couldn’t tidy the database file. Carrying on.', err);
   }
 }
 
@@ -107,6 +131,7 @@ export function migrate(db: DatabaseSync, file: string, migrations: string[], t 
     const dir = path.dirname(file);
     copyDatabase(db, path.join(dir, `pre-v${migrations.length}-${stamp(t)}.db`));
     pruneCopies(dir, t);
+    tidy(db);
   }
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -120,10 +145,38 @@ export function migrate(db: DatabaseSync, file: string, migrations: string[], t 
 }
 
 /**
+ * Move a database out of the way, whole. A killed server leaves its newest writes in the -wal file, so
+ * that's folded in first: the one file then holds everything, and can be put back by itself.
+ */
+function setAside(file: string, as: string) {
+  const wal = `${file}-wal`;
+  if (fs.existsSync(wal)) {
+    // SQLite throws away a -wal it can't make sense of, so keep one until it's safely in.
+    fs.copyFileSync(wal, `${as}-wal`);
+    try {
+      const db = new DatabaseSync(file);
+      try {
+        const { busy } = db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as { busy: number };
+        if (busy) throw new Error('Something else has it open.');
+      } finally {
+        db.close();
+      }
+      fs.rmSync(`${as}-wal`);
+    } catch (err) {
+      // Too damaged to open, which may be why it's being replaced.
+      console.error(`Couldn’t fold ${path.basename(wal)} into its database, so it’s kept beside it.`, err);
+    }
+  }
+  if (fs.existsSync(file)) fs.renameSync(file, as);
+  // Left behind, SQLite could apply these to whatever takes this one's place.
+  for (const suffix of ['-wal', '-shm']) fs.rmSync(file + suffix, { force: true });
+}
+
+/**
  * Put a backup back: a file left beside the database as restore.db (or restore.db.gz, as /admin
- * downloads it) takes its place the next time the server starts. Call it before opening the database.
- * The old one is kept as replaced-….db. A file that isn't a whole database of ours is set aside as
- * refused-….db instead, and nothing else changes.
+ * downloads it) takes its place when the server next starts, within the hour. Call it before opening the
+ * database. The old one is kept as replaced-….db. A file that isn't a whole database of ours, or has been
+ * waiting too long, is set aside as refused-….db instead, and nothing else changes.
  */
 export function restoreIfAsked(file: string, t = Date.now()): 'restored' | 'refused' | null {
   const dir = path.dirname(file);
@@ -131,13 +184,16 @@ export function restoreIfAsked(file: string, t = Date.now()): 'restored' | 'refu
   const zipped = `${incoming}.gz`;
   if (!fs.existsSync(incoming) && !fs.existsSync(zipped)) return null;
   try {
+    // When it arrived here, whatever date the file itself carries.
+    const arrived = fs.statSync(fs.existsSync(zipped) ? zipped : incoming).ctimeMs;
+    if (t - arrived > RESTORE_WAIT) throw new Error('It has been here for over an hour. Put it here again if it’s still wanted.');
     if (fs.existsSync(zipped)) {
       fs.writeFileSync(incoming, gunzipSync(fs.readFileSync(zipped)));
       fs.rmSync(zipped);
     }
     checkDatabase(incoming);
   } catch (err) {
-    console.error('restore.db was not used: it isn’t a whole Shoot the Sun database.', err);
+    console.error('restore.db was not used.', err);
     const refused = path.join(dir, `refused-${stamp(t)}.db`);
     if (fs.existsSync(zipped)) {
       fs.renameSync(zipped, `${refused}.gz`);
@@ -145,9 +201,8 @@ export function restoreIfAsked(file: string, t = Date.now()): 'restored' | 'refu
     } else fs.renameSync(incoming, refused);
     return 'refused';
   }
-  // The -wal and -shm files go with the old database: left behind, SQLite could apply them to the new one.
   const replaced = path.join(dir, `replaced-${stamp(t)}.db`);
-  for (const suffix of ['', '-wal', '-shm']) if (fs.existsSync(file + suffix)) fs.renameSync(file + suffix, replaced + suffix);
+  setAside(file, replaced);
   fs.renameSync(incoming, file);
   console.log(`Restored the database from restore.db. The one it replaced is ${path.basename(replaced)}.`);
   return 'restored';

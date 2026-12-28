@@ -10,9 +10,10 @@ app=${1:?Which app?}
 KEEP_DAYS=14
 WAIT_SECONDS=300
 
-volume=$(flyctl volumes list --app "$app" --json | jq -r '[.[] | select(.state == "created")][0].id // empty')
+# The one the machine is using: restoring from a snapshot leaves an old volume behind.
+volume=$(flyctl volumes list --app "$app" --json | jq -r '[.[] | select((.attached_machine_id // "") != "")][0].id // empty')
 if [ -z "$volume" ]; then
-  echo "Found no volume for $app."
+  echo "Found no volume in use for $app."
   exit 1
 fi
 flyctl volumes update "$volume" --app "$app" --snapshot-retention "$KEEP_DAYS" > /dev/null

@@ -28,7 +28,7 @@ npm start                 # run the production build
 ## Layout
 
 - `src/lib/engine/`: the pure rules engine (dealing, passing, legal plays, scoring, bots) and `view.ts`, which builds what one seat may see. Keep game rules here.
-- `src/lib/server/`: SQLite and migrations (`db.ts`), auth and sessions, game actions and `publish()` (`games.ts`), the live-update hub (`hub.ts`), stats.
+- `src/lib/server/`: SQLite and migrations (`db.ts`), copies of the database and restoring them (`backup.ts`, README → Backups), auth and sessions, game actions and `publish()` (`games.ts`), the live-update hub (`hub.ts`), stats.
 - `src/lib/types.ts`: `GameView` and the other shapes the browser receives.
 - `src/components/game/`: the live table island. `Game.svelte` is the entry, `Table.svelte` the felt, `DevPanel.svelte` the playtest tools.
 - `src/pages/`: routes, plus the JSON and SSE API under `api/games/[id]/` (`action`, `state`, `events`, and `hands/[number]` for the trick review). `src/pages/dev/` holds dev-only routes.
@@ -60,7 +60,8 @@ npm start                 # run the production build
    - Migrations only add things: append to `MIGRATIONS` in `db.ts`, never edit an old one.
    - Work facts out from the tricks already stored instead of storing them again.
    - Only add `GameView` and `TableView` fields; never rename or remove one. Tabs stay open for days running old code.
-   - Take a Fly volume snapshot before deploying a migration.
+   - The server copies the database before it migrates (`backup.ts`), and CI snapshots the volume before every deploy, stopping a release that could change the database if it can't. Don't work around either. Download a backup from `/admin` before a release with a migration.
+   - Everything waiting runs in one transaction, so a migration can't use `VACUUM` or change `PRAGMA`s.
    - New host options reach running games through their defaults (`normalizeSettings` in `rules.ts`), so choose defaults on purpose.
 7. **The table only learns from face-up cards.** Anything shown to the whole table, and every table-wide moment, comes from cards played face-up. The crib winner's own view counts the crib (`queenTakenBy`, `jackTakenBy`, `pointsTaken`), so those fields must never trigger a moment.
 8. **Phones come first.** Check every change that affects phones at four sizes, each upright and sideways, with 4 and 5 players and 32-character one-word names (old accounts still have them; new names stop at 16):
@@ -73,7 +74,7 @@ npm start                 # run the production build
    - Anything that shows a player name must cope with a 32-character name: cut short with "…" is fine; overflowing or overlapping never is.
    - Sideways, the whole table, your hand's rank corners and the action button must fit on the screen without scrolling.
    - Check on a real iPhone before merging anything that affects phones. `/dev/checklist` on the dev site is a five-minute check anyone in the family can run on their own phone.
-9. **Try it on the dev site first, and release between play sessions.** Every release to `main` restarts the real site's one machine, mid-game for anyone playing. A migration needs a volume snapshot of the real site first.
+9. **Try it on the dev site first, and release between play sessions.** Every release to `main` restarts the real site's one machine, mid-game for anyone playing. **Right now** on `/admin` says whether it's quiet.
 10. **Ask before** adding an outside service (fonts, CDNs, APIs, push, paid accounts) or changing the site's look or branding. The default look stays as it is.
 11. **The GitHub repo is public.** No secrets, no personal details, no family photos in it. Photos live in the database.
 

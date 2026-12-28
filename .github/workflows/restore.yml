@@ -1,6 +1,9 @@
 # Put back a copy of the database that's already on the site's disk, such as the one made before every
 # migration. Run it by hand from the Actions tab; README → Backups has the steps. Without a file name it
 # only lists the copies. The logs are public, so this prints file names and sizes and nothing else.
+#
+# If a migration did the damage, revert that release and let it deploy BEFORE running this. The code that's
+# running migrates whatever it opens, so the bad release would do the same damage again.
 name: Restore a copy
 
 on:
@@ -12,7 +15,7 @@ on:
         options: [hearts-table-dev, hearts-table]
         default: hearts-table-dev
       copy:
-        description: The copy's file name, e.g. pre-v11-20261228T232050Z.db (blank just lists them)
+        description: The copy's file name, e.g. pre-v11-20261228T232050Z.db (blank just lists them). Revert a bad release first.
         type: string
         required: false
       sure:

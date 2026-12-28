@@ -98,15 +98,22 @@ describe('migrating', () => {
 });
 
 describe('keeping copies', () => {
-  it('keeps the newest two of each kind, none over 14 days, and touches nothing else', () => {
+  it('keeps two safety copies and everything a restore replaced, for 14 days, and touches nothing else', () => {
     const others = ['hearts.db', 'hearts.db-wal', 'last-backup.txt', 'pre-notes.db', 'restore.db'];
     const kept = [
       'pre-v10-20261220T000000Z.db',
       'pre-v11-20261228T000000Z.db',
       'refused-20261227T000000Z.db.gz',
       'replaced-20261227T000000Z.db',
+      'replaced-20261227T000001Z.db',
+      'replaced-20261227T000002Z.db',
     ];
-    const old = ['pre-v9-20261219T000000Z.db', 'replaced-20261101T000000Z.db', 'replaced-20261101T000000Z.db-wal'];
+    const old = [
+      'pre-v9-20261219T000000Z.db',
+      'replaced-20261101T000000Z.db',
+      'replaced-20261101T000000Z.db-wal',
+      'replaced-20261226T000000Z.db-wal', // its copy never got made
+    ];
     for (const f of [...others, ...kept, ...old]) fs.writeFileSync(path.join(dir, f), 'x');
     pruneCopies(dir, T);
     expect(fs.readdirSync(dir).sort()).toEqual([...others, ...kept].sort());
@@ -135,9 +142,34 @@ describe('putting a backup back', () => {
     expect(restoreIfAsked(file, T)).toBe('restored');
     expect(fs.existsSync(`${file}-wal`)).toBe(false);
     expect(peek(file, names)).toEqual(['Backup']);
+    // All in the one file, so putting that back brings back everything.
+    expect(fs.existsSync(path.join(dir, 'replaced-20261228T232050Z.db-wal'))).toBe(false);
     expect(peek(path.join(dir, 'replaced-20261228T232050Z.db'), names)).toEqual(['Live']);
     // Used up, so the next start leaves the database alone.
     expect(restoreIfAsked(file, T + 1000)).toBeNull();
+  });
+
+  it('replaces a database too damaged to open, and keeps what there is of it', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const complain = vi.spyOn(console, 'error').mockImplementation(() => {});
+    v1('Backup', path.join(dir, 'restore.db')).close();
+    fs.writeFileSync(file, 'ruined '.repeat(1000));
+    fs.writeFileSync(`${file}-wal`, 'ruined too');
+    expect(restoreIfAsked(file, T)).toBe('restored');
+    expect(complain).toHaveBeenCalled();
+    expect(peek(file, names)).toEqual(['Backup']);
+    const kept = path.join(dir, 'replaced-20261228T232050Z.db');
+    expect(fs.readFileSync(kept, 'utf8')).toContain('ruined');
+    expect(fs.readFileSync(`${kept}-wal`, 'utf8')).toBe('ruined too');
+  });
+
+  it('won’t use one that was left there and forgotten', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    v1('Live').close();
+    v1('Old backup', path.join(dir, 'restore.db')).close();
+    expect(restoreIfAsked(file, Date.now() + 61 * 60_000)).toBe('refused');
+    expect(peek(file, names)).toEqual(['Live']);
+    expect(listCopies(dir).map((c) => c.kind)).toEqual(['refused']);
   });
 
   it('takes the zipped file that /admin downloads', () => {

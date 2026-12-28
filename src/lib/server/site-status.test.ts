@@ -32,10 +32,11 @@ describe('right now', () => {
   it('counts each person once, however many tabs they have open', () => {
     expect(siteStatus()).toMatchObject({ people: 0, tables: 0, lastMoveAt: null, lastChatAt: null });
     const waiting = createGame(guest.id, 'Waiting', normalizeSettings({}));
-    // A waiting room isn't a game in play.
-    expect(siteStatus().lastMoveAt).toBeNull();
     const playing = createPlaytest(boss.id, 'Playing', normalizeSettings({}), 4);
-    expect(siteStatus().lastMoveAt).toBeGreaterThan(Date.now() - 60_000);
+    // A game that ended a minute ago still means people are about.
+    sql("UPDATE games SET updated_at = 1000 WHERE id = ?").run(waiting);
+    sql("UPDATE games SET updated_at = 2000, status = 'finished' WHERE id = ?").run(playing);
+    expect(siteStatus().lastMoveAt).toBe(2000);
 
     const send = () => {};
     const leave = [

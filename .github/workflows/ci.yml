@@ -46,21 +46,26 @@ jobs:
     concurrency:
       group: fly-deploy
       cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read # to look up the last deploy that worked
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0 # the release tags, to see what's changed since the last one
+          fetch-depth: 0 # to see what's changed since that deploy
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6, pinned: this step runs with a deploy token
       # Without a snapshot, only a release that can't change the database goes ahead, so an urgent fix isn't
-      # stuck behind Fly having a bad day. HEAD^ is main before this merge, so a new tag doesn't count.
+      # stuck behind Fly having a bad day. It's compared with the last push that really deployed, not the last
+      # tag: tags are often made before the deploy they name has finished, or failed.
       - name: Snapshot the volume first
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if bash scripts/snapshot-volume.sh hearts-table; then exit 0; fi
-          last=$(git describe --tags --first-parent --match 'release-*' --abbrev=0 HEAD^ 2>/dev/null || true)
+          last=$(gh run list --workflow ci.yml --branch main --event push --status success --limit 1 --json headSha --jq '.[0].headSha // empty' || true)
           if [ -n "$last" ] && git diff --quiet "$last" HEAD -- src/lib/server/db.ts src/lib/server/backup.ts; then
-            echo "::warning::No snapshot was made. The database code hasn't changed since $last, so this is deploying anyway."
+            echo "::warning::No snapshot was made. The database code hasn't changed since the last deploy, so this is deploying anyway."
           else
             echo "::error::No snapshot was made, and this release may change the database, so it wasn't deployed. Run it again."
             exit 1

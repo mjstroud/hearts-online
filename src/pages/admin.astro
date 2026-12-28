@@ -125,8 +125,8 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
             </dd>
           </div>
           <div>
-            <dt>Last move</dt>
-            <dd>{ago(status.lastMoveAt, 'No games in play')}</dd>
+            <dt>Last move or change</dt>
+            <dd>{ago(status.lastMoveAt, 'No games yet')}</dd>
           </div>
           <div>
             <dt>Last chat</dt>

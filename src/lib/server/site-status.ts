@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
-import { gzip } from 'node:zlib';
+import { pipeline } from 'node:stream/promises';
+import { createGzip } from 'node:zlib';
 import { copyDatabase, listCopies, stamp } from './backup';
 import { databaseFile, db, now, sql } from './db';
 import { whoIsHere } from './hub';
@@ -19,7 +19,10 @@ export interface SiteStatus {
   /** People with a game open, and the tables they're at. */
   people: number;
   tables: number;
-  /** The newest change to a game in play, and the newest chat message. Null when there isn't one. */
+  /**
+   * The newest change to any game (a move, someone sitting down, the end of one) and the newest chat
+   * message. Null when there isn't one.
+   */
   lastMoveAt: number | null;
   lastChatAt: number | null;
   build: { id: string; at: number | null };
@@ -42,7 +45,7 @@ export function siteStatus(): SiteStatus {
   const builtAt = BUILD_ID === 'dev' ? NaN : parseInt(BUILD_ID, 36);
   return {
     ...whoIsHere(),
-    lastMoveAt: (sql("SELECT MAX(updated_at) AS t FROM games WHERE status = 'active'").get() as { t: number | null }).t,
+    lastMoveAt: (sql('SELECT MAX(updated_at) AS t FROM games').get() as { t: number | null }).t,
     lastChatAt: (sql('SELECT MAX(created_at) AS t FROM chat_messages').get() as { t: number | null }).t,
     build: { id: BUILD_ID, at: builtAt || null },
     database: {
@@ -64,7 +67,10 @@ export async function makeBackup(): Promise<Response> {
   try {
     const copy = path.join(dir, 'backup.db');
     copyDatabase(db, copy);
-    const body = await promisify(gzip)(fs.readFileSync(copy));
+    // By way of the disk, so the whole database is never in memory at once.
+    const zipped = `${copy}.gz`;
+    await pipeline(fs.createReadStream(copy), createGzip(), fs.createWriteStream(zipped));
+    const body = fs.readFileSync(zipped);
     fs.writeFileSync(downloadMark(), new Date(t).toISOString());
     return new Response(new Uint8Array(body), {
       headers: {
