@@ -4,7 +4,7 @@ import Avatar from '../../../components/Avatar.astro';
 import Layout from '../../../layouts/Layout.astro';
 import { avatarSrc } from '../../../lib/avatars';
 import { DISPLAY_NAME_MAX_UNITS } from '../../../lib/names';
-import { type AccountChange, AdminError, changeAccount, getAccount, makeHostAsAdmin, unfinishedGames } from '../../../lib/server/admin';
+import { type AccountChange, AdminError, changeAccount, getAccount, linksMadeBy, makeHostAsAdmin, unfinishedGames } from '../../../lib/server/admin';
 import { accountId } from '../../../lib/server/admin-api';
 import { isAdmin, proveSession, provenUntil, unproveSession } from '../../../lib/server/auth';
 import { cameFromHere, readForm, siteOrigin } from '../../../lib/server/http';
@@ -29,7 +29,7 @@ const DONE: Record<string, string> = {
   disable: 'Account switched off, and signed out everywhere.',
   enable: 'Account switched back on. They can sign in with the password they had.',
   giveAdmin: 'They’re an admin now.',
-  takeAdmin: 'They aren’t an admin any more.',
+  takeAdmin: 'They aren’t an admin any more. Any reset link they made and nobody used is cancelled.',
   makeHost: 'The game has a new host.',
 };
 let error = '';
@@ -67,6 +67,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
 
 const account = getAccount(id)!;
 const games = unfinishedGames(id);
+const linksMade = linksMadeBy(id);
 const until = provenUntil(session);
 const isMe = account.id === user.id;
 const when = (t: number) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -211,6 +212,27 @@ const hosting = games.filter((g) => g.hostId === id);
         }
         {games.length > 0 && <p class="faint small">Only the host can take a player out of a game. If the host has gone quiet, make somebody else the host.</p>}
       </section>
+
+      {
+        !isMe && linksMade.length > 0 && (
+          <section class="panel panel-pad stack made" style="--gap: 10px">
+            <h2 class="panel-title">Reset links they made as an admin</h2>
+            <p class="muted small">
+              In the last year. If you don’t trust {account.name} any more, take the role away, then open each of these. They may
+              have used the link themselves and still be signed in there: sign it out everywhere, then send its owner a new link.
+            </p>
+            <ul class="made-for small">
+              {linksMade.map((p) => (
+                <li>
+                  <a href={`/admin/accounts/${p.id}`}>
+                    @{p.username} ({p.name})
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )
+      }
 
       {
         until !== null && !isMe && (
@@ -366,6 +388,13 @@ const hosting = games.filter((g) => g.hostId === id);
   .mono {
     font-family: var(--font-mono, monospace);
     font-size: 16px;
+  }
+
+  .made-for {
+    margin: 0;
+    padding-left: 18px;
+    display: grid;
+    gap: 6px;
   }
 
   .buttons,

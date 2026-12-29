@@ -417,6 +417,18 @@ export function recentActions(before: string | null = null): { actions: AdminAct
   return { actions, older: rows.length > ACTIONS_SHOWN ? actions[ACTIONS_SHOWN - 1].id : null };
 }
 
+/**
+ * The accounts someone made reset links for as an admin, in the last year. Taking the role away cancels the
+ * links that are still out, but one they'd already used themselves left them with that account's password.
+ */
+export function linksMadeBy(userId: number): { id: number; name: string; username: string }[] {
+  const rows = sql(
+    `SELECT u.id, u.display_name, u.username, MAX(a.id) AS last FROM admin_actions a JOIN users u ON u.id = a.user_id
+     WHERE a.admin_id = ? AND a.action = 'resetLink' AND u.id != a.admin_id AND u.deleted_at IS NULL GROUP BY u.id ORDER BY last DESC`,
+  ).all(userId) as { id: number; display_name: string; username: string }[];
+  return rows.map((r) => ({ id: r.id, name: r.display_name, username: r.username }));
+}
+
 // ---------------------------------------------------------------------------
 // One way in for the account page and its JSON endpoint
 
@@ -447,7 +459,7 @@ export function changeAccount(session: string | null, userId: number, input: Rec
       return { done: 'They’re an admin now.' };
     case 'takeAdmin':
       setAdmin(session, userId, false);
-      return { done: 'They aren’t an admin any more.' };
+      return { done: 'They aren’t an admin any more. Any reset link they made and nobody used is cancelled.' };
     case 'delete':
       deleteAccount(session, userId, text(input.confirm));
       return { done: 'Account deleted.', gone: true };

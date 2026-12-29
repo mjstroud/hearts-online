@@ -226,6 +226,18 @@ describe('the admin role', () => {
     expect(refusal(() => admin.rename(b.session, p.id, 'No')).needsPassword).toBe(true);
   });
 
+  it('leaves a list of whose accounts they could have got into, for whoever took it away', async () => {
+    const [a, b] = [await boss(), await boss()];
+    const [p, q, gone, theirs] = [await person('Pat'), await person(), await person(), await person()];
+    for (const id of [p.id, gone.id, b.id, p.id]) admin.makeResetLink(b.session, id);
+    admin.rename(b.session, q.id, 'Only renamed');
+    admin.makeResetLink(a.session, theirs.id);
+    admin.deleteAccount(a.session, gone.id, gone.username);
+    admin.setAdmin(a.session, b.id, false);
+    expect(admin.linksMadeBy(b.id)).toEqual([{ id: p.id, name: 'Pat', username: p.username }]);
+    expect(admin.linksMadeBy(p.id)).toEqual([]);
+  });
+
   it('protects whoever has it from being switched off or deleted, themselves included', async () => {
     const [a, b] = [await boss(), await boss()];
     for (const target of [a, b]) {

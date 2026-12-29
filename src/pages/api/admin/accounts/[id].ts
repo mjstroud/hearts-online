@@ -1,12 +1,12 @@
-import { AdminError, changeAccount, getAccount, unfinishedGames } from '../../../../lib/server/admin';
+import { AdminError, changeAccount, getAccount, linksMadeBy, unfinishedGames } from '../../../../lib/server/admin';
 import { accountId, adminRoute, readJson } from '../../../../lib/server/admin-api';
 import { siteOrigin } from '../../../../lib/server/http';
 
-/** One account, and the unfinished games they sit at: `{ account, games }`. */
+/** One account, the unfinished games they sit at, and who they made reset links for as an admin: `{ account, games, linksMade }`. */
 export const GET = adminRoute(({ params }) => {
   const account = getAccount(accountId(params.id));
   if (!account) throw new AdminError('That account doesn’t exist.', 404);
-  return { account, games: unfinishedGames(account.id) };
+  return { account, games: unfinishedGames(account.id), linksMade: linksMadeBy(account.id) };
 });
 
 /**

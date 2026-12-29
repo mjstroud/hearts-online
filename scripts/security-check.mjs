@@ -361,10 +361,12 @@ try {
       ok(`${name} can’t be framed`, res.headers.get('content-security-policy')?.includes("frame-ancestors 'none'"));
     }
     ok('names do show, escaped', /&quot;&gt;&lt;img src=x&gt;|&#34;&gt;&lt;img src=x&gt;|"&gt;&lt;img src=x&gt;/.test(all.text));
-    const said = await ask(`${account('bob')}?done=${encodeURIComponent('<b>hi</b>')}`, { as: desk });
+    // From this site, or it wouldn't be looked at at all.
+    const here = { 'sec-fetch-site': 'same-origin' };
+    const said = await ask(`${account('bob')}?done=${encodeURIComponent('<b>hi</b>')}`, { as: desk, headers: here });
     ok('the address bar can’t put words on the page', !said.text.includes('hi</b>') && !said.text.includes('role="status"'));
     for (const key of ['constructor', '__proto__', 'toString']) {
-      ok(`nor can ?done=${key}`, !(await ask(`${account('bob')}?done=${key}`, { as: desk })).text.includes('role="status"'));
+      ok(`nor can ?done=${key}`, !(await ask(`${account('bob')}?done=${key}`, { as: desk, headers: here })).text.includes('role="status"'));
     }
     // A link somebody else sent can't say a thing was done. Only this site's own redirect can.
     for (const p of [`${account('bob')}?done=disable`, '/admin?cat=bot-1&photo=removed']) {
@@ -515,6 +517,10 @@ try {
     ok('whoever lost it is out of /admin at once', (await ask('/admin', { as: loser })).status === 404);
     const old = kept[left.username === 'owner' ? 'ann' : 'owner'];
     const used = await ask(`/reset/${old}`, { form: { password: 'taken-over-pw', confirmPassword: 'taken-over-pw' } });
+    const winner = (await signIn(left.username)).cookie;
+    const theirPage = await ask(account(left.username === 'owner' ? 'ann' : 'owner'), { as: winner });
+    ok('and their page lists whose links they made', theirPage.text.includes('Reset links they made as an admin') && theirPage.text.replace(/\s+/g, ' ').includes(`@${left.username} (`));
+    ok('with names as text', !planted(theirPage.text).length, planted(theirPage.text));
     ok('and the links they kept open nobody’s account', !used.cookie && used.text.includes('expired') && !!(await signIn(left.username)).cookie, used.status);
   }
 
