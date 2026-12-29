@@ -458,18 +458,24 @@ describe('a game someone shut out was playing', () => {
     const leader = hand().turn!;
     const play = (seat: number) => act(seat, { type: 'play', card: games.getGameView(id, users[seat].id)!.table!.legal[0] });
     play(leader);
-    // Two seats on: they queue a card, and it's waiting for the seat before them.
-    const [next, waiting] = [(leader + 1) % 4, (leader + 2) % 4];
-    const card = hand().hands[waiting].find((c) => {
-      try {
-        act(waiting, { type: 'premove', card: c, hand: hand().number, trick: hand().tricks.length + 1 });
-        return true;
-      } catch {
-        return false;
-      }
-    });
-    expect(games.getGameView(id, users[waiting].id)!.premove).toBe(card);
+    // The last two seats each queue a card, waiting for the seat before them.
+    const [next, waiting, last] = [1, 2, 3].map((n) => (leader + n) % 4);
+    const queue = (seat: number) =>
+      hand().hands[seat].find((c) => {
+        try {
+          act(seat, { type: 'premove', card: c, hand: hand().number, trick: hand().tricks.length + 1 });
+          return true;
+        } catch {
+          return false;
+        }
+      });
+    const [card, other] = [queue(waiting), queue(last)];
+    const queued = (seat: number) => games.getGameView(id, users[seat].id)!.premove;
+    expect([queued(waiting), queued(last)]).toEqual([card, other]);
+    expect(other).toBeTruthy();
     admin.changeAccount(a.session, users[waiting].id, { action, confirm: users[waiting].username });
+    // Nobody else's is forgotten.
+    expect(queued(last)).toBe(other);
     play(next);
     expect(hand().turn).toBe(waiting);
     expect(hand().hands[waiting]).toContain(card);
