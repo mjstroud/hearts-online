@@ -84,6 +84,8 @@ export type GameAction =
   | { type: 'removePlayer'; userId: number }
   | { type: 'leave' }
   | { type: 'shuffleSeats' }
+  /** Host only: hand the game to another person seated at it. Answers with the view, where you're no longer the host. */
+  | { type: 'makeHost'; userId: number }
   /** Take your seat back from the computer player sitting in for you. */
   | { type: 'resume' }
   /**

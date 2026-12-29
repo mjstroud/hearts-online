@@ -1,0 +1,398 @@
+---
+import AdminUnlock from '../../../components/AdminUnlock.astro';
+import Avatar from '../../../components/Avatar.astro';
+import Layout from '../../../layouts/Layout.astro';
+import { avatarSrc } from '../../../lib/avatars';
+import { DISPLAY_NAME_MAX_UNITS } from '../../../lib/names';
+import { type AccountChange, AdminError, changeAccount, getAccount, makeHostAsAdmin, unfinishedGames } from '../../../lib/server/admin';
+import { accountId } from '../../../lib/server/admin-api';
+import { isAdmin, proveSession, provenUntil, unproveSession } from '../../../lib/server/auth';
+import { readForm, siteOrigin } from '../../../lib/server/http';
+
+const user = Astro.locals.user!;
+const { session } = Astro.locals;
+if (!isAdmin(user)) return Astro.rewrite('/404');
+let id = 0;
+try {
+  id = accountId(Astro.params.id);
+} catch {
+  return Astro.rewrite('/404');
+}
+if (!getAccount(id)) return Astro.rewrite('/404');
+const here = `/admin/accounts/${id}`;
+
+// What each change says once it's done. The address only ever carries one of these names, never words of its own.
+const DONE: Record<string, string> = {
+  rename: 'Name changed.',
+  removePhoto: 'Photo removed.',
+  signOut: 'Signed out everywhere. Any reset link is cancelled too.',
+  disable: 'Account switched off, and signed out everywhere.',
+  enable: 'Account switched back on. They can sign in with the password they had.',
+  giveAdmin: 'They’re an admin now.',
+  takeAdmin: 'They aren’t an admin any more.',
+  makeHost: 'The game has a new host.',
+};
+let error = '';
+let unlockError = '';
+let link: AccountChange['link'];
+if (Astro.request.method === 'POST') {
+  const form = await readForm(Astro.request);
+  if (form.action === undefined && form.intent === 'unlock') {
+    unlockError = (await proveSession(session ?? '', user.id, form.password ?? '')) ?? '';
+    if (!unlockError) return Astro.redirect(`${here}#unlock`, 303);
+  } else if (form.action === undefined && form.intent === 'lock') {
+    unproveSession(session ?? '');
+    return Astro.redirect(`${here}#unlock`, 303);
+  } else {
+    try {
+      if (form.action === 'makeHost') makeHostAsAdmin(session, form.gameId ?? '', Number(form.userId));
+      else {
+        const done = changeAccount(session, id, form);
+        if (done.gone) return Astro.redirect('/admin#accounts', 303);
+        link = done.link;
+      }
+      // A redirect, so reloading doesn't do it again. A new link has to be shown in this reply: it's kept nowhere.
+      if (!link) return Astro.redirect(`${here}?done=${encodeURIComponent(form.action)}`, 303);
+    } catch (err) {
+      if (!(err instanceof AdminError)) throw err;
+      error = err.message;
+    }
+  }
+  if (error || unlockError) Astro.response.status = 400;
+}
+const notice = Astro.request.method === 'POST' ? '' : (Object.entries(DONE).find(([key]) => key === Astro.url.searchParams.get('done'))?.[1] ?? '');
+Astro.response.headers.set('Cache-Control', 'no-store');
+
+const account = getAccount(id)!;
+const games = unfinishedGames(id);
+const until = provenUntil(session);
+const isMe = account.id === user.id;
+const when = (t: number) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+const hosting = games.filter((g) => g.hostId === id);
+---
+
+<Layout title="Account">
+  <div class="container page" style="max-width: 620px">
+    <div class="page-head">
+      <div class="stack" style="--gap: 10px; min-width: 0">
+        <a class="faint back" href="/admin#accounts">← Accounts</a>
+        <div class="head">
+          <Avatar name={account.name} seed={account.username} src={avatarSrc(account.avatarId)} size={52} />
+          <div class="head-text">
+            <h1 class="display name" title={account.name}>{account.name}</h1>
+            <span class="faint small">@{account.username} · joined {when(account.createdAt)}</span>
+          </div>
+        </div>
+        <div class="row" style="--gap: 6px">
+          {account.isAdmin && <span class="badge gold">Admin</span>}
+          {account.disabled && <span class="badge heart">Switched off</span>}
+          {account.resetUntil && <span class="badge sky">Reset link out</span>}
+          <span class="badge">{account.sessions} {account.sessions === 1 ? 'device' : 'devices'} signed in</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="stack" style="--gap: 16px">
+      {error && <p class="alert" role="alert">{error}</p>}
+      {notice && <p class="alert ok" role="status">{notice}</p>}
+      {
+        link && (
+          <section class="panel panel-pad stack made" id="link" style="--gap: 10px">
+            <strong>Reset link for {link.name}</strong>
+            <input class="input mono" id="link-text" readonly value={`${siteOrigin(Astro.request)}/reset/${link.token}`} aria-label="Reset link" />
+            <div class="buttons">
+              <button class="btn btn-primary" type="button" id="link-share" hidden>
+                Share
+              </button>
+              <button class="btn" type="button" id="link-copy" hidden>
+                Copy
+              </button>
+            </div>
+            <p class="muted small">
+              Send it only to {link.name}, some way you know reaches them: anyone who has it can take over this account. It works
+              once, for 24 hours, and signs the account out everywhere. It isn’t shown again.
+            </p>
+          </section>
+        )
+      }
+
+      <AdminUnlock until={until} error={unlockError} username={user.username} />
+
+      {
+        until !== null && (
+          <>
+            {!account.disabled && (
+              <form method="post" action={here} class="panel panel-pad stack do">
+                <input type="hidden" name="action" value="resetLink" />
+                <h2 class="panel-title">Forgotten password</h2>
+                <p class="muted small">
+                  A link for choosing a new one, for you to text to them.
+                  {account.resetUntil && ' There’s one out already. Making another cancels it.'}
+                </p>
+                <button class="btn btn-primary" type="submit">
+                  {account.resetUntil ? 'Make a new reset link' : 'Make a reset link'}
+                </button>
+              </form>
+            )}
+
+            <form method="post" action={here} class="panel panel-pad stack do">
+              <input type="hidden" name="action" value="rename" />
+              <h2 class="panel-title">Name</h2>
+              <label class="field">
+                <span>What everyone sees at the table</span>
+                <input class="input" name="name" required maxlength={DISPLAY_NAME_MAX_UNITS} value={account.name} autocomplete="off" />
+              </label>
+              <button class="btn" type="submit">
+                Save name
+              </button>
+            </form>
+
+            {account.avatarId && (
+              <form method="post" action={here} class="panel panel-pad stack do">
+                <input type="hidden" name="action" value="removePhoto" />
+                <h2 class="panel-title">Photo</h2>
+                <button class="btn" type="submit">
+                  Remove their photo
+                </button>
+              </form>
+            )}
+
+            <form method="post" action={here} class="panel panel-pad stack do">
+              <input type="hidden" name="action" value="signOut" />
+              <h2 class="panel-title">Signed-in devices</h2>
+              <p class="muted small">
+                {isMe
+                  ? 'Signs you out everywhere except here, and cancels any reset link.'
+                  : 'For a lost phone, say. Signs them out everywhere at once and cancels any reset link. They can sign in again.'}
+              </p>
+              <button class="btn" type="submit">
+                {isMe ? 'Sign out my other devices' : 'Sign out everywhere'}
+              </button>
+            </form>
+          </>
+        )
+      }
+
+      <section class="panel panel-pad stack" style="--gap: 14px">
+        <h2 class="panel-title">Unfinished games</h2>
+        {games.length === 0 && <p class="muted small">None.</p>}
+        {
+          games.map((g) => (
+            <div class="game stack" style="--gap: 8px">
+              <div>
+                <strong>{g.name}</strong>
+                <p class="muted small">
+                  {g.status === 'lobby' ? 'Waiting room' : 'In play'} · last change {when(g.updatedAt)} · {g.hostId === id ? 'they host it' : `${g.hostName} hosts it`}
+                </p>
+              </div>
+              {until !== null && g.others.length > 0 && (
+                <form method="post" action={here} class="host">
+                  <input type="hidden" name="action" value="makeHost" />
+                  <input type="hidden" name="gameId" value={g.id} />
+                  <select class="input" name="userId" aria-label={`New host for ${g.name}`} required>
+                    {g.others.map((p) => (
+                      <option value={p.id}>{p.name}</option>
+                    ))}
+                  </select>
+                  <button class="btn" type="submit">
+                    Make host
+                  </button>
+                </form>
+              )}
+            </div>
+          ))
+        }
+        {games.length > 0 && <p class="faint small">Only the host can take a player out of a game. If the host has gone quiet, make somebody else the host.</p>}
+      </section>
+
+      {
+        until !== null && !isMe && (
+          <>
+            {!account.disabled && (
+              <form method="post" action={here} class="panel panel-pad stack do">
+                <input type="hidden" name="action" value={account.isAdmin ? 'takeAdmin' : 'giveAdmin'} />
+                <h2 class="panel-title">Admin role</h2>
+                <p class="muted small">
+                  {account.isAdmin
+                    ? 'They can do everything on these pages, to anyone.'
+                    : 'An admin can do everything on these pages: open any account with a reset link, delete people, and download the whole database.'}
+                </p>
+                <label class="row small" style="--gap: 8px">
+                  <input type="checkbox" required /> Yes, {account.isAdmin ? 'take the role away' : 'I trust them with all of that'}
+                </label>
+                <button class="btn" type="submit">
+                  {account.isAdmin ? 'Take the admin role away' : 'Make them an admin'}
+                </button>
+              </form>
+            )}
+
+            {!account.isAdmin && (
+              <>
+                <form method="post" action={here} class="panel panel-pad stack do danger">
+                  <input type="hidden" name="action" value={account.disabled ? 'enable' : 'disable'} />
+                  <h2 class="panel-title">{account.disabled ? 'Switched off' : 'Switch this account off'}</h2>
+                  <p class="muted small">
+                    {account.disabled
+                      ? 'They can’t sign in. Their seats, scores and photo are as they left them.'
+                      : `Signs them out everywhere at once, and they can’t sign in until you switch it back on. Their seats and scores stay${games.length ? ', so the tables above will wait for them until the host takes them out' : ''}.`}
+                  </p>
+                  <button class={account.disabled ? 'btn' : 'btn btn-danger'} type="submit">
+                    {account.disabled ? 'Switch it back on' : 'Switch it off'}
+                  </button>
+                </form>
+
+                <form method="post" action={here} class="panel panel-pad stack do danger">
+                  <input type="hidden" name="action" value="delete" />
+                  <h2 class="panel-title">Delete this account</h2>
+                  <p class="muted small">
+                    Wipes their name, username, password, photo, colours and chat for good. Other people’s scores and stats stay as
+                    they are, and finished hands show “Former player”. This can’t be undone.
+                  </p>
+                  {hosting.length > 0 && (
+                    <p class="alert small">
+                      They host {hosting.length === 1 ? 'a game' : `${hosting.length} games`} that isn’t finished. Make somebody else the host first, or
+                      nobody will be able to run it.
+                    </p>
+                  )}
+                  <label class="field">
+                    <span>
+                      Type <em>{account.username}</em> to confirm
+                    </span>
+                    <input class="input" name="confirm" required autocomplete="off" autocapitalize="none" spellcheck="false" />
+                  </label>
+                  <button class="btn btn-danger" type="submit">
+                    Delete for good
+                  </button>
+                </form>
+              </>
+            )}
+          </>
+        )
+      }
+    </div>
+  </div>
+</Layout>
+
+<script>
+  // Copy and Share for a new reset link. The link itself only ever sits in the box: never in an address or in storage.
+  const box = document.querySelector<HTMLInputElement>('#link-text');
+  if (box) {
+    const copy = document.querySelector<HTMLButtonElement>('#link-copy')!;
+    const share = document.querySelector<HTMLButtonElement>('#link-share')!;
+    box.addEventListener('focus', () => box.select());
+    copy.hidden = false;
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(box.value);
+        copy.textContent = 'Copied';
+      } catch {
+        // No clipboard over plain http: select it, ready to copy by hand.
+        box.focus();
+      }
+    });
+    if (navigator.share) {
+      share.hidden = false;
+      share.addEventListener('click', () => navigator.share({ url: box.value }).catch(() => {}));
+    }
+  }
+  // ?done=… has been read. Drop it, so a reload doesn't say it again.
+  const url = new URL(location.href);
+  if (url.searchParams.has('done')) {
+    url.searchParams.delete('done');
+    history.replaceState(history.state, '', url);
+  }
+</script>
+
+<style>
+  .back {
+    font-size: 14px;
+    text-decoration: none;
+  }
+
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-width: 0;
+  }
+
+  .head-text {
+    min-width: 0;
+  }
+
+  /* A 32-character one-word name is cut short. */
+  .name,
+  .head-text span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .name {
+    font-size: 28px;
+  }
+
+  .small {
+    font-size: 14px;
+  }
+
+  .do {
+    --gap: 12px;
+  }
+
+  .made {
+    border-color: rgb(242 196 109 / 0.35);
+  }
+
+  .made,
+  .game,
+  .do {
+    overflow-wrap: anywhere;
+  }
+
+  /* No smaller than .input's 16px, or an iPhone zooms the page in when the box is tapped. */
+  .mono {
+    font-family: var(--font-mono, monospace);
+    font-size: 16px;
+  }
+
+  .buttons,
+  .host {
+    display: flex;
+    gap: 10px;
+  }
+
+  .host .input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .game + .game {
+    border-top: 1px solid rgb(var(--hi) / 0.06);
+    padding-top: 14px;
+  }
+
+  .danger {
+    border-color: rgb(240 71 91 / 0.18);
+  }
+
+  em {
+    font-style: normal;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  @media (min-width: 561px) {
+    .do .btn {
+      align-self: flex-start;
+    }
+  }
+
+  @media (max-width: 560px) {
+    .do .btn,
+    .buttons .btn {
+      width: 100%;
+    }
+  }
+</style>

@@ -1,17 +1,15 @@
-import type { APIRoute } from 'astro';
-import { TOO_MANY_ATTEMPTS, confirmPassword, isAdmin } from '../../../lib/server/auth';
-import { jsonError, noStore } from '../../../lib/server/http';
+import { AdminError } from '../../../lib/server/admin';
+import { adminRoute, readJson } from '../../../lib/server/admin-api';
+import { TOO_MANY_ATTEMPTS, confirmPassword } from '../../../lib/server/auth';
 import { makeBackup } from '../../../lib/server/site-status';
 
 /**
- * Download the whole database, zipped. Site admins only (a 404 for everyone else), and only with their
- * password again: `{ password }` as JSON.
+ * Download the whole database, zipped: `{ password }`. It holds everything, so it asks for the password
+ * every time, however lately it was given for something else.
  */
-export const POST: APIRoute = async ({ locals, request }) => {
-  const admin = locals.user;
-  if (!admin || !isAdmin(admin)) return noStore(jsonError('Not found.', 404));
-  const body = (await request.json().catch(() => null)) as { password?: unknown } | null;
-  const problem = await confirmPassword(admin.id, typeof body?.password === 'string' ? body.password : '');
-  if (problem) return noStore(jsonError(problem, problem === TOO_MANY_ATTEMPTS ? 429 : 403));
-  return makeBackup();
-};
+export const POST = adminRoute(async ({ request, locals }, admin) => {
+  const { password } = await readJson(request);
+  const problem = await confirmPassword(admin.id, typeof password === 'string' ? password : '');
+  if (problem) throw new AdminError(problem, problem === TOO_MANY_ATTEMPTS ? 429 : 403);
+  return makeBackup(locals.session);
+});

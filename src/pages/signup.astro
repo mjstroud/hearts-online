@@ -1,7 +1,7 @@
 ---
 import AuthCard from '../components/AuthCard.astro';
 import Layout from '../layouts/Layout.astro';
-import { createSession, setSessionCookie, signUp, signupCodeRequired } from '../lib/server/auth';
+import { SIGNUPS_PAUSED, createSession, setSessionCookie, signUp, signupCodeRequired, signupsPaused } from '../lib/server/auth';
 import { DISPLAY_NAME_MAX, DISPLAY_NAME_MAX_UNITS } from '../lib/names';
 import { clientIp, isSecure, readForm, safeNext } from '../lib/server/http';
 import { MIN_AGE } from '../lib/terms';
@@ -40,13 +40,15 @@ if (Astro.request.method === 'POST') {
   error = result.error;
   Astro.response.status = 400;
 }
+const paused = signupsPaused();
 ---
 
 <Layout title="Create account">
-  <AuthCard title="Pull up a chair" subtitle="Create an account to join the family table.">
-    <form method="post" class="stack">
+  <AuthCard title="Pull up a chair" subtitle={paused ? 'The table’s full for the moment.' : 'Create an account to join the family table.'}>
+    {paused && <p class="alert" role="alert">{SIGNUPS_PAUSED}</p>}
+    <form method="post" class="stack" hidden={paused}>
       <input type="hidden" name="next" value={next} />
-      {error && <p class="alert" role="alert">{error}</p>}
+      {error && !paused && <p class="alert" role="alert">{error}</p>}
       <label class="field">
         <span>Your name</span>
         <input class="input" name="displayName" maxlength={DISPLAY_NAME_MAX_UNITS} required value={values.displayName} placeholder="Grandma Jo" autofocus />

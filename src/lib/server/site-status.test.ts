@@ -8,8 +8,7 @@ import { describe, expect, it } from 'vitest';
 // A throwaway database, set before the server modules open it.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-test-'));
 process.env.DATABASE_PATH = path.join(dir, 'test.db');
-process.env.ADMIN_USERNAMES = 'boss';
-const { createUser } = await import('./auth');
+const { createSession, createUser, getSessionUser, getUser } = await import('./auth');
 const { sql } = await import('./db');
 const { createGame, createPlaytest } = await import('./games');
 const { subscribe } = await import('./hub');
@@ -18,13 +17,16 @@ const { normalizeSettings } = await import('../engine/rules');
 const { GET } = await import('../../pages/api/admin/status');
 const { POST } = await import('../../pages/api/admin/backup');
 
-const boss = (await createUser('boss', 'The Boss', 'boss-password'))!;
+const bossId = (await createUser('boss', 'The Boss', 'boss-password'))!.id;
+sql('UPDATE users SET is_admin = 1 WHERE id = ?').run(bossId);
+const boss = getUser(bossId)!;
 const guest = (await createUser('guest', 'Guest Person', 'guest-password'))!;
 
-const askStatus = (user: unknown) => GET({ locals: { user } } as never) as Response;
-const askBackup = (user: unknown, body: unknown) => {
+const askStatus = (user: unknown) => GET({ locals: { user } } as never) as Promise<Response>;
+const sessionOf = (user: unknown) => getSessionUser(createSession((user as { id: number }).id).token)!.id;
+const askBackup = (user: unknown, body: unknown, session: string | null = sessionOf(user)) => {
   const request = new Request('http://localhost/api/admin/backup', { method: 'POST', body: JSON.stringify(body) });
-  return POST({ locals: { user }, request } as never) as Promise<Response>;
+  return POST({ locals: { user, session }, request } as never) as Promise<Response>;
 };
 const tempCopies = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('hearts-backup-'));
 
@@ -51,8 +53,8 @@ describe('right now', () => {
   });
 
   it('is for site admins, and doesn’t say who is playing', async () => {
-    for (const user of [null, guest]) expect(askStatus(user).status).toBe(404);
-    const res = askStatus(boss);
+    for (const user of [null, guest]) expect((await askStatus(user)).status).toBe(404);
+    const res = await askStatus(boss);
     expect(res.headers.get('Cache-Control')).toBe('no-store');
     const text = await res.text();
     for (const name of ['boss', 'Boss', 'guest', 'Guest', 'Waiting', 'Playing']) expect(text).not.toContain(name);
@@ -62,7 +64,10 @@ describe('right now', () => {
 describe('downloading a backup', () => {
   it('needs an admin and their password', async () => {
     expect((await askBackup(guest, { password: 'guest-password' })).status).toBe(404);
-    for (const body of [null, {}, { password: 12 }, { password: 'wrong' }]) expect((await askBackup(boss, body)).status).toBe(403);
+    expect((await askBackup(boss, null)).status).toBe(400);
+    for (const body of [{}, { password: 12 }, { password: 'wrong' }]) expect((await askBackup(boss, body)).status).toBe(403);
+    // The right password, but the sign-in ended while it was being checked.
+    expect((await askBackup(boss, { password: 'boss-password' }, 'long gone')).status).toBe(404);
     expect(siteStatus().lastDownloadAt).toBeNull();
   });
 

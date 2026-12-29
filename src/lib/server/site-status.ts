@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
+import { getUser, isAdmin, sessionLive, signupsPaused } from './auth';
 import { copyDatabase, listCopies, stamp } from './backup';
 import { databaseFile, db, now, sql } from './db';
 import { whoIsHere } from './hub';
@@ -30,6 +31,8 @@ export interface SiteStatus {
   /** The newest copy taken before a migration that's still on the server's disk. */
   lastCopyAt: number | null;
   lastDownloadAt: number | null;
+  /** New accounts are paused (admin.ts). */
+  signupsPaused: boolean;
 }
 
 export function siteStatus(): SiteStatus {
@@ -54,14 +57,18 @@ export function siteStatus(): SiteStatus {
     },
     lastCopyAt: listCopies(path.dirname(file)).find((c) => c.kind === 'pre')?.at ?? null,
     lastDownloadAt: downloaded || null,
+    signupsPaused: signupsPaused(),
   };
 }
 
 /**
  * A checked, zipped copy of the whole database. It holds every account, password hash, photo and hand,
- * so only hand it to an admin who has just given their password again (confirmPassword in auth.ts).
+ * so only hand it to an admin who has just given their password again (confirmPassword in auth.ts). Their
+ * sign-in is checked once more here, because it may have ended while the password was being checked.
  */
-export async function makeBackup(): Promise<Response> {
+export async function makeBackup(session: string | null): Promise<Response> {
+  const who = sessionLive(session ?? '') ? (sql('SELECT user_id FROM sessions WHERE id = ?').get(session) as { user_id: number }).user_id : 0;
+  if (!isAdmin(getUser(who))) return new Response('Not found.', { status: 404 });
   const t = now();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-backup-'));
   try {

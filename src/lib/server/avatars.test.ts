@@ -3,14 +3,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { APIContext } from 'astro';
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 // A throwaway database, set before the server modules open it.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-avatar-test-'));
 process.env.DATABASE_PATH = path.join(dir, 'test.db');
 const { sql } = await import('./db');
 const { inspectAvatar, loadAvatar, removeAvatar, sanitizeAvatar, saveAvatar } = await import('./avatars');
-const { getUser } = await import('./auth');
+const { createSession, getSessionUser, getUser } = await import('./auth');
 const { createGame, getGameView, joinGame, listGamesForUser, performAction, publishPlayerChange } = await import('./games');
 const { subscribe } = await import('./hub');
 const { normalizeSettings } = await import('../engine/rules');
@@ -421,7 +421,8 @@ describe('game views', () => {
 
 const URL_BASE = 'http://localhost:4321';
 function context(userId: number | null, request: Request, params: Record<string, string> = {}): APIContext {
-  return { request, params, locals: { user: userId === null ? null : getUser(userId) } } as unknown as APIContext;
+  const session = userId === null ? null : getSessionUser(createSession(userId, { proved: true }).token)!.id;
+  return { request, params, locals: { user: userId === null ? null : getUser(userId), session } } as unknown as APIContext;
 }
 function upload(userId: number, body: Uint8Array | ReadableStream<Uint8Array> | null, headers: Record<string, string> = { 'content-type': 'image/jpeg' }) {
   const init: RequestInit & { duplex?: 'half' } = { method: 'POST', body: body as BodyInit | null, headers };
@@ -555,10 +556,10 @@ describe('upload and photo routes', () => {
 // Site admins setting the cats' photos.
 
 const usernameOf = (userId: number) => getUser(userId)!.username;
-/** A fresh account named in ADMIN_USERNAMES, alongside any made before it. */
+/** A fresh account with the admin role, whose password was given just now. */
 function addAdmin(): number {
   const admin = addUser();
-  process.env.ADMIN_USERNAMES = [process.env.ADMIN_USERNAMES, usernameOf(admin)].filter(Boolean).join(',');
+  sql('UPDATE users SET is_admin = 1 WHERE id = ?').run(admin);
   return admin;
 }
 const catsRequest = (userId: number | null) => catsApi.GET(context(userId, new Request(`${URL_BASE}/api/admin/cats`)));
@@ -583,12 +584,6 @@ const catRemove = (userId: number | null, username: string) =>
 const catUserId = (username: string) => (sql('SELECT id FROM users WHERE username = ? AND is_bot = 1').get(username) as { id: number }).id;
 
 describe('cat photo routes', () => {
-  const admins = process.env.ADMIN_USERNAMES;
-  afterAll(() => {
-    if (admins === undefined) delete process.env.ADMIN_USERNAMES;
-    else process.env.ADMIN_USERNAMES = admins;
-  });
-
   it('lists the seven cats by username, and nobody else', async () => {
     const admin = addAdmin();
     longNamedBot();

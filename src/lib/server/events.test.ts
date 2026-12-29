@@ -8,6 +8,7 @@ import type { GameView } from '../types';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-test-'));
 process.env.DATABASE_PATH = path.join(dir, 'test.db');
 const { sql } = await import('./db');
+const { createSession, endSessions, getSessionUser } = await import('./auth');
 const { createGame, joinGame, performAction } = await import('./games');
 const { normalizeSettings } = await import('../engine/rules');
 const { GET } = await import('../../pages/api/games/[id]/events');
@@ -23,7 +24,8 @@ function addUser(): number {
 async function openStream(gameId: string, userId: number) {
   const hangUp = new AbortController();
   const request = new Request(`http://localhost/api/games/${gameId}/events`, { signal: hangUp.signal });
-  const res = (await GET({ params: { id: gameId }, locals: { user: { id: userId } }, request } as never)) as Response;
+  const session = getSessionUser(createSession(userId).token)!.id;
+  const res = (await GET({ params: { id: gameId }, locals: { user: { id: userId }, session }, request } as never)) as Response;
   const reader = res.body!.getReader();
   /** Every event sent, once the stream has ended. */
   const drain = async () => {
@@ -94,6 +96,42 @@ describe('live stream', () => {
       const carolEvents = await carolStream.close();
       expect(carolEvents.map((e) => e.event)).toEqual(['build', 'state', 'state']);
       expect((carolEvents[2].data as GameView).players[1].isBot).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('hangs up the moment someone is signed out, and shows the table they’ve gone', async () => {
+    const alice = addUser();
+    const bob = addUser();
+    const id = createGame(alice, 'Signed out', normalizeSettings({}));
+    joinGame(id, bob);
+    const bobStream = await openStream(id, bob);
+    const aliceStream = await openStream(id, alice);
+    endSessions(alice);
+    // Nothing more reaches her, whatever happens at the table.
+    const seen = (await aliceStream.drain()).length;
+    performAction(id, alice, { type: 'shuffleSeats' });
+    expect(seen).toBe(2);
+    const last = (await bobStream.close()).filter((e) => e.event === 'state').at(-1)!.data as GameView;
+    expect(last.players.find((p) => p.userId === alice)!.online).toBe(false);
+  });
+
+  it('refuses a sign-in that has ended, and notices within 25 seconds if one ends by itself', async () => {
+    vi.useFakeTimers({ now: Date.now() });
+    try {
+      const alice = addUser();
+      const id = createGame(alice, 'Expiring', normalizeSettings({}));
+      const stream = await openStream(id, alice);
+      vi.advanceTimersByTime(25_000);
+      // Gone without anybody calling endSessions: run out, or deleted behind the server's back.
+      sql('DELETE FROM sessions WHERE user_id = ?').run(alice);
+      vi.advanceTimersByTime(25_000);
+      expect((await stream.drain()).map((e) => e.event)).toEqual(['build', 'state']);
+
+      const res = GET({ params: { id }, locals: { user: { id: alice }, session: 'long gone' }, request: new Request('http://localhost/') } as never) as Response;
+      expect(res.status).toBe(401);
+      expect((GET({ params: { id }, locals: { user: { id: alice } }, request: new Request('http://localhost/') } as never) as Response).status).toBe(401);
     } finally {
       vi.useRealTimers();
     }

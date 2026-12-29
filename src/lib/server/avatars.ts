@@ -277,7 +277,7 @@ export function saveAvatar(userId: number, bytes: Uint8Array): { id: string } | 
   const clean = sanitizeAvatar(bytes, info.type);
   const id = randomBytes(16).toString('base64url');
   return transaction(() => {
-    const user = sql('SELECT is_bot FROM users WHERE id = ?').get(userId) as { is_bot: number } | undefined;
+    const user = sql('SELECT is_bot FROM users WHERE id = ? AND deleted_at IS NULL').get(userId) as { is_bot: number } | undefined;
     if (!user) return { error: 'That account no longer exists.' };
     if (user.is_bot !== 0 && user.is_bot !== 1) return { error: 'Only people and the cats have photos.' };
     sql('INSERT INTO avatars (id, user_id, type, data, created_at) VALUES (?, ?, ?, ?, ?)').run(id, userId, info.type, clean, now());
