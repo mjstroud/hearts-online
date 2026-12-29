@@ -2,8 +2,10 @@
 import AuthCard from '../../components/AuthCard.astro';
 import Layout from '../../layouts/Layout.astro';
 import { createSession, findPasswordReset, redeemPasswordReset, setSessionCookie } from '../../lib/server/auth';
+import { signInName } from '../../lib/server/email';
 import { clientIp, isSecure, readForm } from '../../lib/server/http';
 import { takeAttempt } from '../../lib/server/rate-limit';
+import { hasUsername } from '../../lib/usernames';
 
 const token = Astro.params.token ?? '';
 const account = findPasswordReset(token);
@@ -35,10 +37,10 @@ Astro.response.headers.set('Cache-Control', 'no-store');
 <Layout title="Reset password">
   {
     account ? (
-      <AuthCard title="Choose a new password" subtitle={`For ${account.displayName} (@${account.username}).`}>
+      <AuthCard title="Choose a new password" subtitle={`For ${account.displayName}${hasUsername(account.username) ? ` (@${account.username})` : ''}.`}>
         <form method="post" class="stack">
           {error && <p class="alert" role="alert">{error}</p>}
-          <input type="text" name="username" autocomplete="username" value={account.username} hidden readonly />
+          <input type="text" name="username" autocomplete="username" value={signInName(account)} hidden readonly />
           <label class="field">
             <span>New password</span>
             <input class="input" name="password" type="password" autocomplete="new-password" required minlength="8" autofocus />

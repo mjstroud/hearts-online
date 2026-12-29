@@ -10,7 +10,7 @@ import { lookUpCode } from '../../lib/server/joining';
 const user = Astro.locals.user!;
 const found = lookUpCode(user.id, Astro.params.code ?? '');
 const game = 'id' in found ? loadGame(found.id) : null;
-if (!game) return Astro.redirect('/join');
+if (!game) return Astro.redirect('/join?missing');
 if (isMember(game.id, user.id)) return Astro.redirect(`/games/${game.id}`);
 
 let error = '';
@@ -55,7 +55,9 @@ const open = game.status === 'lobby' && game.mode === 'normal' && players.length
         </>
       ) : (
         <p class="muted" style="text-align: center">
-          {game.status === 'lobby' ? 'The table is full.' : 'The game has already started.'}
+          {game.status === 'lobby' ? 'The table is full.' : 'The game has already started.'} You can start one of your own, with friends or against
+          the cats.
+          <a class="btn btn-block own" href="/games/new">Start a game</a>
         </p>
       )
     }
@@ -82,6 +84,10 @@ const open = game.status === 'lobby' && game.mode === 'normal' && players.length
     background: rgb(var(--hi) / 0.03);
     border: 1px solid var(--border);
     font-weight: 500;
+  }
+
+  .own {
+    margin-top: 16px;
   }
 
   .pname {

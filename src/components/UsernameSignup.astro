@@ -1,0 +1,83 @@
+---
+import { DISPLAY_NAME_MAX, DISPLAY_NAME_MAX_UNITS } from '../lib/names';
+import { MIN_AGE } from '../lib/terms';
+
+/** Signing up with a username and a password: only for a site that can't send email, or a new database's first account. */
+interface Props {
+  next: string;
+  error: string;
+  values: { username: string; displayName: string };
+  agreed: boolean;
+  needCode: boolean;
+}
+const { next, error, values, agreed, needCode } = Astro.props;
+---
+
+<form method="post" class="stack">
+  <input type="hidden" name="next" value={next} />
+  {error && <p class="alert" role="alert">{error}</p>}
+  <label class="field">
+    <span>Your name</span>
+    <input class="input" name="displayName" maxlength={DISPLAY_NAME_MAX_UNITS} required value={values.displayName} placeholder="Grandma Jo" autofocus />
+    <small class="hint">What everyone sees at the table. Up to {DISPLAY_NAME_MAX} characters.</small>
+  </label>
+  <label class="field">
+    <span>Username</span>
+    <input
+      class="input"
+      name="username"
+      autocomplete="username"
+      required
+      minlength="3"
+      maxlength="24"
+      pattern="[a-zA-Z0-9_.\-]{3,24}"
+      value={values.username}
+      placeholder="grandmajo"
+    />
+    <small class="hint">For signing in. Letters, numbers, dots, dashes and underscores.</small>
+  </label>
+  <label class="field">
+    <span>Password</span>
+    <input class="input" name="password" type="password" autocomplete="new-password" required minlength="8" />
+  </label>
+  <label class="field">
+    <span>Confirm password</span>
+    <input class="input" name="confirmPassword" type="password" autocomplete="new-password" required minlength="8" />
+  </label>
+  {
+    needCode && (
+      <label class="field">
+        <span>Invite code</span>
+        <input class="input" name="signupCode" required autocomplete="off" />
+        <small class="hint">Ask whoever runs this site for the code.</small>
+      </label>
+    )
+  }
+  <label class="agree">
+    <input type="checkbox" name="agreeTerms" required checked={agreed} />
+    <span>
+      I’m {MIN_AGE} or older, and I agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a> and the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>
+    </span>
+  </label>
+  <button class="btn btn-primary btn-lg btn-block" type="submit">Create account</button>
+</form>
+
+<style>
+  .agree {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    font-size: 14px;
+    line-height: 1.45;
+    cursor: pointer;
+  }
+
+  .agree input {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin: 1px 0 0;
+    accent-color: var(--mint);
+    cursor: pointer;
+  }
+</style>

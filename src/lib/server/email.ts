@@ -1,17 +1,29 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
 import type { AstroCookies } from 'astro';
+import { displayNameError, normalizeDisplayName } from '../names';
+import { hasUsername } from '../usernames';
 import {
+  ACCOUNTS_FULL,
+  SIGNUPS_PAUSED,
+  SWITCHED_OFF,
+  TERMS_REQUIRED,
   TOO_MANY_ATTEMPTS,
   USABLE,
   USERNAME_RE,
   type User,
+  addEmailAccount,
   cancelWaysIn,
   codeFresh,
   confirmPassword,
   endSessions,
   forgetCode,
   getUser,
+  hasPassword,
+  roomForAccount,
+  signupCodeValid,
+  signupsPaused,
+  takeAccount,
 } from './auth';
 import { now, sql, transaction } from './db';
 import { codeMail, emailOn, mailIsReal, roomFor, sendMail, sendNotice } from './mail';
@@ -25,7 +37,8 @@ import { type AttemptKey, takeAttempt } from './rate-limit';
  * keeps a random token in a cookie, and the database keeps only hashes of both. An address is saved to an
  * account once its code has been typed, and never before.
  *
- * Nobody signed out is ever told whether an address has an account. It gets the same page, just no email.
+ * Nobody signed out is ever told whether an address has an account. To sign in, it gets the same page, just no
+ * email. To sign up, every address gets the same email, and only its code shows whether there's an account.
  * (One thing shows: ten wrong passwords for a username, and then "too many" for an address, say the two belong
  * together. You'd have to have guessed the address already. See signIn in auth.ts.)
  */
@@ -80,10 +93,16 @@ async function takesMail(domain: string): Promise<boolean> {
 export const emailOf = (userId: number): string | null =>
   (sql('SELECT email FROM users WHERE id = ?').get(userId) as { email: string | null } | undefined)?.email ?? null;
 
+/** What somebody signs in with, for a password manager to save: their username, or else their address. */
+export const signInName = (user: User): string => (hasUsername(user.username) ? user.username : (emailOf(user.id) ?? ''));
+/** Whose account this is, on pages only they see: "@gran", or their address. */
+export const ownHandle = (user: User): string => (hasUsername(user.username) ? `@${user.username}` : (emailOf(user.id) ?? `account #${user.id}`));
+
 // ---------------------------------------------------------------------------
 // Codes
 
-type Purpose = 'signin' | 'add';
+/** 'new' is a sign-up whose code was right: there's nothing left to type but a name. Its code_hash is empty. */
+type Purpose = 'signin' | 'signup' | 'new' | 'add';
 interface CodeRow {
   id: string;
   purpose: Purpose;
@@ -104,7 +123,7 @@ export function setCodeCookie(cookies: AstroCookies, { token, expires }: NewCode
 }
 
 /** Make a code, in place of any this browser already had. Another browser's code for the same person carries on. */
-function makeCode(purpose: Purpose, typed: string, userId: number | null, oldToken?: string): NewCode & { code: string } {
+function makeCode(purpose: Exclude<Purpose, 'new'>, typed: string, userId: number | null, oldToken?: string): NewCode & { code: string } {
   const token = randomBytes(32).toString('base64url');
   const code = String(randomInt(1_000_000)).padStart(6, '0');
   const t = now();
@@ -129,7 +148,7 @@ const find = (token: string | undefined, purpose: Purpose) =>
     : undefined;
 
 /** The code this browser is waiting to type, if it has asked for one: what to show, and whether it's too soon for another. */
-export function waitingCode(token: string | undefined, purpose: Purpose, userId?: number): { typed: string; tooSoon: boolean } | null {
+export function waitingCode(token: string | undefined, purpose: Exclude<Purpose, 'new'>, userId?: number): { typed: string; tooSoon: boolean } | null {
   const row = find(token, purpose);
   // Somebody else's, asked for before they signed out of this browser.
   if (!row || (purpose === 'add' && row.user_id !== userId)) return null;
@@ -145,7 +164,7 @@ export interface CodeProblem {
 const EXPIRED: CodeProblem = { error: 'That code has run out. Ask for a new one.', over: true };
 
 /** Check a typed code, once, inside the caller's transaction. The row it was for, or what's wrong. Right or used up, it's gone. */
-function tryCode(token: string | undefined, purpose: Purpose, typed: string, userId?: number): CodeRow | CodeProblem {
+function tryCode(token: string | undefined, purpose: Exclude<Purpose, 'new'>, typed: string, userId?: number): CodeRow | CodeProblem {
   const row = find(token, purpose);
   if (!row || (purpose === 'add' && row.user_id !== userId)) return EXPIRED;
   const digits = typed.replace(/[\s-]/g, '');
@@ -165,6 +184,8 @@ const twice = (key: string, soon: number, day: number): AttemptKey[] => [
   { key, limit: soon },
   { key: `${key}:day`, limit: day, windowMs: DAY },
 ];
+/** How often one place can ask for a code, to sign in or to sign up: at most two thirds of either's day. */
+const askedFrom = (ip: string) => twice(`code:ip:${ip}`, 10, 20);
 const DAY_FULL = 'We’ve sent all the email we can for today. Use your password, or ask whoever runs the site for a reset link.';
 
 // ---------------------------------------------------------------------------
@@ -181,7 +202,8 @@ export function askToSignIn(typed: string, ip: string, oldToken?: string): NewCo
   if (!address && !USERNAME_RE.test(text)) return { error: 'Type the email address on your account, or your username.' };
   // Hashed, so an address isn't sitting in the server's memory.
   const asked = sha(address?.key ?? text.toLowerCase());
-  if (!takeAttempt([...twice(`code:ip:${ip}`, 10, 30), ...twice(`code:for:${asked}`, 3, 10)])) return { error: TOO_MANY_ATTEMPTS };
+  // Mostly by address and place together, or a stranger could keep somebody without a password out all day.
+  if (!takeAttempt([...askedFrom(ip), ...twice(`code:for:${asked}:${ip}`, 3, 8), ...twice(`code:for:${asked}`, 6, 15)])) return { error: TOO_MANY_ATTEMPTS };
   // Before looking anybody up, so it's the same for everyone.
   if (!roomFor('signin')) return { error: DAY_FULL };
 
@@ -210,7 +232,124 @@ export function signInWithCode(token: string | undefined, typed: string, ip: str
 }
 
 // ---------------------------------------------------------------------------
+// Signing up
+//
+// An address, then its code, then a name. Nothing is made until the end, and each step checks again: the site may
+// have been paused, or the address taken, while they were reading their email.
+
+const NAME_MS = 30 * 60 * 1000;
+const GONE = 'That took a little too long, or it’s already done. Try signing in with your email, or start again.';
+
+/** Why nobody can sign up just now, or null. The same for everybody, so it's asked before anything else. */
+export function joinProblem(ip: string): string | null {
+  if (signupsPaused()) return SIGNUPS_PAUSED;
+  if (!emailOn()) return 'This site can’t send email at the moment.';
+  if (!roomForAccount(ip)) return ACCOUNTS_FULL;
+  return roomFor('signup') ? null : 'We’ve sent all the email we can for today. Please try again tomorrow.';
+}
+
+/** Ask for a code to sign up with. It goes to any address, and says the same whether or not that has an account. */
+export async function askToJoin(typed: string, inviteCode: string, ip: string, oldToken?: string): Promise<NewCode | { error: string }> {
+  const problem = joinProblem(ip);
+  if (problem) return { error: problem };
+  const address = readEmail(typed);
+  if (!address) return { error: 'That doesn’t look like an email address.' };
+  // Counted before the invite code is looked at, so that can't be guessed at will.
+  if (!takeAttempt(askedFrom(ip))) return { error: TOO_MANY_ATTEMPTS };
+  if (!signupCodeValid(inviteCode)) return { error: 'That invite code isn’t right.' };
+  return sendTo('signup', address.email, null, oldToken);
+}
+
+/** Another email for a sign-up that's waiting for its code. The invite code was right the first time. */
+export async function joinAgain(token: string | undefined, ip: string): Promise<NewCode | { error: string }> {
+  const waiting = waitingCode(token, 'signup');
+  if (!waiting) return { error: EXPIRED.error };
+  if (waiting.tooSoon) return { error: TOO_SOON };
+  const problem = joinProblem(ip);
+  if (problem) return { error: problem };
+  if (!takeAttempt(askedFrom(ip))) return { error: TOO_MANY_ATTEMPTS };
+  return sendTo('signup', waiting.typed, null, token);
+}
+
+/** Whoever has an address already, for somebody who has shown it's theirs. */
+const holderOf = (email: string) =>
+  sql('SELECT id, display_name, disabled_at FROM users WHERE email_key = ? AND deleted_at IS NULL').get(email.toLowerCase()) as
+    | { id: number; display_name: string; disabled_at: number | null }
+    | undefined;
+
+/** Where this browser is in signing up, so a page that's opened again comes back to it. Null: at the start. */
+export type JoinStep =
+  | { step: 'code'; email: string; tooSoon: boolean }
+  /** Nobody has the address: choose a name. */
+  | { step: 'name'; email: string }
+  /** Somebody has: it may be them, or somebody they share a mailbox with. */
+  | { step: 'account'; email: string; name: string };
+export function joinStep(token: string | undefined): JoinStep | null {
+  const waiting = waitingCode(token, 'signup');
+  if (waiting) return { step: 'code', email: waiting.typed, tooSoon: waiting.tooSoon };
+  const row = find(token, 'new');
+  if (!row) return null;
+  const holder = holderOf(row.typed);
+  return holder ? { step: 'account', email: row.typed, name: holder.display_name } : { step: 'name', email: row.typed };
+}
+
+/** The code from the email. Right, it leaves 30 minutes to choose a name, in this browser only: send its cookie again. */
+export function checkJoinCode(token: string | undefined, typed: string, ip: string): NewCode | CodeProblem {
+  if (!takeAttempt([{ key: `code:try:${ip}`, limit: 40 }])) return { error: TOO_MANY_ATTEMPTS, over: false };
+  return transaction((): NewCode | CodeProblem => {
+    const row = tryCode(token, 'signup', typed);
+    if ('error' in row) return row;
+    // Said only now, to somebody who has shown the address is theirs.
+    if (holderOf(row.typed)?.disabled_at) return { error: SWITCHED_OFF, over: true };
+    const t = now();
+    sql("INSERT INTO email_codes (id, purpose, typed, user_id, code_hash, created_at, expires_at) VALUES (?, 'new', ?, NULL, '', ?, ?)").run(row.id, row.typed, t, t + NAME_MS);
+    return { token: token!, expires: new Date(t + NAME_MS) };
+  });
+}
+
+/** Start again with another address. */
+export function dropJoin(token: string | undefined): void {
+  sql("DELETE FROM email_codes WHERE id = ? AND purpose IN ('signup', 'new')").run(sha(token ?? ''));
+}
+
+/** "Carry on as Gran": sign in to the account that has the address. Whatever would cancel a code cancels this too. */
+export function joinAsHolder(token: string | undefined): { user: User } | { error: string } {
+  return transaction(() => {
+    const row = find(token, 'new');
+    const holder = row && holderOf(row.typed);
+    if (!holder) return { error: GONE };
+    dropJoin(token);
+    return holder.disabled_at === null ? { user: getUser(holder.id)! } : { error: SWITCHED_OFF };
+  });
+}
+
+/** Make the account. The caller makes the session. */
+export function finishJoining(token: string | undefined, rawName: string, agreed: boolean, ip: string): { user: User } | { error: string } {
+  const name = normalizeDisplayName(rawName);
+  const nameProblem = displayNameError(name);
+  if (nameProblem) return { error: nameProblem };
+  if (!agreed) return { error: TERMS_REQUIRED };
+  return transaction((): { user: User } | { error: string } => {
+    const row = find(token, 'new');
+    if (!row) return { error: GONE };
+    if (signupsPaused()) return { error: SIGNUPS_PAUSED };
+    // Taken since, perhaps by them on another device. The page now offers to carry on as that account.
+    if (holderOf(row.typed)) return { error: 'That address has an account now.' };
+    if (!takeAccount(ip)) return { error: ACCOUNTS_FULL };
+    const { email, key } = readEmail(row.typed)!;
+    const user = addEmailAccount(email, key, name);
+    // This one, and any other browser's for the same address.
+    cancelWaysIn(user.id);
+    return { user };
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Your own address
+
+/** For somebody with no password, more than 10 minutes after their code. */
+export const NEEDS_CODE =
+  'First sign out and back in with a new code, then do this within 10 minutes. If you can’t get into that mailbox any more, stay signed in and ask whoever runs the site for a reset link.';
 
 /**
  * Ask for a code to add an address, or change it. Whoever does this can sign in as you from then on, so it
@@ -228,6 +367,7 @@ export async function askToAdd(
   if (!address) return { error: 'That doesn’t look like an email address.' };
   if (address.key === emailOf(user.id)?.toLowerCase()) return { error: 'That’s already the address on your account.' };
   if (!codeFresh(session)) {
+    if (!hasPassword(user.id)) return { error: NEEDS_CODE };
     const problem = await confirmPassword(user.id, password);
     if (problem) return { error: problem };
   }
@@ -235,12 +375,17 @@ export async function askToAdd(
 }
 
 async function sendToAdd(user: User, email: string, oldToken?: string): Promise<NewCode | { error: string }> {
-  if (!takeAttempt(twice(`code:add:${user.id}`, 5, 10))) return { error: TOO_MANY_ATTEMPTS };
+  if (!takeAttempt(twice(`code:add:${user.id}`, 5, 5))) return { error: TOO_MANY_ATTEMPTS };
+  return sendTo('add', email, user.id, oldToken);
+}
+
+/** Send a code to an address somebody typed, and say so if it couldn't go. Every address gets the same treatment, so that tells nobody anything. */
+async function sendTo(purpose: 'add' | 'signup', email: string, userId: number | null, oldToken?: string): Promise<NewCode | { error: string }> {
   if (!(await takesMail(email.split('@')[1]))) return { error: 'That address can’t receive email. Check the part after the @.' };
-  // Whoever is asking: anyone can type anyone's address here, and a few new accounts could fill a stranger's inbox.
-  if (!takeAttempt(twice(`code:to:${sha(email.toLowerCase())}`, 3, 10))) return { error: TOO_MANY_ATTEMPTS };
-  const { code, ...made } = makeCode('add', email, user.id);
-  const problem = await sendMail('add', user.id, codeMail(email, code, 'add'));
+  // Whoever is asking: anyone can type anyone's address here, and a few of them could fill a stranger's inbox.
+  if (!takeAttempt(twice(`code:to:${sha(email.toLowerCase())}`, 3, 5))) return { error: TOO_MANY_ATTEMPTS };
+  const { code, ...made } = makeCode(purpose, email, userId);
+  const problem = await sendMail(purpose, userId, codeMail(email, code, purpose));
   // Only now, so if this one didn't go, the last one they were sent still works.
   sql('DELETE FROM email_codes WHERE id = ?').run(sha(problem ? made.token : (oldToken ?? '')));
   if (!problem) return made;
@@ -272,6 +417,13 @@ export function confirmAddress(user: User, session: string | null, token: string
     const holder = sql('SELECT display_name, username FROM users WHERE email_key = ? AND id != ?').get(key, user.id) as
       | { display_name: string; username: string }
       | undefined;
+    if (holder && !hasUsername(holder.username)) {
+      // Most likely their own, made by mistake: somebody who already played, and signed up again with an email.
+      return {
+        error: `That address already has an account of its own, called ${holder.display_name}. If you made it by mistake, ask whoever runs the site to delete it, then add the address here.`,
+        over: true,
+      };
+    }
     if (holder) {
       // With the username, because it may be a second account of their own, under the same name.
       return {
@@ -299,6 +451,7 @@ export function confirmAddress(user: User, session: string | null, token: string
 export async function removeAddress(user: User, session: string | null, password: string): Promise<string | null> {
   const old = emailOf(user.id);
   if (!old) return 'There’s no address on your account.';
+  if (!hasUsername(user.username)) return KEEP_ADDRESS;
   const problem = await confirmPassword(user.id, password);
   if (problem) return problem;
   transaction(() => {
@@ -310,8 +463,12 @@ export async function removeAddress(user: User, session: string | null, password
   return null;
 }
 
-/** Inside the caller's transaction. */
+/** An account made with an email has nothing else to sign in with. */
+const KEEP_ADDRESS = 'Your email is how you sign in, so it can’t be taken off. You can change it to another one.';
+
+/** Inside the caller's transaction. Only for an account with a username to go back to. */
 export function clearAddress(userId: number): void {
-  sql('UPDATE users SET email = NULL, email_key = NULL, email_at = NULL WHERE id = ?').run(userId);
+  // First, while the account still has the address: a code from the sign-up page goes by that.
   cancelWaysIn(userId);
+  sql('UPDATE users SET email = NULL, email_key = NULL, email_at = NULL WHERE id = ?').run(userId);
 }

@@ -2,21 +2,24 @@
 import AuthCard from '../../components/AuthCard.astro';
 import CodeForm from '../../components/CodeForm.astro';
 import Layout from '../../layouts/Layout.astro';
-import { codeFresh } from '../../lib/server/auth';
+import { codeFresh, hasPassword } from '../../lib/server/auth';
 import {
   CODE_COOKIE,
   LATER_COOKIE,
   LATER_DAYS,
+  NEEDS_CODE,
   addAgain,
   askToAdd,
   confirmAddress,
   emailOf,
   removeAddress,
   setCodeCookie,
+  signInName,
   waitingCode,
 } from '../../lib/server/email';
 import { isSecure, readForm } from '../../lib/server/http';
 import { emailOn } from '../../lib/server/mail';
+import { hasUsername } from '../../lib/usernames';
 
 /** Add an email address to your account, change it, or take it off. Nobody has to have one. */
 const user = Astro.locals.user!;
@@ -24,6 +27,8 @@ const { session } = Astro.locals;
 const token = Astro.cookies.get(CODE_COOKIE)?.value;
 const secure = isSecure(Astro.request);
 const current = emailOf(user.id);
+const named = hasUsername(user.username);
+const locked = hasPassword(user.id);
 if (!emailOn() && !current) return Astro.redirect('/account');
 
 let error = '';
@@ -54,7 +59,7 @@ if (Astro.request.method === 'POST') {
     // The form had no password box when it was opened, just after a code or a reset link, and that has run out since.
     const late = !again && form.password === undefined && !codeFresh(session);
     const made = late
-      ? { error: 'It’s been over 10 minutes, so please type your password.' }
+      ? { error: locked ? 'It’s been over 10 minutes, so please type your password.' : NEEDS_CODE }
       : again
         ? await addAgain(user, token)
         : await askToAdd(user, session, typed, form.password ?? '', token);
@@ -92,7 +97,7 @@ const fresh = codeFresh(session);
         subtitle={current ? undefined : 'So you can always get back in, even if you forget your password.'}
       >
         <p class="muted who">
-          For <strong>{user.displayName}</strong> (@{user.username}).{' '}
+          For <strong>{user.displayName}</strong>{named && ` (@${user.username})`}.{' '}
           {current ? (
             <>
               The address on your account is <strong>{current}</strong>.
@@ -106,10 +111,11 @@ const fresh = codeFresh(session);
             {error}
           </p>
         )}
-        {emailOn() && (
+        {emailOn() && !fresh && !locked && !error && <p class="muted">{NEEDS_CODE}</p>}
+        {emailOn() && (fresh || locked) && (
           <form method="post" action="/account/email" class="stack">
             <input type="hidden" name="intent" value="add" />
-            <input type="text" name="username" value={user.username} autocomplete="username" hidden />
+            <input type="text" name="username" value={signInName(user)} autocomplete="username" hidden />
             <label class="field">
               <span>{current ? 'New email address' : 'Email address'}</span>
               <input class="input" name="email" type="email" autocomplete="email" autocapitalize="none" maxlength="254" required value={typed} />
@@ -127,7 +133,7 @@ const fresh = codeFresh(session);
             </button>
           </form>
         )}
-        {current && (
+        {current && named && (
           <details class="remove">
             <summary>Take my address off</summary>
             <form method="post" action="/account/email" class="stack" style="--gap: 12px">

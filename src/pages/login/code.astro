@@ -69,8 +69,9 @@ const waiting = startOver ? null : waitingCode(token, 'signin');
             If <strong>{waiting.typed}</strong> has an account with an email address, we’ve just sent it a code.
           </Fragment>
           <Fragment slot="help">
-            If you’ve never added an email to your account, no code will come: sign in with your username and password, or ask
-            whoever runs the site for a reset link.
+            If there’s no account with this address, no code will come. New here, or never finished signing up?{' '}
+            <a href={withNext('/signup')}>Create an account</a>. If you have a username and never added an email, sign in with your
+            password, or ask whoever runs the site for a reset link.
           </Fragment>
           <a slot="other" class="btn btn-ghost btn-sm" href={withNext('/login/code?change')}>
             Change the address
@@ -100,7 +101,7 @@ const waiting = startOver ? null : waitingCode(token, 'signin');
           </button>
         </form>
         <p slot="below">
-          <a href={withNext('/login?password')}>Use your password instead</a>
+          <a href={withNext('/login?password')}>Use your password instead</a> · New here? <a href={withNext('/signup')}>Create an account</a>
         </p>
       </AuthCard>
     )

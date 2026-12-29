@@ -7,7 +7,7 @@ import { codesBlocked, lookUpCode } from '../../lib/server/joining';
 
 const user = Astro.locals.user!;
 // A followed link with a wrong code ends up here too, so say so if that was one too many.
-let error = codesBlocked(user.id) ?? '';
+let error = codesBlocked(user.id) ?? (Astro.url.searchParams.has('missing') ? 'No game uses that code. Double-check it with the host.' : '');
 let code = '';
 if (Astro.request.method === 'POST') {
   const form = await readForm(Astro.request);

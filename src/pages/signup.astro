@@ -1,105 +1,217 @@
 ---
 import AuthCard from '../components/AuthCard.astro';
+import CodeForm from '../components/CodeForm.astro';
+import UsernameSignup from '../components/UsernameSignup.astro';
 import Layout from '../layouts/Layout.astro';
-import { SIGNUPS_PAUSED, createSession, setSessionCookie, signUp, signupCodeRequired, signupsPaused } from '../lib/server/auth';
 import { DISPLAY_NAME_MAX, DISPLAY_NAME_MAX_UNITS } from '../lib/names';
+import { createSession, setSessionCookie, signUp, signupCodeRequired, usernameSignup } from '../lib/server/auth';
+import { CODE_COOKIE, askToJoin, checkJoinCode, dropJoin, finishJoining, joinAgain, joinAsHolder, joinProblem, joinStep, setCodeCookie } from '../lib/server/email';
 import { clientIp, isSecure, readForm, safeNext } from '../lib/server/http';
 import { MIN_AGE } from '../lib/terms';
 
-const next = safeNext(Astro.url.searchParams.get('next'));
+/**
+ * Join with an email: the address, then its code, then a name, all on this page and all without scripts. Opened
+ * again, it comes back to the step they'd reached, because an iPhone may reload it after a trip to Mail.
+ */
+let next = safeNext(Astro.url.searchParams.get('next'));
 if (Astro.locals.user) return Astro.redirect(next);
 
+const byName = usernameSignup();
 const needCode = signupCodeRequired();
+const token = Astro.cookies.get(CODE_COOKIE)?.value;
+const secure = isSecure(Astro.request);
+let addr = 'unknown';
+try {
+  addr = Astro.clientAddress;
+} catch {}
+const ip = clientIp(Astro.request, addr);
+const withNext = (path: string) => `${path}${next === '/games' ? '' : `${path.includes('?') ? '&' : '?'}next=${encodeURIComponent(next)}`}`;
+
 let error = '';
-let values = { username: '', displayName: '' };
+let values = { username: '', displayName: '', email: '' };
 let agreed = false;
+/** That code has run out: back to the address, whatever this browser is still holding. */
+let startOver = false;
 if (Astro.request.method === 'POST') {
   const form = await readForm(Astro.request);
-  values = { username: form.username ?? '', displayName: form.displayName ?? '' };
+  next = safeNext(form.next ?? next);
+  values = { username: form.username ?? '', displayName: form.displayName ?? '', email: form.email ?? '' };
   // The browser insists on the box too, but the server is what counts.
   agreed = form.agreeTerms === 'on';
-  let addr = 'unknown';
-  try {
-    addr = Astro.clientAddress;
-  } catch {}
-  const result = await signUp(
-    {
-      ...values,
-      password: form.password ?? '',
-      confirmPassword: form.confirmPassword ?? '',
-      signupCode: form.signupCode ?? '',
-      agreedToTerms: agreed,
-    },
-    clientIp(Astro.request, addr),
-  );
-  if ('user' in result) {
-    const { token, expires } = createSession(result.user.id);
-    setSessionCookie(Astro.cookies, token, expires, isSecure(Astro.request));
-    return Astro.redirect(safeNext(form.next), 303);
+  const come = (userId: number, notice: string) => {
+    const { token: session, expires } = createSession(userId, { code: !byName });
+    setSessionCookie(Astro.cookies, session, expires, secure);
+    Astro.cookies.delete(CODE_COOKIE, { path: '/' });
+    return Astro.redirect(next === '/games' && notice ? `/games?notice=${notice}` : next, 303);
+  };
+
+  if (byName) {
+    const result = await signUp(
+      { ...values, password: form.password ?? '', confirmPassword: form.confirmPassword ?? '', signupCode: form.signupCode ?? '', agreedToTerms: agreed },
+      ip,
+    );
+    if ('user' in result) return come(result.user.id, '');
+    error = result.error;
+  } else if (form.intent === 'create') {
+    const result = finishJoining(token, values.displayName, agreed, ip);
+    if ('user' in result) return come(result.user.id, 'welcome');
+    error = result.error;
+  } else if (form.intent === 'carryOn') {
+    const result = joinAsHolder(token);
+    if ('user' in result) return come(result.user.id, 'code');
+    error = result.error;
+  } else if (form.intent === 'restart') {
+    dropJoin(token);
+    Astro.cookies.delete(CODE_COOKIE, { path: '/' });
+    return Astro.redirect(withNext('/signup'), 303);
+  } else {
+    // A new code, another one, or the code itself. Each that works comes back here, so a reload never does it twice.
+    const made =
+      form.intent === 'verify'
+        ? checkJoinCode(token, form.code ?? '', ip)
+        : form.intent === 'again'
+          ? await joinAgain(token, ip)
+          : await askToJoin(values.email, form.signupCode ?? '', ip, token);
+    if (!('error' in made)) {
+      setCodeCookie(Astro.cookies, made, secure);
+      return Astro.redirect(withNext('/signup'), 303);
+    }
+    error = made.error;
+    startOver = 'over' in made && made.over === true;
   }
-  error = result.error;
   Astro.response.status = 400;
 }
-const paused = signupsPaused();
+Astro.response.headers.set('Cache-Control', 'no-store');
+const step = byName || startOver ? null : joinStep(token);
+/** Nobody can start just now. Somebody part-way through is told when they get to the end. */
+const closed = step || byName ? '' : (joinProblem(ip) ?? '');
 ---
 
 <Layout title="Create account">
-  <AuthCard title="Pull up a chair" subtitle={paused ? 'The table’s full for the moment.' : 'There’s always room for one more.'}>
-    {paused && <p class="alert" role="alert">{SIGNUPS_PAUSED}</p>}
-    {
-      !paused && (
+  {
+    step?.step === 'code' ? (
+      <AuthCard title="Check your email">
+        <CodeForm typed={step.email} next={next} error={error} button="Continue">
+          <Fragment slot="help">Is the address right?</Fragment>
+          <form slot="other" method="post">
+            <input type="hidden" name="intent" value="restart" />
+            <input type="hidden" name="next" value={next} />
+            <button class="btn btn-ghost btn-sm" type="submit">
+              Change the address
+            </button>
+          </form>
+        </CodeForm>
+        <p slot="below">
+          Already play here? <a href={withNext('/login?password')}>Sign in instead</a>
+        </p>
+      </AuthCard>
+    ) : step?.step === 'name' ? (
+      <AuthCard title="Nice to meet you" subtitle="Just a name, and you’re in.">
         <form method="post" class="stack">
+          <input type="hidden" name="intent" value="create" />
           <input type="hidden" name="next" value={next} />
-          {error && <p class="alert" role="alert">{error}</p>}
+          {error && (
+            <p class="alert" role="alert">
+              {error}
+            </p>
+          )}
           <label class="field">
             <span>Your name</span>
-            <input class="input" name="displayName" maxlength={DISPLAY_NAME_MAX_UNITS} required value={values.displayName} placeholder="Grandma Jo" autofocus />
+            <input class="input" name="displayName" maxlength={DISPLAY_NAME_MAX_UNITS} required value={values.displayName} placeholder="Grandma Jo" autocomplete="nickname" autofocus />
             <small class="hint">What everyone sees at the table. Up to {DISPLAY_NAME_MAX} characters.</small>
           </label>
-          <label class="field">
-            <span>Username</span>
-            <input
-              class="input"
-              name="username"
-              autocomplete="username"
-              required
-              minlength="3"
-              maxlength="24"
-              pattern="[a-zA-Z0-9_.\-]{3,24}"
-              value={values.username}
-              placeholder="grandmajo"
-            />
-            <small class="hint">For signing in. Letters, numbers, dots, dashes and underscores.</small>
-          </label>
-          <label class="field">
-            <span>Password</span>
-            <input class="input" name="password" type="password" autocomplete="new-password" required minlength="8" />
-          </label>
-          <label class="field">
-            <span>Confirm password</span>
-            <input class="input" name="confirmPassword" type="password" autocomplete="new-password" required minlength="8" />
-          </label>
-          {
-            needCode && (
-              <label class="field">
-                <span>Invite code</span>
-                <input class="input" name="signupCode" required autocomplete="off" />
-                <small class="hint">Ask whoever runs this site for the code.</small>
-              </label>
-            )
-          }
           <label class="agree">
             <input type="checkbox" name="agreeTerms" required checked={agreed} />
             <span>
               I’m {MIN_AGE} or older, and I agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a> and the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>
             </span>
           </label>
-          <button class="btn btn-primary btn-lg btn-block" type="submit">Create account</button>
+          <button class="btn btn-primary btn-lg btn-block" type="submit">
+            Create account
+          </button>
         </form>
-      )
-    }
-    <p slot="below">Already have an account? <a href={`/login${next !== '/games' ? `?next=${encodeURIComponent(next)}` : ''}`}>Sign in</a></p>
-  </AuthCard>
+        <form method="post" class="for">
+          <input type="hidden" name="intent" value="restart" />
+          <input type="hidden" name="next" value={next} />
+          <p class="muted">
+            You’ll sign in with <strong>{step.email}</strong>.
+          </p>
+          <button class="btn btn-ghost btn-sm" type="submit">
+            Use another address
+          </button>
+        </form>
+        <p slot="below">
+          <strong>Already play here with a username?</strong> Don’t make a second account: <a href={withNext('/login?password')}>sign in with it</a>, then
+          add this address on your Account page. If you’ve forgotten the password, ask whoever runs the site for a reset link.
+        </p>
+      </AuthCard>
+    ) : step?.step === 'account' ? (
+      <AuthCard title="You’ve been here before" subtitle={`${step.email} is already on ${step.name}’s account.`}>
+        {error && (
+          <p class="alert" role="alert">
+            {error}
+          </p>
+        )}
+        <form method="post">
+          <input type="hidden" name="intent" value="carryOn" />
+          <input type="hidden" name="next" value={next} />
+          <button class="btn btn-primary btn-lg btn-block carry" type="submit">
+            Carry on as {step.name}
+          </button>
+        </form>
+        <form method="post" class="for">
+          <input type="hidden" name="intent" value="restart" />
+          <input type="hidden" name="next" value={next} />
+          <p class="muted">
+            <strong>Not you?</strong> If you share a mailbox, each of you needs an address of your own. Many mail services also deliver to
+            you with a plus and a word added, like name+cards@example.com.
+          </p>
+          <button class="btn btn-sm" type="submit">
+            Use another address
+          </button>
+        </form>
+      </AuthCard>
+    ) : (
+      <AuthCard title="Pull up a chair" subtitle={closed ? 'The table’s full for the moment.' : 'There’s always room for one more.'}>
+        {closed ? (
+          <p class="alert" role="alert">
+            {closed}
+          </p>
+        ) : byName ? (
+          <UsernameSignup next={next} error={error} values={values} agreed={agreed} needCode={needCode} />
+        ) : (
+          <form method="post" class="stack">
+            <input type="hidden" name="intent" value="send" />
+            <input type="hidden" name="next" value={next} />
+            {error && (
+              <p class="alert" role="alert">
+                {error}
+              </p>
+            )}
+            <label class="field">
+              <span>Your email</span>
+              <input class="input" name="email" type="email" autocomplete="email" autocapitalize="none" maxlength="254" required value={values.email} autofocus />
+              <small class="hint">We’ll send six digits to type here. No password needed.</small>
+            </label>
+            {needCode && (
+              <label class="field">
+                <span>Invite code</span>
+                <input class="input" name="signupCode" required autocomplete="off" />
+                <small class="hint">Ask whoever runs this site for the code.</small>
+              </label>
+            )}
+            <button class="btn btn-primary btn-lg btn-block" type="submit">
+              Email me a code
+            </button>
+          </form>
+        )}
+        <p slot="below">
+          Already play here? <a href={withNext('/login?password')}>Sign in instead</a>
+          {!byName && !closed && ', so you don’t end up with two accounts'}
+        </p>
+      </AuthCard>
+    )
+  }
 </Layout>
 
 <script>
@@ -123,5 +235,26 @@ const paused = signupsPaused();
     margin: 1px 0 0;
     accent-color: var(--mint);
     cursor: pointer;
+  }
+
+  /* An address or a name can be one long word. */
+  .for {
+    display: grid;
+    gap: 10px;
+    justify-items: start;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+
+  .for p {
+    margin: 0;
+  }
+
+  .carry {
+    height: auto;
+    min-height: 52px;
+    padding-block: 10px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 </style>

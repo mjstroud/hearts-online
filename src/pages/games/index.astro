@@ -1,15 +1,17 @@
 ---
 import Layout from '../../layouts/Layout.astro';
-import { codeFresh } from '../../lib/server/auth';
-import { LATER_COOKIE, emailOf } from '../../lib/server/email';
+import { codeFresh, hasPassword } from '../../lib/server/auth';
+import { LATER_COOKIE, emailOf, ownHandle } from '../../lib/server/email';
 import { listGamesForUser } from '../../lib/server/games';
 import { emailOn } from '../../lib/server/mail';
 import type { GameListItem } from '../../lib/types';
 import { SITE_NAME, timeAgo } from '../../lib/ui';
+import { hasUsername } from '../../lib/usernames';
 
 const user = Astro.locals.user!;
 const games = listGamesForUser(user.id);
 const address = emailOf(user.id);
+const locked = hasPassword(user.id);
 const notices: Record<string, string> = {
   removed: 'You were removed from that game.',
   deleted: 'That game was deleted by its owner.',
@@ -18,12 +20,14 @@ const notices: Record<string, string> = {
   'password-reset': `Your new password is saved, and you’re signed in.${address ? ` Codes for signing in go to ${address}. If that isn’t yours, change it on your Account page.` : ''}`,
   // Named, because two people may share a mailbox, and gone once it isn't true any more.
   ...(codeFresh(Astro.locals.session) && {
-    code: `You’re signed in as ${user.displayName} (@${user.username}). If you’ve forgotten this account’s password, you have 10 minutes to choose a new one without it:`,
+    code: `You’re signed in as ${user.displayName} (${ownHandle(user)}).${locked ? ' If you’ve forgotten this account’s password, you have 10 minutes to choose a new one without it:' : ''}`,
   }),
+  welcome: `Welcome, ${user.displayName}! Your account is ready. Next time, sign in with your email and a new code.`,
 };
-const byCode = Astro.url.searchParams.get('notice') === 'code';
+const which = Astro.url.searchParams.get('notice') ?? '';
+const byCode = which === 'code' && locked;
 /** Good news, so not in red. */
-const good = byCode || Astro.url.searchParams.get('notice') === 'password-reset';
+const good = ['code', 'welcome', 'password-reset'].includes(which);
 /** Only here, never on the way to a table, and "Not now" puts it away for a month. Nobody has to. */
 const askForEmail = emailOn() && !address && !Astro.cookies.has(LATER_COOKIE);
 const notice = notices[Astro.url.searchParams.get('notice') ?? ''];
@@ -142,6 +146,9 @@ const groups: { title: string; items: GameListItem[] }[] = [
           <h2 class="display">No games yet</h2>
           <p class="muted">Start a table and share the join code, or enter a code someone sent you above.</p>
           <a class="btn btn-primary btn-lg" href="/games/new">Start your first game</a>
+          {!hasUsername(user.username) && (
+            <p class="faint small">Expected to see your games? You may have an older account: sign out, then sign in with your username.</p>
+          )}
         </div>
       ) : (
         <div class="stack" style="--gap: 36px">

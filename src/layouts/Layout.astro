@@ -6,6 +6,7 @@ import geistLatin from '../assets/fonts/geist-latin.woff2?url';
 import Avatar from '../components/Avatar.astro';
 import { avatarSrc } from '../lib/avatars';
 import { isAdmin } from '../lib/server/auth';
+import { ownHandle } from '../lib/server/email';
 import { isDevSite } from '../lib/server/env';
 import { previewUrl } from '../lib/server/http';
 import { themeColor, themeStyle } from '../lib/themes';
@@ -126,7 +127,7 @@ const style = themeStyle(theme) || undefined;
                 <div class="menu panel">
                   <div class="menu-head">
                     <strong>{user.displayName}</strong>
-                    <span class="faint">@{user.username}</span>
+                    <span class="faint">{ownHandle(user)}</span>
                   </div>
                   <a href="/account">Account</a>
                   <a class="browser-only" href="/app">Get the app</a>
