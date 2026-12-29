@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { listCopies, migrate, pruneCopies, restoreIfAsked } from './backup';
+import { listCopies, migrate, pruneCopies, restoreIfAsked, tidy } from './backup';
 
 const DAY = 24 * 60 * 60 * 1000;
 const T = Date.UTC(2026, 11, 28, 23, 20, 50);
@@ -70,10 +70,35 @@ describe('migrating', () => {
     expect(() => migrate(db, file, [V1, V2, 'NOT SQL'], T)).toThrow();
     expect(version(db)).toBe(1);
     expect(() => db.prepare('SELECT email FROM users')).toThrow(/no such column/);
+    // Nothing changed, so there's nothing to keep a copy for.
+    expect(listCopies(dir)).toEqual([]);
 
     migrate(db, file, [V1, V2, V3], T + 60_000);
     expect(version(db)).toBe(3);
-    expect(listCopies(dir).map((c) => c.name)).toEqual(['pre-v3-20261228T232150Z.db', 'pre-v3-20261228T232050Z.db']);
+    expect(listCopies(dir).map((c) => c.name)).toEqual(['pre-v3-20261228T232150Z.db']);
+    db.close();
+  });
+
+  it('says what really went wrong when the disk fills up halfway', () => {
+    const db = v1();
+    const { page_count: pages } = db.prepare('PRAGMA page_count').get() as { page_count: number };
+    db.exec(`PRAGMA max_page_count = ${pages}`);
+    const big = "INSERT INTO users (name) VALUES (hex(zeroblob(50000)))";
+    expect(() => migrate(db, file, [V1, big], T)).toThrow(/full/);
+    expect(version(db)).toBe(1);
+    expect(names(db)).toEqual(['Ann']);
+    db.close();
+  });
+
+  it('clears what was deleted out of the file itself', () => {
+    const db = v1();
+    db.exec('PRAGMA secure_delete = OFF');
+    db.prepare('INSERT INTO users (name) VALUES (?)').run('a deleted photo '.repeat(2000));
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE); DELETE FROM users WHERE id = 2; PRAGMA wal_checkpoint(TRUNCATE)');
+    expect(fs.readFileSync(file, 'latin1')).toContain('a deleted photo');
+    tidy(db);
+    expect(fs.readFileSync(file, 'latin1')).not.toContain('a deleted photo');
+    expect(names(db)).toEqual(['Ann']);
     db.close();
   });
 
@@ -83,6 +108,7 @@ describe('migrating', () => {
     fs.writeFileSync(path.join(dir, 'pre-v2-20261201T000000Z.db.tmp'), 'half');
     migrate(db, file, [V1, V2], T);
     expect(version(db)).toBe(2);
+    pruneCopies(dir, T); // as db.ts does once it's up
     expect(fs.readdirSync(dir).filter((f) => f.includes('.tmp'))).toEqual([]);
     db.close();
   });
@@ -98,18 +124,21 @@ describe('migrating', () => {
 });
 
 describe('keeping copies', () => {
-  it('keeps two safety copies and everything a restore replaced, for 14 days, and touches nothing else', () => {
+  it('keeps every good copy for 14 days, two refused ones, and touches nothing else', () => {
     const others = ['hearts.db', 'hearts.db-wal', 'last-backup.txt', 'pre-notes.db', 'restore.db'];
     const kept = [
       'pre-v10-20261220T000000Z.db',
       'pre-v11-20261228T000000Z.db',
+      'pre-v9-20261219T000000Z.db',
       'refused-20261227T000000Z.db.gz',
+      'refused-20261228T000000Z.db',
       'replaced-20261227T000000Z.db',
       'replaced-20261227T000001Z.db',
       'replaced-20261227T000002Z.db',
     ];
     const old = [
-      'pre-v9-20261219T000000Z.db',
+      'pre-v8-20261213T000000Z.db',
+      'refused-20261226T000000Z.db',
       'replaced-20261101T000000Z.db',
       'replaced-20261101T000000Z.db-wal',
       'replaced-20261226T000000Z.db-wal', // its copy never got made
@@ -142,8 +171,10 @@ describe('putting a backup back', () => {
     expect(restoreIfAsked(file, T)).toBe('restored');
     expect(fs.existsSync(`${file}-wal`)).toBe(false);
     expect(peek(file, names)).toEqual(['Backup']);
-    // All in the one file, so putting that back brings back everything.
-    expect(fs.existsSync(path.join(dir, 'replaced-20261228T232050Z.db-wal'))).toBe(false);
+    // All in the one file, so putting that back by itself brings back everything.
+    const alone = path.join(dir, 'alone.db');
+    fs.copyFileSync(path.join(dir, 'replaced-20261228T232050Z.db'), alone);
+    expect(peek(alone, names)).toEqual(['Live']);
     expect(peek(path.join(dir, 'replaced-20261228T232050Z.db'), names)).toEqual(['Live']);
     // Used up, so the next start leaves the database alone.
     expect(restoreIfAsked(file, T + 1000)).toBeNull();
@@ -170,6 +201,14 @@ describe('putting a backup back', () => {
     expect(restoreIfAsked(file, Date.now() + 61 * 60_000)).toBe('refused');
     expect(peek(file, names)).toEqual(['Live']);
     expect(listCopies(dir).map((c) => c.kind)).toEqual(['refused']);
+  });
+
+  it('finishes one that was cut off halfway, however late', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    // The old database had already been moved out of the way.
+    v1('Backup', path.join(dir, 'restore.db')).close();
+    expect(restoreIfAsked(file, Date.now() + 5 * 60 * 60_000)).toBe('restored');
+    expect(peek(file, names)).toEqual(['Backup']);
   });
 
   it('takes the zipped file that /admin downloads', () => {

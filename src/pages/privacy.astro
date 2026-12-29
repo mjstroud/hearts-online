@@ -89,8 +89,8 @@ const mailto = contactHref();
         <p>
           To slow down password guessing, the server counts sign-in, sign-up and password-reset attempts by IP address, and
           sign-in attempts by username. It also counts how many accounts were made from one address in a day. Those counts are
-          held only in the server’s memory, for up to 15 minutes (a day for new accounts). They’re never written to the
-          database, and they’re forgotten whenever the server restarts. The site doesn’t keep a log of visitors’ IP addresses.
+          held only in the server’s memory. They stop counting after 15 minutes (a day for new accounts) and are cleared
+          soon after, or whenever the server restarts. They’re never written to the database. The site doesn’t keep a log of visitors’ IP addresses.
         </p>
       </section>
 
@@ -102,7 +102,7 @@ const mailto = contactHref();
             whether you have the game open. They never see the cards in your hand: the server only sends each player their own.
           </li>
           <li>
-            <strong>The players seated at a game</strong> can read its chat, and nobody else. Someone the host takes out of a
+            <strong>The players seated at a game</strong> can read its chat, and no other player can. Someone the host takes out of a
             game can’t read it any more, but what they wrote stays, under their name, until it’s 24 hours old.
           </li>
           <li>
@@ -118,7 +118,7 @@ const mailto = contactHref();
             <strong>Site admins</strong> can see the list of accounts (usernames, display names, sign-up dates, how many devices
             are signed in, and whether a reset link is waiting), can remove a photo, and add the cats’ photos. They can also see
             how many people have a game open and when the last move and chat message were, and can download a backup of the
-            whole database.
+            whole database, chat included.
           </li>
           <li>
             <strong>The people who run the site</strong> have access to the server, so they can see everything listed on this

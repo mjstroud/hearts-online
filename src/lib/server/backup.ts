@@ -16,10 +16,10 @@ const DAY = 24 * 60 * 60 * 1000;
  */
 const COPY_DAYS = 14;
 /**
- * Copies kept of each kind. What a restore replaced goes by age alone: after trying a few copies to find
- * the right one, the oldest of those is the one with everybody's latest games.
+ * Copies kept of each kind. The good ones go by age alone: when something has gone wrong, the newest few
+ * may all be copies of the damage, and an older one the only way back.
  */
-const COPIES_KEPT = { pre: 2, refused: 2, replaced: Infinity };
+const COPIES_KEPT = { pre: Infinity, replaced: Infinity, refused: 2 };
 /** How long restore.db may wait for a restart. One forgotten there mustn't replace the database weeks later. */
 const RESTORE_WAIT = 60 * 60 * 1000;
 
@@ -109,11 +109,13 @@ export function pruneCopies(dir: string, t = Date.now()): void {
 
 /**
  * Rewrite the file without its empty space, where something deleted before secure_delete was switched on
- * (db.ts) could still be read. Only a tidy-up, and only right after a good copy: failing doesn't matter.
+ * (db.ts) could still be read. The checkpoint is what clears it from the file itself. Only a tidy-up, so
+ * failing doesn't matter.
  */
-function tidy(db: DatabaseSync) {
+export function tidy(db: DatabaseSync): void {
   try {
-    db.exec('VACUUM');
+    const { freelist_count: empty } = db.prepare('PRAGMA freelist_count').get() as { freelist_count: number };
+    if (empty) db.exec('VACUUM; PRAGMA wal_checkpoint(TRUNCATE)');
   } catch (err) {
     console.error('Couldn’t tidy the database file. Carrying on.', err);
   }
@@ -122,36 +124,35 @@ function tidy(db: DatabaseSync) {
 /**
  * Bring a database up to date, copying it first. A new database has nothing to lose, so it isn't copied.
  * Every waiting migration runs in one transaction: either they all work or the file is as it was. Throws
- * if the copy or a migration fails, without having changed anything.
+ * if the copy or a migration fails, without having changed anything, and without leaving a copy: a server
+ * that keeps restarting would make one each time.
  */
 export function migrate(db: DatabaseSync, file: string, migrations: string[], t = Date.now()): void {
   const current = schemaVersion(db);
   if (current >= migrations.length) return;
-  if (current > 0) {
-    const dir = path.dirname(file);
-    copyDatabase(db, path.join(dir, `pre-v${migrations.length}-${stamp(t)}.db`));
-    pruneCopies(dir, t);
-    tidy(db);
-  }
+  const copy = path.join(path.dirname(file), `pre-v${migrations.length}-${stamp(t)}.db`);
+  if (current > 0) copyDatabase(db, copy);
   db.exec('BEGIN IMMEDIATE');
   try {
     for (const step of migrations.slice(current)) db.exec(step);
     db.exec(`PRAGMA user_version = ${migrations.length}`);
     db.exec('COMMIT');
   } catch (err) {
-    db.exec('ROLLBACK');
+    // A full disk makes SQLite roll back by itself, and a second go would hide the real error.
+    if (db.isTransaction) db.exec('ROLLBACK');
+    fs.rmSync(copy, { force: true });
     throw err;
   }
 }
 
 /**
  * Move a database out of the way, whole. A killed server leaves its newest writes in the -wal file, so
- * that's folded in first: the one file then holds everything, and can be put back by itself.
+ * that's folded in first: the one file then holds everything, and can be put back by itself. The -wal as it
+ * was stays beside it too, because SQLite quietly drops what it can't make sense of. It does no harm there.
  */
 function setAside(file: string, as: string) {
   const wal = `${file}-wal`;
   if (fs.existsSync(wal)) {
-    // SQLite throws away a -wal it can't make sense of, so keep one until it's safely in.
     fs.copyFileSync(wal, `${as}-wal`);
     try {
       const db = new DatabaseSync(file);
@@ -161,10 +162,9 @@ function setAside(file: string, as: string) {
       } finally {
         db.close();
       }
-      fs.rmSync(`${as}-wal`);
     } catch (err) {
       // Too damaged to open, which may be why it's being replaced.
-      console.error(`Couldn’t fold ${path.basename(wal)} into its database, so it’s kept beside it.`, err);
+      console.error(`Couldn’t fold ${path.basename(wal)} into its database, so it’s only kept beside it.`, err);
     }
   }
   if (fs.existsSync(file)) fs.renameSync(file, as);
@@ -184,9 +184,10 @@ export function restoreIfAsked(file: string, t = Date.now()): 'restored' | 'refu
   const zipped = `${incoming}.gz`;
   if (!fs.existsSync(incoming) && !fs.existsSync(zipped)) return null;
   try {
-    // When it arrived here, whatever date the file itself carries.
+    // When it arrived here, whatever date the file itself carries. With no database at all, a restore was cut
+    // off halfway, and finishing it is right however late.
     const arrived = fs.statSync(fs.existsSync(zipped) ? zipped : incoming).ctimeMs;
-    if (t - arrived > RESTORE_WAIT) throw new Error('It has been here for over an hour. Put it here again if it’s still wanted.');
+    if (fs.existsSync(file) && t - arrived > RESTORE_WAIT) throw new Error('It has been here for over an hour. Put it here again if it’s still wanted.');
     if (fs.existsSync(zipped)) {
       fs.writeFileSync(incoming, gunzipSync(fs.readFileSync(zipped)));
       fs.rmSync(zipped);

@@ -7,6 +7,9 @@ import { STREAM_LIMIT } from '../../../../lib/server/limits';
 // Tests run without the build's defines.
 const BUILD_ID = typeof __BUILD_ID__ === 'string' ? __BUILD_ID__ : 'dev';
 
+/** Without this, Astro would answer a HEAD request with GET's stream, which nothing would ever close. */
+export const HEAD: APIRoute = () => new Response(null, { headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } });
+
 /** Server-Sent Events stream: pushes this player's view whenever the game changes. */
 export const GET: APIRoute = ({ params, locals, request }) => {
   const gameId = params.id!;

@@ -8,11 +8,11 @@ process.env.DATABASE_PATH = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hea
 process.env.ADMIN_USERNAMES = 'boss';
 const { createUser } = await import('./auth');
 const { sql } = await import('./db');
-const { createGame, createPlaytest, joinGame } = await import('./games');
-const { subscribe } = await import('./hub');
+const { createGame, createPlaytest, endGame, joinGame, rematchGame } = await import('./games');
+const { streamsOpen, subscribe } = await import('./hub');
 const { HOSTED_LIMIT, NEW_TABLES_A_DAY, PLAYTEST_LIMIT, STREAM_LIMIT, newTableProblem } = await import('./limits');
 const { normalizeSettings } = await import('../engine/rules');
-const { GET } = await import('../../pages/api/games/[id]/events');
+const { GET, HEAD } = await import('../../pages/api/games/[id]/events');
 
 const rules = normalizeSettings({});
 let made = 0;
@@ -56,6 +56,21 @@ describe('new tables', () => {
   });
 });
 
+describe('rematches', () => {
+  it('count as new tables for the day, and a second click still finds the first one', async () => {
+    const host = await person();
+    let id = createPlaytest(host.id, 'Again', rules, 4);
+    for (let i = 1; i < NEW_TABLES_A_DAY; i++) {
+      endGame(id, host.id, 'now');
+      const next = rematchGame(id, host.id);
+      expect(rematchGame(id, host.id)).toBe(next);
+      id = next;
+    }
+    endGame(id, host.id, 'now');
+    expect(() => rematchGame(id, host.id)).toThrow(/one day/);
+  });
+});
+
 describe('live streams', () => {
   it('refuses one person’s 21st, and nobody else’s first', async () => {
     const [busy, other] = [await person(), await person()];
@@ -76,5 +91,8 @@ describe('live streams', () => {
     expect(open(busy.id, hangUp.signal).status).toBe(200);
     hangUp.abort();
     leave.forEach((go) => go());
+    // A HEAD request has no body to close, so it must never start a stream.
+    expect((HEAD({} as never) as Response).body).toBeNull();
+    expect(streamsOpen(busy.id)).toBe(0);
   });
 });

@@ -64,8 +64,12 @@ jobs:
         run: |
           if bash scripts/snapshot-volume.sh hearts-table; then exit 0; fi
           last=$(gh run list --workflow ci.yml --branch main --event push --status success --limit 1 --json headSha --jq '.[0].headSha // empty' || true)
+          # Every migration has a "// v11: …" comment. Fewer of them than last time is a revert, which can't migrate anything.
+          migrations() { git show "$1:src/lib/server/db.ts" | grep -c '^  // v[0-9]'; }
           if [ -n "$last" ] && git diff --quiet "$last" HEAD -- src/lib/server/db.ts src/lib/server/backup.ts; then
             echo "::warning::No snapshot was made. The database code hasn't changed since the last deploy, so this is deploying anyway."
+          elif [ -n "$last" ] && [ "$(migrations HEAD)" -lt "$(migrations "$last")" ]; then
+            echo "::warning::No snapshot was made. This takes a migration back out, so it can't change the database and is deploying anyway."
           else
             echo "::error::No snapshot was made, and this release may change the database, so it wasn't deployed. Run it again."
             exit 1

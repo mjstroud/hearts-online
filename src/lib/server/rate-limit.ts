@@ -33,7 +33,7 @@ const g = globalThis as typeof globalThis & { __heartsAttempts?: Map<string, Cou
 const attempts: Map<string, Counter> = (g.__heartsAttempts ??= new Map());
 
 function prune(t: number) {
-  if (attempts.size < MAX_KEYS / 2) return;
+  // Every time, not only when it's getting full: some keys hold an address, and those aren't kept longer than they're needed.
   for (const [k, v] of attempts) if (v.until < t) attempts.delete(k);
   // Still full of live windows? Drop the oldest first (a Map iterates in insertion order).
   for (const k of attempts.keys()) {

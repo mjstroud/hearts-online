@@ -164,7 +164,7 @@ Everything is in the one SQLite file, and there are four kinds of copy of it:
 | Copy | Made | Kept | Good for |
 |---|---|---|---|
 | A download from `/admin` | When a site admin asks, with their password again | By you, somewhere private. Delete it within 30 days. | Anything, even losing the Fly account |
-| `pre-vNN-….db` on the volume | By the server, just before it migrates the database | The newest two, for 14 days | A migration that went wrong |
+| `pre-vNN-….db` on the volume | By the server, just before it migrates the database | 14 days | A migration that went wrong |
 | `replaced-….db` on the volume | By a restore: the database it replaced | 14 days | Undoing a restore |
 | Fly's snapshots of the volume | Daily, and by CI before every deploy (`scripts/snapshot-volume.sh`) | 14 days | A damaged volume |
 
@@ -175,8 +175,8 @@ The two 14s are there because a copy on the volume is in Fly's snapshots of it t
 - **If a migration did the damage, revert that release first** and let it deploy (below). The code that's running migrates whatever it opens, so the bad release would only do it again.
 - **A copy that's already on the volume:** in GitHub, Actions → **Restore a copy** → Run workflow. Leave the file name blank to list what's there. It needs no `flyctl`.
 - **A download:** from a computer with `flyctl`, run `fly ssh sftp shell --app <app>`, then `put <file>.db.gz /data/restore.db.gz`, then `fly machine restart --app <app>`.
-- **A Fly snapshot:** `fly volumes snapshots list <volume id>`, then `fly volumes create hearts_data --snapshot-id <id> --region ord --size 1`, and move the machine to that volume.
-- **To look inside one on your own computer:** put it at `data/restore.db.gz` and run `npm run dev`. To get your own back afterwards, stop the server, rename `data/replaced-….db` to `data/restore.db` and start it again, then delete the backup, which is now the newest `replaced-….db`.
+- **A Fly snapshot**, when the volume itself is damaged (never rehearsed, so try a download first): `fly volumes snapshots list <volume id>`, then `fly volumes create hearts_data --snapshot-id <id> --region ord --size 1`. Stop the machine before anything else, so two can't answer at once with different databases. Then `fly machine clone <machine id> --attach-volume <new volume id>:/data`, check the site, and destroy the old machine and the old volume, which still holds everyone's data.
+- **To look inside one on your own computer:** put it at `data/restore.db.gz`, run `npm run dev` and open the site. To get your own back afterwards, stop the server, rename `data/replaced-….db` to `data/restore.db`, start it again and open the site. Then delete the backup, which is now the newest `replaced-….db`, and any `pre-v….db` made while you were looking.
 
 **If a release goes wrong,** revert its merge on `main` and push. Older code runs fine on a newer database, so only restore a copy if the data itself is wrong. When a migration fails, nothing in the database has changed: the server stops, the deploy shows as failed, and reverting brings the site back.
 
@@ -200,8 +200,8 @@ Two long-lived branches, each deployed by CI when it's pushed:
   ```
 
   Pushing `dev` deploys the dev site. Try it there, on real phones too, before it goes any further.
-- **A release** merges `dev` into `main`. Do it between play sessions: every push to `main` restarts the real site's one machine, mid-game for anyone playing. **Right now** on `/admin` says whether it's quiet: the last move, the last chat, and who has a game open.
-  - CI snapshots the real site's volume before it deploys, and waits for the snapshot to be ready. If it can't get one, it stops when the release could change the database (`db.ts` or `backup.ts` changed since the last deploy that worked) and carries on with a warning when it couldn't. Before a migration, download a backup from `/admin` as well.
+- **A release** merges `dev` into `main`. Do it between play sessions: every push to `main` restarts the real site's one machine, mid-game for anyone playing. **Right now** on `/admin` says whether it's quiet: the last move, the last chat, and how many people have a game open.
+  - CI snapshots the real site's volume before it deploys, and waits for the snapshot to be ready. If it can't get one, it stops when the release could change the database (`db.ts` or `backup.ts` changed since the last deploy that worked) and carries on with a warning when it couldn't, or when there are fewer migrations than before, as in a revert. Before a migration, download a backup from `/admin` as well.
   - Then merge and push. Pushing `main` deploys the real site once CI passes.
 
     ```bash
@@ -265,9 +265,9 @@ src/
 
 - Passwords are hashed with scrypt. Sessions use random tokens, stored only as SHA-256 hashes, in `HttpOnly`, `SameSite=Lax` cookies.
 - State-changing requests must come from the same origin. The check works behind a TLS proxy.
-- Sign-in and sign-up attempts are rate-limited. Wrong passwords count against a username from one address at a time (an IPv6 /64 counts as one), so nobody can lock someone else out from elsewhere. Changing your password signs out your other devices and cancels any reset link.
+- Sign-in and sign-up attempts are rate-limited. Wrong passwords count against a username from one address at a time (an IPv6 /64 counts as one), so one person can't easily lock someone else out from elsewhere. A name also has a higher limit of its own, over all addresses. Changing your password signs out your other devices and cancels any reset link.
 - One person can try 20 wrong join codes in 15 minutes. Once a game has started or is full, its code shows nothing about it.
-- Accounts have limits far above ordinary use (`src/lib/server/limits.ts`): 10 unfinished games hosted, 5 playtest tables, 20 new tables a day and 20 live streams. There can be 30 new accounts a day, 10 of them from one address.
+- Accounts have limits far above ordinary use (`src/lib/server/limits.ts`): 10 unfinished games hosted, 5 playtest tables, 20 new tables a day (rematches included) and 20 live streams. There can be 30 new accounts a day, 10 of them from one address.
 - Every page sends a small Content-Security-Policy (no plugins or `<base>`, forms post only to this site, and no other site can frame it), plus HSTS over https.
 - A backup holds everything, so downloading one needs a site admin's password again. Backup files are in `.gitignore`: this repo is public.
 - Redirects after sign-in only go to paths on this site.

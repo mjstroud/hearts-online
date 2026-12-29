@@ -262,7 +262,12 @@ export async function signUp(form: SignupForm, ip: string): Promise<{ user: User
   const taken = { error: 'That username is already taken.' };
   if (reservedForAdmin(form.username) || sql('SELECT 1 FROM users WHERE username = ?').get(form.username)) return taken;
   const { n } = sql('SELECT COUNT(*) AS n FROM users WHERE is_bot = 0 AND created_at > ?').get(now() - DAY) as { n: number };
-  if (n >= NEW_ACCOUNTS_A_DAY || !takeAttempt([{ key: `signup:new:${ip}`, limit: NEW_ACCOUNTS_PER_IP, windowMs: DAY }])) {
+  // Counted in memory as well, before the slow password work, so a burst all at once can't slip past.
+  const allowed = takeAttempt([
+    { key: `signup:new:${ip}`, limit: NEW_ACCOUNTS_PER_IP, windowMs: DAY },
+    { key: 'signup:new', limit: NEW_ACCOUNTS_A_DAY, windowMs: DAY },
+  ]);
+  if (n >= NEW_ACCOUNTS_A_DAY || !allowed) {
     return { error: 'That’s a lot of new accounts for one day. Please try again tomorrow.' };
   }
   const user = await createUser(form.username, form.displayName, form.password, TERMS_VERSION);

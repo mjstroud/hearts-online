@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
-import { migrate, pruneCopies, restoreIfAsked } from './backup';
+import { migrate, pruneCopies, restoreIfAsked, tidy } from './backup';
 
 /**
  * SQLite via Node's built-in driver. One file, no native builds.
@@ -160,8 +160,10 @@ const g = globalThis as typeof globalThis & {
 };
 function ready(): DatabaseSync {
   try {
+    const starting = !g.__heartsDb;
     const db = (g.__heartsDb ??= open());
     migrate(db, databaseFile(), MIGRATIONS);
+    if (starting) tidy(db);
     return db;
   } catch (err) {
     console.error('The database couldn’t be opened or brought up to date. Nothing in it was changed.', err);
@@ -206,7 +208,8 @@ export function transaction<T>(fn: () => T): T {
     db.exec('COMMIT');
     return result;
   } catch (err) {
-    db.exec('ROLLBACK');
+    // A full disk makes SQLite roll back by itself, and a second go would hide the real error.
+    if (db.isTransaction) db.exec('ROLLBACK');
     throw err;
   }
 }

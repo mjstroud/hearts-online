@@ -148,7 +148,7 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
           </div>
           <div>
             <dt>Last safety copy</dt>
-            <dd>{ago(status.lastCopyAt, 'None yet')}</dd>
+            <dd>{ago(status.lastCopyAt, 'None kept (each lasts 14 days)')}</dd>
           </div>
           <div>
             <dt>Last backup download</dt>

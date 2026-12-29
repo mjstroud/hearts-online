@@ -45,13 +45,16 @@ echo "$before"
 grep -q " $copy\$" <<< "$before" || fail "There's no $copy on $app's disk."
 
 # The server swaps in restore.db as it starts (restoreIfAsked in src/lib/server/backup.ts), and keeps the
-# database it replaces as replaced-….db. The copy itself stays where it is. If the restart doesn't happen,
-# take restore.db away again, so it can't be picked up by some later one.
+# database it replaces as replaced-….db. The copy itself stays where it is. If it isn't used, take it away
+# again, so some later restart can't pick it up. An uploaded restore.db.gz would be used instead of it.
 put_away() {
-  on_machine "rm -f /data/restore.db" || echo "::warning::Couldn't remove restore.db either. It's ignored once it's an hour old."
+  on_machine "rm -f /data/restore.db /data/restore.db.gz" || echo "::warning::Couldn't remove restore.db. It's ignored once it's an hour old."
 }
+put_away
 on_machine "cp /data/$copy /data/restore.db" || { put_away; fail "Couldn't copy $copy. Nothing has changed."; }
-flyctl machine restart "$machine" --app "$app" || { put_away; fail "The restart failed, so nothing was restored."; }
+# Whatever this says, the disk is what shows whether the copy was used.
+flyctl machine restart "$machine" --app "$app" --skip-health-checks ||
+  echo "::warning::Fly says the restart failed. Checking what became of the copy anyway."
 
 # The database opens on the first request, so ask for one, then see what became of the file.
 for _ in $(seq 1 12); do
@@ -63,8 +66,8 @@ for _ in $(seq 1 12); do
       exit 0
     fi
     put_away
-    fail "The site is up, but it didn't use the copy: $(newest refused "$after"). It's still on the database it had. Its logs in the Fly dashboard say why."
+    fail "The site is up, but it didn't use the copy, so it's still on the database it had. Its logs in the Fly dashboard say why."
   fi
   sleep 5
 done
-fail "$app hasn't answered since the restart. Check its logs in the Fly dashboard."
+fail "$app hasn't answered since the restart, so the copy may or may not be in place. If it is, the database it replaced is the newest replaced-….db (run this without a file name to see). Check the logs in the Fly dashboard before trying again."

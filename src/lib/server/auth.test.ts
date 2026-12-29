@@ -10,6 +10,7 @@ const {
   TERMS_REQUIRED,
   acceptTerms,
   changePassword,
+  clearAttempts,
   createPasswordReset,
   createSession,
   createUser,
@@ -167,6 +168,7 @@ describe('terms and privacy', () => {
 
   it('limits new accounts in a day, from one address and on the whole site', async () => {
     sql('UPDATE users SET created_at = 0').run();
+    clearAttempts('signup:new');
     const join = (i: number, ip: string) => signUp(form({ username: `joiner${i}` }), ip);
     for (let i = 0; i < 10; i++) expect(await join(i, 'ip:house'), `joiner${i}`).toHaveProperty('user');
     expect(await join(10, 'ip:house')).toEqual({ error: expect.stringMatching(/new accounts for one day/) });
@@ -177,7 +179,14 @@ describe('terms and privacy', () => {
     for (let i = 11; i < 30; i++) expect(await join(i, `ip:${i}`), `joiner${i}`).toHaveProperty('user');
     expect(await join(30, 'ip:30')).toEqual({ error: expect.stringMatching(/new accounts for one day/) });
     sql('UPDATE users SET created_at = 0').run();
+    clearAttempts('signup:new');
     expect(await join(30, 'ip:30')).toHaveProperty('user');
+
+    // All at once, before any of them is saved.
+    sql('UPDATE users SET created_at = 0').run();
+    clearAttempts('signup:new');
+    const burst = await Promise.all(Array.from({ length: 40 }, (_, i) => join(100 + i, `ip:burst${i}`)));
+    expect(burst.filter((r) => 'user' in r)).toHaveLength(30);
   });
 
   it('asks people from before the terms once, and stops once they agree', async () => {

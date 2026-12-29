@@ -60,14 +60,14 @@ These are the "build it fast from the start" rules. Phase 1 wrote them into `CLA
    - Migrations only add things: append to `MIGRATIONS` in db.ts, never edit an old one.
    - Facts are worked out from tricks already stored, never stored again.
    - `GameView` and `TableView` fields are only ever added, never renamed or removed, because tabs open for days run old code.
-   - Take a Fly volume snapshot before deploying a migration.
+   - The server copies the database before it migrates, and CI snapshots the volume before every deploy. Download a backup from `/admin` before a release with a migration.
    - New host options reach running games through their defaults (`normalizeSettings` in rules.ts), so choose defaults on purpose.
 7. **The table only learns from face-up cards.** Anything shown to the table, and every table-wide moment, comes from cards played face-up. The crib winner's view counts the crib's points (`queenTakenBy`, `jackTakenBy`, `pointsTaken`), so those fields must never trigger a moment.
 8. **Phones come first.** Check every change that affects phones at four sizes, each upright and sideways, with 4 and 5 players and 32-character one-word names: a small Android (360×780), an iPhone SE (375×667), a standard iPhone (393×852) and a large phone (430×932). The sizes live in src/lib/phones.ts, and `/dev/phones` checks all eight.
    - A name may be cut short with "…", but never overflow or overlap.
    - Sideways, the whole table, your hand's rank corners and the action button fit on the screen without scrolling.
    - Check on a real iPhone before merging anything that affects phones. `/dev/checklist` on the dev site is the family's five-minute check (see [Rollout](#rollout)).
-9. **Try it on the dev site first, and release between play sessions.** Every release to `main` restarts the real site's one machine, mid-game for anyone playing. A migration needs a volume snapshot of the real site first.
+9. **Try it on the dev site first, and release between play sessions.** Every release to `main` restarts the real site's one machine, mid-game for anyone playing. **Right now** on `/admin` says whether it's quiet.
 10. **Ask before** adding an outside service (fonts, CDNs, APIs, push, paid accounts) or changing the site's look or branding.
 11. **The GitHub repo is public.** No secrets, no personal details and no family photos in it. Photos live in the database.
 
