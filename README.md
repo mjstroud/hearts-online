@@ -6,7 +6,7 @@ Built with [Astro](https://astro.build) (server-rendered), [Svelte](https://svel
 
 ## Features
 
-- **Accounts and private games.** Username and password sign-in. Each game has a 6-character join code and invite link, and only seated players can see it. On a phone, Share invite in the waiting room opens the share sheet with the link. Leave and come back from any device. Site admins can make one-time password reset links from `/admin`, add the cats’ photos, see whether anyone is playing, and download a backup.
+- **Accounts and private games.** Username and password sign-in. Each game has a 6-character join code and invite link, and only seated players can see it. On a phone, Share invite in the waiting room opens the share sheet with the link. Leave and come back from any device. The host can hand a game to someone else at the table. Site admins run the site from `/admin`: see [Site admins](#site-admins).
 - **Profile photos.** Upload one from the Account page and it replaces your initials wherever players are shown. The browser crops it to a 256px square before uploading. It's stored in the SQLite file with camera and location metadata stripped. The cats get theirs from a site admin on `/admin` (`POST` or `DELETE /api/admin/cats/:username/avatar`, and `GET /api/admin/cats` lists them), so photos of the real cats stay out of this public repo; a cat without one shows 🐱.
 - **Live or at your own pace.** Moves sync instantly over Server-Sent Events. A game can also sit idle for days and resume where it left off. Optional browser alerts tell you when it's your turn, through a small service worker so they work on Android too. A tab left open across a deploy shows a "New version, tap to refresh" pill.
 - **Phone-first.** Built for phones: no zooming on text boxes or quick taps, notch-safe padding, an action bar that doesn't move the hand, and full reduced-motion support. Turned sideways, the table fills the screen with your cards along its bottom edge, and the page opens scrolled past the header to it. Add it to your home screen for an app-style icon and full-screen window. The Get the app page (`/app`, linked from the account menu, the footer and a dismissible card on /games on phones) shows a one-tap Install button when the browser offers one, and step-by-step instructions for iPhone, Android and computers when it doesn't.
@@ -96,6 +96,7 @@ Other scripts:
 npm test               # unit tests (Vitest)
 npm run check          # type check: astro check and svelte-check (CI runs it; warnings in .svelte files fail it)
 npm run build          # production build into ./dist
+npm run check:security # after a build: attack it over HTTP as strangers, players and shut-out accounts would
 npm run check:budgets  # after a build: fail if the game page's JS, any JS file or any page's CSS goes over its budget
 npm start              # run the production server
 ```
@@ -116,7 +117,7 @@ Set these as environment variables, or in a `.env` file (see `.env.example`):
 | --------------- | ------------------- | ----------------------------------------------------------------------- |
 | `DATABASE_PATH` | `./data/hearts.db`  | SQLite file location. Put it on a persistent disk in production.        |
 | `SIGNUP_CODE`   | _(unset)_           | If set, new accounts must enter this code. Keeps sign-ups family-only.  |
-| `ADMIN_USERNAMES` | _(unset)_         | Comma-separated usernames that can open `/admin`, make password reset links, set the cats’ photos and download backups. Nobody can sign up with one of these names, except as the first account on a new database. |
+| `ADMIN_USERNAMES` | _(unset)_         | Comma-separated usernames, used only while nobody has the admin role: a new database, or one from before v11. After that the role is in the database and this gives it to nobody. Nobody can sign up with one of these names, except as the first account on a new database. |
 | `SITE_URL`      | _(unset)_           | The one public address (`https://shootthesun.com`). Other hosts redirect there, and reset links use it. |
 | `SITE_ENV`      | _(unset)_           | `dev` only on the dev site: DEV badge, "Dev ·" titles, noindex, and the `/dev` tools. Leave unset everywhere else. |
 | `HOST` / `PORT` | `localhost` / `4321`| Address the production server listens on.                               |
@@ -157,6 +158,20 @@ You can also do the one-time setup from your own computer with `fly auth login`,
 3. `fly certs add shootthesun.com` and `fly certs add www.shootthesun.com`. Then `fly certs check shootthesun.com` until both are issued.
 4. `fly secrets set SITE_URL=https://shootthesun.com`. From then on, the fly.dev address and `www.` redirect to the apex domain. Don't set this before the certificate is issued, or every visit gets redirected to an address that doesn't work yet.
 
+### Site admins
+
+An admin is an account with the admin role, which is kept in the database. The first one comes from `ADMIN_USERNAMES`: sign up with that username before anybody else does, or, if the account already exists, set it and restart. After that, admins give and take the role on each other's account pages.
+
+`/admin` shows how the site is doing, everyone's accounts, the cats, and everything admins have done in the last year, backups included. Looking needs only the role. **Changing anything needs your password again,** which lasts 10 minutes on that device. (Signing in counts, and a backup asks every time.) From there an admin can:
+
+- pause new accounts, and open them again;
+- on one person's page: make a reset link, rename them, remove their photo, sign them out everywhere, switch the account off and on, give or take the admin role, and delete it;
+- give an unfinished game a new host, for when the old one has gone quiet. Only who hosts changes. Admins never see cards or chat.
+
+Some things are never possible: switching off or deleting an admin (take the role away first), and changing your own role, so there's always an admin. Taking the role away cancels every reset link that admin had made and nobody had used. If you took it away because you don't trust them, their account page lists everyone they made a link for: sign each of those out everywhere and send its owner a new link, in case they used one themselves. A backup they downloaded holds everything it held. Deleting an account wipes everything about the person, down to an empty row with the date it was deleted, but never touches a game, so scores and stats stay as they were, under "Former player". A game's own name stays too, so if it has theirs in it, have the host rename it first. The database file is rewritten to leave no trace, which holds everyone up for a moment once it's over about 20 MB, so delete accounts between play sessions, as for a release. Someone switched off or deleted keeps any seat they have until the host gives it to a cat.
+
+**Locked out of the only admin account?** Put a backup back from before you were, or change the account's row in a downloaded backup and restore that. There's no other way in, on purpose.
+
 ### Backups
 
 Everything is in the one SQLite file, and there are four kinds of copy of it:
@@ -172,7 +187,9 @@ The two 14s are there because a copy on the volume is in Fly's snapshots of it t
 
 **To put one back.** A file named `restore.db` (or `restore.db.gz`, as `/admin` downloads it) next to the database takes its place the next time the server starts, if that's within the hour. It's checked first, and one that isn't a whole Shoot the Sun database, or has been waiting too long, is set aside as `refused-….db` and ignored. Everything played since the backup is lost from the site, but the database it replaced is kept.
 
+- **Accounts go back too.** Anyone switched off, deleted or signed out since the backup is back in on their old devices, and passwords and admin roles are as they were then. Do those again straight away. The record of what was done is in the `replaced-….db`. New accounts are open or paused as they were then, and a reset link made in the day before the backup works again until its 24 hours are up.
 - **If a migration did the damage, revert that release first** and let it deploy (below). The code that's running migrates whatever it opens, so the bad release would only do it again.
+- (The next two were rehearsed on the dev app on 2026-12-28, the second with the file already on its disk.)
 - **A copy that's already on the volume:** in GitHub, Actions → **Restore a copy** → Run workflow. Leave the file name blank to list what's there. It needs no `flyctl`.
 - **A download:** from a computer with `flyctl`, run `fly ssh sftp shell --app <app>`, then `put <file>.db.gz /data/restore.db.gz`, then `fly machine restart --app <app>`.
 - **A Fly snapshot**, when the volume itself is damaged (never rehearsed, so try a download first): `fly volumes snapshots list <volume id>`, then `fly volumes create hearts_data --snapshot-id <id> --region ord --size 1`. Stop the machine before anything else, so two can't answer at once with different databases. Then `fly machine clone <machine id> --attach-volume <new volume id>:/data`, check the site, and destroy the old machine and the old volume, which still holds everyone's data.
@@ -229,7 +246,7 @@ Two long-lived branches, each deployed by CI when it's pushed:
 **One-time setup** (already done for `hearts-table-dev`; kept here in case it ever needs redoing):
 
 1. `fly apps create hearts-table-dev --org personal`, then `fly volumes create hearts_dev_data --app hearts-table-dev --region ord --size 1`.
-2. `fly secrets set SIGNUP_CODE=<a code> ADMIN_USERNAMES=<your username> --app hearts-table-dev --stage`, so sign-up is never open. Sign up on the dev site under that username first, before anyone else: its database is separate, and only the first account can take an admin's name.
+2. `fly secrets set SIGNUP_CODE=<a code> ADMIN_USERNAMES=<your username> --app hearts-table-dev --stage`, so sign-up is never open. Sign up on the dev site under that username first, before anyone else: its database is separate, and only the first account can take an admin's name. It gets the admin role with it.
 3. First deploy: `fly deploy --remote-only --config fly.dev.toml`. Then `fly ips list --app hearts-table-dev` should show an IPv6 and a shared IPv4; if not, run `fly ips allocate-v6 --app hearts-table-dev` and `fly ips allocate-v4 --shared --app hearts-table-dev`.
 4. `fly certs add dev.shootthesun.com --app hearts-table-dev`. It prints the DNS records to add (`fly certs setup dev.shootthesun.com --app hearts-table-dev` shows them again). In Cloudflare DNS for shootthesun.com, add an `A` record and an `AAAA` record, both named `dev`, pointing at the dev app's shared IPv4 and IPv6 from `fly ips list --app hearts-table-dev`. Set both to **DNS only** (grey cloud), like the main domain's records.
 5. `fly certs check dev.shootthesun.com --app hearts-table-dev` until it says the certificate is issued, usually within a few minutes of the DNS records existing.
@@ -267,8 +284,11 @@ src/
 - State-changing requests must come from the same origin. The check works behind a TLS proxy.
 - Sign-in and sign-up attempts are rate-limited. Wrong passwords count against a username from one address at a time (an IPv6 /64 counts as one), so one person can't easily lock someone else out from elsewhere. A name also has a higher limit of its own, over all addresses. Changing your password signs out your other devices and cancels any reset link.
 - One person can try 20 wrong join codes in 15 minutes. Once a game has started or is full, its code shows nothing about it.
-- Accounts have limits far above ordinary use (`src/lib/server/limits.ts`): 10 unfinished games hosted, 5 playtest tables, 20 new tables a day (rematches included) and 20 live streams. There can be 30 new accounts a day, 10 of them from one address.
+- Accounts have limits far above ordinary use (`src/lib/server/limits.ts`): 10 unfinished games started (whoever hosts them now), 5 playtest tables, 20 new tables a day (rematches included) and 20 live streams. There can be 30 new accounts a day, 10 of them from one address.
 - Every page sends a small Content-Security-Policy (no plugins or `<base>`, forms post only to this site, and no other site can frame it), plus HSTS over https.
+- Every admin change goes through one function (`act` in `src/lib/server/admin.ts`), which checks the sign-in, the role and a password given in the last 10 minutes inside the same transaction as the change, and records it. A backup, which changes nothing, checks the same things and is recorded too. Everyone else gets the 404 an unknown address gets.
+- A switched-off or deleted account is refused where every sign-in, reset link and session is looked up, not route by route. Its open games are hung up at once, and a request it had half sent is refused when the rest arrives.
+- `src/lib/server/routes.test.ts` asks every API route as everyone who shouldn't get an answer, and `npm run check:security` attacks the built site over HTTP. Both fail if a new route or page isn't in their list.
 - A backup holds everything, so downloading one needs a site admin's password again. Backup files are in `.gitignore`: this repo is public.
 - Redirects after sign-in only go to paths on this site.
 - Profile photos are checked on the server, whatever the browser says they are. The format is worked out from the bytes and the file is parsed: JPEG or WebP only, no animation, at most 60 KB and a 32–512px square, so a tiny file can't claim to be huge. Each upload gets a new unguessable URL, served only to signed-in people with a sandboxing Content-Security-Policy.

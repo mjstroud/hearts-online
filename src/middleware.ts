@@ -1,5 +1,5 @@
 import { defineMiddleware } from 'astro:middleware';
-import { SESSION_COOKIE, getSessionUser, setSessionCookie } from './lib/server/auth';
+import { SESSION_COOKIE, ensureAdmin, getSessionUser, setSessionCookie } from './lib/server/auth';
 import { resumeBots } from './lib/server/games';
 import { devToolsEnabled, isDevSite } from './lib/server/env';
 import { canonicalRedirect, isSecure } from './lib/server/http';
@@ -12,7 +12,7 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 function sameOrigin(request: Request): boolean {
   const origin = request.headers.get('origin');
-  if (!origin) return request.headers.get('sec-fetch-site') !== 'cross-site';
+  if (!origin) return !['cross-site', 'same-site'].includes(request.headers.get('sec-fetch-site') ?? '');
   const host = request.headers.get('x-forwarded-host') ?? request.headers.get('host');
   try {
     return new URL(origin).host === host;
@@ -32,6 +32,7 @@ const contentPolicy = () =>
 export const onRequest = defineMiddleware(async (ctx, next) => {
   if (!g.__heartsBooted) {
     g.__heartsBooted = true;
+    ensureAdmin();
     resumeBots();
   }
 
@@ -46,12 +47,23 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
     return new Response('Cross-site request blocked.', { status: 403 });
   }
 
+  // Wait for the whole body before looking at who's asking. Otherwise someone about to be signed out could
+  // hold a half-sent request open, and finish it afterwards. Bodies are capped at 64 KB (astro.config.mjs).
+  if (ctx.request.body && !SAFE_METHODS.has(ctx.request.method)) {
+    await ctx.request
+      .clone()
+      .arrayBuffer()
+      .catch(() => {}); // Cut off or too big: whoever reads it next finds out for themselves.
+  }
+
   ctx.locals.user = null;
+  ctx.locals.session = null;
   const token = ctx.cookies.get(SESSION_COOKIE)?.value;
   if (token) {
     const session = getSessionUser(token);
     if (session) {
       ctx.locals.user = session.user;
+      ctx.locals.session = session.id;
       if (session.renewed) setSessionCookie(ctx.cookies, token, session.renewed, isSecure(ctx.request));
     } else {
       ctx.cookies.delete(SESSION_COOKIE, { path: '/' });

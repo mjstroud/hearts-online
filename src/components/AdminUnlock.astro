@@ -1,0 +1,75 @@
+---
+import { PROOF_MINUTES } from '../lib/server/auth';
+
+/** Asks an admin for their password before anything can be changed, or says how long is left. Posts `unlock` or `lock` to its own page. */
+interface Props {
+  /** When the password they gave runs out (provenUntil), or null. */
+  until: number | null;
+  error?: string;
+  username: string;
+}
+const { until, error, username } = Astro.props;
+const left = until === null ? 0 : Math.max(1, Math.ceil((until - Date.now()) / 60_000));
+---
+
+<form method="post" class:list={['panel', 'unlock', { open: until !== null }]} id="unlock">
+  {
+    until === null ? (
+      <>
+        <input type="hidden" name="intent" value="unlock" />
+        <input type="text" name="username" value={username} autocomplete="username" hidden />
+        <label class="field">
+          <span>Enter your password to change anything</span>
+          <input class="input" name="password" type="password" autocomplete="current-password" required />
+          <small class="hint">It lasts {PROOF_MINUTES} minutes, on this device only.</small>
+        </label>
+        {error && (
+          <p class="alert" role="alert">
+            {error}
+          </p>
+        )}
+        <button class="btn btn-primary" type="submit">
+          Unlock changes
+        </button>
+      </>
+    ) : (
+      <>
+        <input type="hidden" name="intent" value="lock" />
+        <span class="muted">
+          Changes are unlocked for {left} more {left === 1 ? 'minute' : 'minutes'}.
+        </span>
+        <button class="btn btn-sm" type="submit">
+          Lock now
+        </button>
+      </>
+    )
+  }
+</form>
+
+<style>
+  .unlock {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 18px;
+    scroll-margin-top: calc(76px + env(safe-area-inset-top, 0px));
+  }
+
+  .unlock.open {
+    flex-flow: row wrap;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 18px;
+    font-size: 14px;
+  }
+
+  @media (min-width: 561px) {
+    .unlock .btn-primary {
+      align-self: flex-start;
+    }
+
+    .unlock .field {
+      max-width: 340px;
+    }
+  }
+</style>

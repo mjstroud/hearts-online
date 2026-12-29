@@ -36,6 +36,8 @@ jobs:
       - run: npm run build
       # Fails the job (and so the deploy) when the browser bundle grows past its budgets.
       - run: npm run check:budgets
+      # Starts the build and attacks it: strangers, players, half-sent requests, accounts just shut out.
+      - run: npm run check:security
 
   # The real site. Needs the FLY_API_TOKEN repo secret (a deploy token for the hearts-table app).
   deploy-live:

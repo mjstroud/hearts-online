@@ -36,6 +36,7 @@ const mailto = contactHref();
           <dd>
             Your username, your display name, when you signed up, and which version of the Terms and this policy you agreed
             to, and when. Your password is stored only as a salted scrypt hash, so nobody, us included, can read it back.
+            We also keep whether you’re a site admin, and whether your account has been switched off and when.
           </dd>
 
           <dt>Your sign-ins</dt>
@@ -43,12 +44,12 @@ const mailto = contactHref();
             Signing in puts a random token in a cookie in your browser. We keep only a SHA-256 hash of that token, which
             account it belongs to, and when it expires. A sign-in lasts 60 days and is extended while you keep using the site.
             Signing out deletes it, and changing your password signs out your other devices. We don’t record your device or
-            location with it.
+            location with it. For a site admin, it also holds when they last typed their password on it.
           </dd>
 
           <dt>Your games</dt>
           <dd>
-            Each game’s name, join code and host, who sits in which seat, the house rules and table settings, and the full
+            Each game’s name, join code and host, who started it, who sits in which seat, the house rules and table settings, and the full
             state of the game: every card dealt, passed and played, including the crib. Every finished hand is saved too
             (its tricks, points and scores), along with when things happened, because the scoreboard and stats are worked out
             from them. Games are kept until the host deletes them.
@@ -80,6 +81,13 @@ const mailto = contactHref();
           <dd>
             If a site admin makes you a reset link, we store a hash of it, who made it, and when it expires. Each link works
             once, for 24 hours.
+          </dd>
+
+          <dt>What site admins do</dt>
+          <dd>
+            When a site admin makes someone a reset link, changes an account, a game’s host or a cat’s photo, pauses new accounts
+            or opens them again, or downloads a backup, we keep who did it, what they did, to which account or game, and when. No
+            passwords or links are written there. Each entry is deleted after a year.
           </dd>
         </dl>
       </section>
@@ -115,10 +123,13 @@ const mailto = contactHref();
             unguessable address. Photos are never shown to people who aren’t signed in.
           </li>
           <li>
-            <strong>Site admins</strong> can see the list of accounts (usernames, display names, sign-up dates, how many devices
-            are signed in, and whether a reset link is waiting), can remove a photo, and add the cats’ photos. They can also see
-            how many people have a game open and when the last move and chat message were, and can download a backup of the
-            whole database, chat included.
+            <strong>Site admins</strong> can see the list of accounts (usernames, display names, photos, sign-up dates, how many
+            devices are signed in, who is an admin or switched off, and whether a reset link is waiting) and, for each account, its
+            unfinished games: what they’re called, who hosts them and who’s sitting there, but not the cards, scores or chat. They
+            can see what site admins have done. They can make a reset link, change a display name, remove a photo, sign an account
+            out, switch it off or on, make it an admin, or delete it, give a game a new host, and add the cats’ photos. They can also
+            see how many people have a game open and when the last move and chat message were, and can download a backup of the whole
+            database, chat included.
           </li>
           <li>
             <strong>The people who run the site</strong> have access to the server, so they can see everything listed on this
@@ -175,9 +186,10 @@ const mailto = contactHref();
             Block, on the <a href="/account">Account</a> page.
           </li>
           <li>
-            To delete your account, or to ask for a copy of what we hold about you, get in touch (see Contact below).
-            There’s no delete button yet, so it’s done by hand. Games belong to everyone who played in them, so their score
-            history may be kept for the other players.
+            To delete your account, or to ask for a copy of what we hold about you, get in touch (see Contact below). A site
+            admin then deletes it, which wipes your username, display name, password, photo, colours, chat and sign-ins. Games
+            belong to everyone who played in them, so their cards and scores are kept, with “Former player” in place of your
+            name. All that’s left of the account is an empty entry with the date it was deleted. A game also keeps the name it was given, which may have yours in it: ask if you’d like it changed first.
           </li>
         </ul>
       </section>

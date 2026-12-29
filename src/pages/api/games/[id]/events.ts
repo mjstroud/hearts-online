@@ -1,4 +1,5 @@
 import type { APIRoute } from 'astro';
+import { sessionLive } from '../../../../lib/server/auth';
 import { isMember, publish } from '../../../../lib/server/games';
 import { jsonError } from '../../../../lib/server/http';
 import { streamsOpen, subscribe } from '../../../../lib/server/hub';
@@ -14,6 +15,9 @@ export const HEAD: APIRoute = () => new Response(null, { headers: { 'Content-Typ
 export const GET: APIRoute = ({ params, locals, request }) => {
   const gameId = params.id!;
   const userId = locals.user!.id;
+  const session = locals.session ?? '';
+  // Checked here as well as in the middleware, in the same breath as the stream opens, so a sign-out can't land in between.
+  if (!sessionLive(session)) return jsonError('Please sign in.', 401);
   if (!isMember(gameId, userId)) return jsonError('Game not found.', 404);
   // Refusing the newest, not closing the oldest: a closed tab reconnects, so tabs would take turns closing each other.
   if (streamsOpen(userId) >= STREAM_LIMIT) return jsonError('You have too many game tabs open. Close a few and try again.', 429);
@@ -36,8 +40,12 @@ export const GET: APIRoute = ({ params, locals, request }) => {
 
       // The server hangs up after 'removed' or 'deleted'. Nobody else needs telling: this person is
       // no longer at the table (or there is no table).
-      const unsubscribe = subscribe(gameId, { userId, send, close: () => cleanup(false) });
-      const heartbeat = setInterval(() => write(': keep-alive\n\n'), 25_000);
+      const unsubscribe = subscribe(gameId, { userId, session, send, close: () => cleanup(false), signOut: () => cleanup() });
+      const heartbeat = setInterval(() => {
+        // Signing out closes a stream straight away. This catches the rest: a sign-in that ran out, say.
+        if (sessionLive(session)) write(': keep-alive\n\n');
+        else cleanup();
+      }, 25_000);
       cleanup = (announce = true) => {
         if (closed) return;
         closed = true;

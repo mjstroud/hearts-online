@@ -136,6 +136,29 @@ const MIGRATIONS: string[] = [
   `,
   // v10: a personal theme (src/lib/themes.ts), as JSON. NULL is Color Block, the default.
   `ALTER TABLE users ADD COLUMN theme TEXT;`,
+  // v11: running the site. The admin role, switching an account off, deleting one (the row stays, because games
+  // point at it), when a session last gave its password, and a record of what admins did. created_by is who made
+  // a table, which limits.ts counts by: hosting can be handed on. Empty means whoever hosts it.
+  `
+  ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE users ADD COLUMN disabled_at INTEGER;
+  ALTER TABLE users ADD COLUMN deleted_at INTEGER;
+  ALTER TABLE sessions ADD COLUMN auth_at INTEGER;
+  ALTER TABLE games ADD COLUMN created_by INTEGER REFERENCES users(id);
+  CREATE TABLE site_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  );
+  CREATE TABLE admin_actions (
+    id       INTEGER PRIMARY KEY,
+    at       INTEGER NOT NULL,
+    admin_id INTEGER NOT NULL REFERENCES users(id),
+    action   TEXT NOT NULL,
+    user_id  INTEGER REFERENCES users(id), -- the account it was done to, if any
+    game_id  TEXT -- the game it was done to, if any. Not a reference: games get deleted.
+  );
+  CREATE INDEX admin_actions_at ON admin_actions(at);
+  `,
 ];
 
 export const databaseFile = () => process.env.DATABASE_PATH || path.resolve('data', 'hearts.db');
@@ -176,17 +199,26 @@ function ready(): DatabaseSync {
 export const db: DatabaseSync = ready();
 const statements: Map<string, StatementSync> = (g.__heartsStmts ??= new Map());
 
-/** Old copies go on time, even if the server doesn't restart for months. */
-function pruneOldCopies() {
+const YEAR = 365 * 24 * 60 * 60 * 1000;
+/**
+ * What the privacy page says is deleted after a while goes on time, even if the server doesn't restart for
+ * months and no admin does anything: old copies, and what admins did over a year ago.
+ */
+function prune() {
   try {
     pruneCopies(path.dirname(databaseFile()));
   } catch (err) {
     console.error('Failed to delete old database copies', err);
   }
+  try {
+    sql('DELETE FROM admin_actions WHERE at < ?').run(Date.now() - YEAR);
+  } catch (err) {
+    console.error('Failed to delete old entries from the record of what admins did', err);
+  }
 }
 if (!g.__heartsPrune) {
-  pruneOldCopies();
-  g.__heartsPrune = setInterval(pruneOldCopies, 24 * 60 * 60 * 1000);
+  prune();
+  g.__heartsPrune = setInterval(prune, 24 * 60 * 60 * 1000);
   g.__heartsPrune.unref();
 }
 
@@ -200,8 +232,9 @@ export function sql(text: string): StatementSync {
   return stmt;
 }
 
-/** Run `fn` inside a write transaction. */
+/** Run `fn` inside a write transaction. Inside another one it joins that, and they succeed or fail together. */
 export function transaction<T>(fn: () => T): T {
+  if (db.isTransaction) return fn();
   db.exec('BEGIN IMMEDIATE');
   try {
     const result = fn();

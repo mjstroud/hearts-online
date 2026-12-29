@@ -3,28 +3,31 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 // A throwaway database, set before the server modules open it.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-test-'));
 process.env.DATABASE_PATH = path.join(dir, 'test.db');
-process.env.ADMIN_USERNAMES = 'boss';
-const { createUser } = await import('./auth');
+const { createSession, createUser, getSessionUser, getUser } = await import('./auth');
 const { sql } = await import('./db');
 const { createGame, createPlaytest } = await import('./games');
 const { subscribe } = await import('./hub');
-const { siteStatus } = await import('./site-status');
+const { makeBackup, siteStatus } = await import('./site-status');
+const { setAdmin } = await import('./admin');
 const { normalizeSettings } = await import('../engine/rules');
 const { GET } = await import('../../pages/api/admin/status');
 const { POST } = await import('../../pages/api/admin/backup');
 
-const boss = (await createUser('boss', 'The Boss', 'boss-password'))!;
+const bossId = (await createUser('boss', 'The Boss', 'boss-password'))!.id;
+sql('UPDATE users SET is_admin = 1 WHERE id = ?').run(bossId);
+const boss = getUser(bossId)!;
 const guest = (await createUser('guest', 'Guest Person', 'guest-password'))!;
 
-const askStatus = (user: unknown) => GET({ locals: { user } } as never) as Response;
-const askBackup = (user: unknown, body: unknown) => {
+const askStatus = (user: unknown) => GET({ locals: { user } } as never) as Promise<Response>;
+const sessionOf = (user: unknown) => getSessionUser(createSession((user as { id: number }).id).token)!.id;
+const askBackup = (user: unknown, body: unknown, session: string | null = sessionOf(user)) => {
   const request = new Request('http://localhost/api/admin/backup', { method: 'POST', body: JSON.stringify(body) });
-  return POST({ locals: { user }, request } as never) as Promise<Response>;
+  return POST({ locals: { user, session }, request } as never) as Promise<Response>;
 };
 const tempCopies = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('hearts-backup-'));
 
@@ -51,8 +54,8 @@ describe('right now', () => {
   });
 
   it('is for site admins, and doesn’t say who is playing', async () => {
-    for (const user of [null, guest]) expect(askStatus(user).status).toBe(404);
-    const res = askStatus(boss);
+    for (const user of [null, guest]) expect((await askStatus(user)).status).toBe(404);
+    const res = await askStatus(boss);
     expect(res.headers.get('Cache-Control')).toBe('no-store');
     const text = await res.text();
     for (const name of ['boss', 'Boss', 'guest', 'Guest', 'Waiting', 'Playing']) expect(text).not.toContain(name);
@@ -62,8 +65,18 @@ describe('right now', () => {
 describe('downloading a backup', () => {
   it('needs an admin and their password', async () => {
     expect((await askBackup(guest, { password: 'guest-password' })).status).toBe(404);
-    for (const body of [null, {}, { password: 12 }, { password: 'wrong' }]) expect((await askBackup(boss, body)).status).toBe(403);
+    expect((await askBackup(boss, null)).status).toBe(400);
+    for (const body of [{}, { password: 12 }, { password: 'wrong' }]) expect((await askBackup(boss, body)).status).toBe(403);
+    // The right password, but the sign-in ended while it was being checked.
+    expect((await askBackup(boss, { password: 'boss-password' }, 'long gone')).status).toBe(404);
     expect(siteStatus().lastDownloadAt).toBeNull();
+    // Or somebody took the role away in that moment.
+    const second = (await createUser('second', 'Second', 'second-password'))!;
+    sql('UPDATE users SET is_admin = 1 WHERE id = ?').run(second.id);
+    const theirs = sessionOf(second);
+    setAdmin(getSessionUser(createSession(boss.id, { proved: true }).token)!.id, second.id, false);
+    expect((await makeBackup(theirs)).status).toBe(404);
+    expect(sql("SELECT 1 FROM admin_actions WHERE action = 'backup'").all()).toEqual([]);
   });
 
   it('sends the whole database, checked and zipped, and leaves no copy behind', async () => {
@@ -82,6 +95,22 @@ describe('downloading a backup', () => {
     expect(copy.prepare('PRAGMA user_version').get()).toEqual(sql('PRAGMA user_version').get());
     copy.close();
     expect(siteStatus().lastDownloadAt).toBeGreaterThan(Date.now() - 60_000);
+    // It's the most an admin can take, so it's in the record with everything else.
+    expect(sql("SELECT admin_id, user_id FROM admin_actions WHERE action = 'backup'").all()).toEqual([{ admin_id: boss.id, user_id: null }]);
+  });
+
+  it('still works when nothing can be saved, which is when it’s needed most', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    sql("CREATE TRIGGER disk_full BEFORE INSERT ON admin_actions BEGIN SELECT RAISE(ABORT, 'disk is full'); END").run();
+    try {
+      const res = await makeBackup(sessionOf(boss));
+      expect(res.status).toBe(200);
+      expect(gunzipSync(Buffer.from(await res.arrayBuffer())).subarray(0, 15).toString()).toBe('SQLite format 3');
+      expect(log).toHaveBeenCalledWith(expect.stringContaining(`Account ${boss.id} downloaded a backup`), expect.anything());
+    } finally {
+      sql('DROP TRIGGER disk_full').run();
+      log.mockRestore();
+    }
   });
 
   it('stops after too many wrong passwords', async () => {

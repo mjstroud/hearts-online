@@ -113,6 +113,11 @@
   box-sizing: border-box;
 }
 
+/* Or a class that sets display, such as .btn, would show it anyway. */
+[hidden] {
+  display: none !important;
+}
+
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;

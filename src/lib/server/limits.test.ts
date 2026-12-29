@@ -1,14 +1,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 // A throwaway database, set before the server modules open it.
 process.env.DATABASE_PATH = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-test-')), 'test.db');
-process.env.ADMIN_USERNAMES = 'boss';
-const { createUser } = await import('./auth');
+const { createSession, createUser, getSessionUser, getUser } = await import('./auth');
 const { sql } = await import('./db');
-const { createGame, createPlaytest, endGame, joinGame, rematchGame } = await import('./games');
+const { createGame, createPlaytest, endGame, joinGame, makeHost, rematchGame } = await import('./games');
 const { streamsOpen, subscribe } = await import('./hub');
 const { HOSTED_LIMIT, NEW_TABLES_A_DAY, PLAYTEST_LIMIT, STREAM_LIMIT, newTableProblem } = await import('./limits');
 const { normalizeSettings } = await import('../engine/rules');
@@ -17,9 +16,6 @@ const { GET, HEAD } = await import('../../pages/api/games/[id]/events');
 const rules = normalizeSettings({});
 let made = 0;
 const person = async (username = `person${++made}`) => (await createUser(username, 'Person', 'long-enough-pw'))!;
-afterAll(() => {
-  delete process.env.ADMIN_USERNAMES;
-});
 
 describe('new tables', () => {
   it('stops at ten unfinished games of your own, and starts again once one is over', async () => {
@@ -29,7 +25,7 @@ describe('new tables', () => {
       expect(newTableProblem(host, 'normal')).toBeNull();
       return createGame(host.id, 'Table', rules);
     });
-    expect(newTableProblem(host, 'normal')).toMatch(/hosting 10 games/);
+    expect(newTableProblem(host, 'normal')).toMatch(/started 10 games/);
     // Playtests have a limit of their own, and sitting at someone else's games costs nothing.
     expect(newTableProblem(host, 'playtest')).toBeNull();
     for (const id of ids) joinGame(id, guest.id);
@@ -40,7 +36,10 @@ describe('new tables', () => {
   });
 
   it('stops at five playtest tables, except for a site admin', async () => {
-    const [tester, boss] = [await person(), await person('boss')];
+    const tester = await person();
+    const { id } = await person();
+    sql('UPDATE users SET is_admin = 1 WHERE id = ?').run(id);
+    const boss = getUser(id)!;
     for (const user of [tester, boss]) for (let i = 0; i < PLAYTEST_LIMIT; i++) createPlaytest(user.id, 'Playtest', rules, 4);
     expect(newTableProblem(tester, 'playtest')).toMatch(/5 playtest tables/);
     expect(newTableProblem(boss, 'playtest')).toBeNull();
@@ -53,6 +52,41 @@ describe('new tables', () => {
     expect(newTableProblem(host, 'normal')).toMatch(/one day/);
     sql('UPDATE games SET created_at = created_at - 86400001 WHERE owner_id = ?').run(host.id);
     expect(newTableProblem(host, 'normal')).toBeNull();
+  });
+});
+
+describe('handing on a game', () => {
+  it('still counts for whoever made it, so two accounts can’t pass tables back and forth', async () => {
+    const [maker, friend] = [await person(), await person()];
+    for (let i = 0; i < HOSTED_LIMIT; i++) {
+      const id = createGame(maker.id, 'Table', rules);
+      joinGame(id, friend.id);
+      makeHost(id, maker.id, friend.id);
+    }
+    expect(newTableProblem(maker, 'normal')).toMatch(/started 10 games/);
+    // Being handed ten games doesn't stop someone starting their own.
+    expect(newTableProblem(friend, 'normal')).toBeNull();
+    // A game from before v11 doesn't say who made it, until it's handed on.
+    sql('UPDATE games SET created_by = NULL, owner_id = ? WHERE owner_id = ?').run(maker.id, friend.id);
+    expect(newTableProblem(maker, 'normal')).toMatch(/started 10 games/);
+    const { id } = sql('SELECT id FROM games WHERE owner_id = ?').get(maker.id) as { id: string };
+    makeHost(id, maker.id, friend.id);
+    expect(sql('SELECT owner_id, created_by FROM games WHERE id = ?').get(id)).toEqual({ owner_id: friend.id, created_by: maker.id });
+    expect(newTableProblem(maker, 'normal')).toMatch(/started 10 games/);
+  });
+});
+
+describe('twenty tables in a day', () => {
+  it('counts them for whoever made them too, once they’re handed on', async () => {
+    const [maker, friend] = [await person(), await person()];
+    for (let i = 0; i < NEW_TABLES_A_DAY; i++) {
+      const id = createGame(maker.id, 'Table', rules);
+      joinGame(id, friend.id);
+      makeHost(id, maker.id, friend.id);
+      sql("UPDATE games SET status = 'finished' WHERE id = ?").run(id);
+    }
+    expect(newTableProblem(maker, 'normal')).toMatch(/one day/);
+    expect(newTableProblem(friend, 'normal')).toBeNull();
   });
 });
 
@@ -80,7 +114,7 @@ describe('live streams', () => {
     const open = (userId: number, signal?: AbortSignal) =>
       GET({
         params: { id },
-        locals: { user: { id: userId } },
+        locals: { user: { id: userId }, session: getSessionUser(createSession(userId).token)!.id },
         request: new Request(`http://localhost/api/games/${id}/events`, { signal }),
       } as never) as Response;
     expect(open(busy.id).status).toBe(429);
