@@ -1,0 +1,52 @@
+# Put back a copy of the database that's already on the site's disk, such as the one made before every
+# migration. Run it by hand from the Actions tab; README → Backups has the steps. Without a file name it
+# only lists the copies. The logs are public, so this prints file names and sizes and nothing else.
+#
+# If a migration did the damage, revert that release and let it deploy BEFORE running this. The code that's
+# running migrates whatever it opens, so the bad release would do the same damage again.
+name: Restore a copy
+
+on:
+  workflow_dispatch:
+    inputs:
+      site:
+        description: Which site
+        type: choice
+        options: [hearts-table-dev, hearts-table]
+        default: hearts-table-dev
+      copy:
+        description: The copy's file name, e.g. pre-v11-20261228T232050Z.db (blank just lists them). Revert a bad release first.
+        type: string
+        required: false
+      sure:
+        description: To replace the real site's database, type the site's name here too
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+# Never while a deploy is running.
+concurrency:
+  group: ${{ inputs.site == 'hearts-table' && 'fly-deploy' || 'fly-deploy-dev' }}
+  cancel-in-progress: false
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    env:
+      FLY_API_TOKEN: ${{ inputs.site == 'hearts-table' && secrets.FLY_API_TOKEN || secrets.FLY_DEV_API_TOKEN }}
+      SITE: ${{ inputs.site }}
+      COPY: ${{ inputs.copy }}
+      SURE: ${{ inputs.sure }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6, pinned: this step runs with a deploy token
+      - name: Check it's meant
+        if: ${{ inputs.site == 'hearts-table' && inputs.copy != '' }}
+        run: |
+          if [ "$SURE" != "$SITE" ]; then
+            echo "::error::Everything played since that copy would be lost. To go ahead, type $SITE in the last box."
+            exit 1
+          fi
+      - run: bash scripts/restore-copy.sh "$SITE" "$COPY"

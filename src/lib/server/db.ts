@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import { migrate, pruneCopies, restoreIfAsked, tidy } from './backup';
 
 /**
  * SQLite via Node's built-in driver. One file, no native builds.
@@ -137,35 +138,57 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE users ADD COLUMN theme TEXT;`,
 ];
 
-function migrate(db: DatabaseSync) {
-  const { user_version: current } = db.prepare('PRAGMA user_version').get() as { user_version: number };
-  for (let v = current; v < MIGRATIONS.length; v++) {
-    db.exec('BEGIN');
-    try {
-      db.exec(MIGRATIONS[v]);
-      db.exec(`PRAGMA user_version = ${v + 1}`);
-      db.exec('COMMIT');
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
-    }
-  }
-}
+export const databaseFile = () => process.env.DATABASE_PATH || path.resolve('data', 'hearts.db');
 
 function open(): DatabaseSync {
-  const file = process.env.DATABASE_PATH || path.resolve('data', 'hearts.db');
+  const file = databaseFile();
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  restoreIfAsked(file);
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
+  // Wipe what's deleted instead of leaving it in the file's empty space, where every backup would copy it.
+  db.exec('PRAGMA secure_delete = ON');
   return db;
 }
 
 // Keep a single connection across dev-server module reloads, but migrate on every load:
 // a reload can bring new migrations, and an up-to-date database is a single PRAGMA read.
-const g = globalThis as typeof globalThis & { __heartsDb?: DatabaseSync; __heartsStmts?: Map<string, StatementSync> };
-export const db: DatabaseSync = (g.__heartsDb ??= open());
-migrate(db);
+const g = globalThis as typeof globalThis & {
+  __heartsDb?: DatabaseSync;
+  __heartsStmts?: Map<string, StatementSync>;
+  __heartsPrune?: ReturnType<typeof setInterval>;
+};
+function ready(): DatabaseSync {
+  try {
+    const starting = !g.__heartsDb;
+    const db = (g.__heartsDb ??= open());
+    migrate(db, databaseFile(), MIGRATIONS);
+    if (starting) tidy(db);
+    return db;
+  } catch (err) {
+    console.error('The database couldn’t be opened or brought up to date. Nothing in it was changed.', err);
+    // Node remembers a module that failed to load, so staying up would mean answering 500 for good.
+    // Stopping shows the deploy as failed, and the next start tries again.
+    if (import.meta.env.PROD) process.exit(1);
+    throw err;
+  }
+}
+export const db: DatabaseSync = ready();
 const statements: Map<string, StatementSync> = (g.__heartsStmts ??= new Map());
+
+/** Old copies go on time, even if the server doesn't restart for months. */
+function pruneOldCopies() {
+  try {
+    pruneCopies(path.dirname(databaseFile()));
+  } catch (err) {
+    console.error('Failed to delete old database copies', err);
+  }
+}
+if (!g.__heartsPrune) {
+  pruneOldCopies();
+  g.__heartsPrune = setInterval(pruneOldCopies, 24 * 60 * 60 * 1000);
+  g.__heartsPrune.unref();
+}
 
 /** Cached prepared statement. */
 export function sql(text: string): StatementSync {
@@ -185,7 +208,8 @@ export function transaction<T>(fn: () => T): T {
     db.exec('COMMIT');
     return result;
   } catch (err) {
-    db.exec('ROLLBACK');
+    // A full disk makes SQLite roll back by itself, and a second go would hide the real error.
+    if (db.isTransaction) db.exec('ROLLBACK');
     throw err;
   }
 }

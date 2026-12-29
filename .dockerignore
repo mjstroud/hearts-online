@@ -3,5 +3,8 @@ dist
 data
 .astro
 .git
-.env
+.env*
+backups
 *.db*
+*.sqlite*
+*.gz

@@ -1,0 +1,93 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { gunzipSync } from 'node:zlib';
+import { describe, expect, it } from 'vitest';
+
+// A throwaway database, set before the server modules open it.
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-test-'));
+process.env.DATABASE_PATH = path.join(dir, 'test.db');
+process.env.ADMIN_USERNAMES = 'boss';
+const { createUser } = await import('./auth');
+const { sql } = await import('./db');
+const { createGame, createPlaytest } = await import('./games');
+const { subscribe } = await import('./hub');
+const { siteStatus } = await import('./site-status');
+const { normalizeSettings } = await import('../engine/rules');
+const { GET } = await import('../../pages/api/admin/status');
+const { POST } = await import('../../pages/api/admin/backup');
+
+const boss = (await createUser('boss', 'The Boss', 'boss-password'))!;
+const guest = (await createUser('guest', 'Guest Person', 'guest-password'))!;
+
+const askStatus = (user: unknown) => GET({ locals: { user } } as never) as Response;
+const askBackup = (user: unknown, body: unknown) => {
+  const request = new Request('http://localhost/api/admin/backup', { method: 'POST', body: JSON.stringify(body) });
+  return POST({ locals: { user }, request } as never) as Promise<Response>;
+};
+const tempCopies = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('hearts-backup-'));
+
+describe('right now', () => {
+  it('counts each person once, however many tabs they have open', () => {
+    expect(siteStatus()).toMatchObject({ people: 0, tables: 0, lastMoveAt: null, lastChatAt: null });
+    const waiting = createGame(guest.id, 'Waiting', normalizeSettings({}));
+    const playing = createPlaytest(boss.id, 'Playing', normalizeSettings({}), 4);
+    // A game that ended a minute ago still means people are about.
+    sql("UPDATE games SET updated_at = 1000 WHERE id = ?").run(waiting);
+    sql("UPDATE games SET updated_at = 2000, status = 'finished' WHERE id = ?").run(playing);
+    expect(siteStatus().lastMoveAt).toBe(2000);
+
+    const send = () => {};
+    const leave = [
+      subscribe(waiting, { userId: guest.id, send }),
+      subscribe(playing, { userId: boss.id, send }),
+      subscribe(playing, { userId: boss.id, send }),
+      subscribe(waiting, { userId: boss.id, send }),
+    ];
+    expect(siteStatus()).toMatchObject({ people: 2, tables: 2 });
+    leave.forEach((go) => go());
+    expect(siteStatus()).toMatchObject({ people: 0, tables: 0 });
+  });
+
+  it('is for site admins, and doesn’t say who is playing', async () => {
+    for (const user of [null, guest]) expect(askStatus(user).status).toBe(404);
+    const res = askStatus(boss);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    const text = await res.text();
+    for (const name of ['boss', 'Boss', 'guest', 'Guest', 'Waiting', 'Playing']) expect(text).not.toContain(name);
+  });
+});
+
+describe('downloading a backup', () => {
+  it('needs an admin and their password', async () => {
+    expect((await askBackup(guest, { password: 'guest-password' })).status).toBe(404);
+    for (const body of [null, {}, { password: 12 }, { password: 'wrong' }]) expect((await askBackup(boss, body)).status).toBe(403);
+    expect(siteStatus().lastDownloadAt).toBeNull();
+  });
+
+  it('sends the whole database, checked and zipped, and leaves no copy behind', async () => {
+    const before = tempCopies();
+    const res = await askBackup(boss, { password: 'boss-password' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    expect(res.headers.get('Content-Disposition')).toMatch(/^attachment; filename="shoot-the-sun-\d{8}T\d{6}Z\.db\.gz"$/);
+    expect(tempCopies()).toEqual(before);
+
+    const file = path.join(dir, 'opened.db');
+    fs.writeFileSync(file, gunzipSync(Buffer.from(await res.arrayBuffer())));
+    const copy = new DatabaseSync(file);
+    const count = 'SELECT COUNT(*) AS n FROM users';
+    expect(copy.prepare(count).get()).toEqual(sql(count).get());
+    expect(copy.prepare('PRAGMA user_version').get()).toEqual(sql('PRAGMA user_version').get());
+    copy.close();
+    expect(siteStatus().lastDownloadAt).toBeGreaterThan(Date.now() - 60_000);
+  });
+
+  it('stops after too many wrong passwords', async () => {
+    let status = 0;
+    for (let i = 0; i < 11; i++) status = (await askBackup(boss, { password: 'wrong' })).status;
+    expect(status).toBe(429);
+    expect((await askBackup(boss, { password: 'boss-password' })).status).toBe(429);
+  });
+});

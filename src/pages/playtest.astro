@@ -6,8 +6,10 @@ import { GAME_NAME_MAX, clipToLength } from '../lib/names';
 import { settingsFromForm } from '../lib/server/forms';
 import { createPlaytest } from '../lib/server/games';
 import { readForm } from '../lib/server/http';
+import { newTableProblem } from '../lib/server/limits';
 
 const user = Astro.locals.user!;
+let error = '';
 let settings = DEFAULT_SETTINGS;
 let players = 4;
 
@@ -16,8 +18,9 @@ if (Astro.request.method === 'POST') {
   settings = normalizeSettings(settingsFromForm(form));
   players = form.players === '5' ? 5 : 4;
   const name = clipToLength(form.name ?? '', GAME_NAME_MAX) || 'Playtest';
-  const id = createPlaytest(user.id, name, settings, players);
-  return Astro.redirect(`/games/${id}`, 303);
+  error = newTableProblem(user, 'playtest') ?? '';
+  if (!error) return Astro.redirect(`/games/${createPlaytest(user.id, name, settings, players)}`, 303);
+  Astro.response.status = 400;
 }
 ---
 
@@ -45,6 +48,7 @@ if (Astro.request.method === 'POST') {
     </div>
 
     <form method="post" class="panel panel-pad stack" style="--gap: 22px; margin-top: 18px">
+      {error && <p class="alert" role="alert">{error}</p>}
       <div class="row" style="--gap: 16px; align-items: flex-end">
         <label class="field" style="flex: 1; min-width: 200px">
           <span>Table name</span>

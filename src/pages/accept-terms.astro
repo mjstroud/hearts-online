@@ -3,7 +3,7 @@ import AuthCard from '../components/AuthCard.astro';
 import Layout from '../layouts/Layout.astro';
 import { TERMS_REQUIRED, acceptTerms } from '../lib/server/auth';
 import { readForm, safeNext } from '../lib/server/http';
-import { needsTerms } from '../lib/terms';
+import { MIN_AGE, needsTerms } from '../lib/terms';
 
 /**
  * Asked once of everyone who signed up before the terms existed (or before they last changed).
@@ -42,7 +42,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
       <label class="agree">
         <input type="checkbox" name="agreeTerms" required />
         <span>
-          I agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a> and the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>
+          I’m {MIN_AGE} or older, and I agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a> and the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>
         </span>
       </label>
       <button class="btn btn-primary btn-lg btn-block" type="submit">Agree and continue</button>

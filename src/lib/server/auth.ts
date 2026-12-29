@@ -5,7 +5,7 @@ import { displayNameError, normalizeDisplayName } from '../names';
 import { TERMS_VERSION } from '../terms';
 import { type Theme, checkTheme, parseTheme } from '../themes';
 import { now, sql, transaction } from './db';
-import { takeAttempt } from './rate-limit';
+import { clearAttempts, takeAttempt } from './rate-limit';
 
 const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, keylen: number, opts: object) => Promise<Buffer>;
 
@@ -105,6 +105,35 @@ export async function authenticate(username: string, password: string): Promise<
   return ok && row ? toUser(row) : null;
 }
 
+export const TOO_MANY_ATTEMPTS = 'Too many attempts. Please wait a few minutes and try again.';
+
+/**
+ * Sign-in, limits included. Wrong guesses count against the name from that one address, so a stranger
+ * can't lock someone out of their own account from elsewhere. The name also has a much higher limit of
+ * its own, to slow down guessing spread over many addresses.
+ */
+export async function signIn(username: string, password: string, ip: string): Promise<{ user: User } | { error: string }> {
+  // Only real-looking usernames get their own counters, so junk can't pile up in memory.
+  const name = USERNAME_RE.test(username) ? username.toLowerCase() : null;
+  const here = `login:user:${name}:ip:${ip}`;
+  const allowed = takeAttempt([
+    ...(name ? [{ key: here, limit: 10 }, { key: `login:user:${name}`, limit: 50 }] : []),
+    { key: `login:ip:${ip}`, limit: 40 },
+  ]);
+  if (!allowed) return { error: TOO_MANY_ATTEMPTS };
+  const user = name ? await authenticate(username, password) : null;
+  if (!user) return { error: 'That username and password don’t match.' };
+  clearAttempts(here);
+  return { user };
+}
+
+/** Ask someone who's already signed in for their password again. Returns why not, or null if it's right. */
+export async function confirmPassword(userId: number, password: string): Promise<string | null> {
+  if (!takeAttempt([{ key: `password:user:${userId}`, limit: 10 }])) return TOO_MANY_ATTEMPTS;
+  const row = sql('SELECT password_hash FROM users WHERE id = ?').get(userId) as { password_hash: string | null } | undefined;
+  return row?.password_hash && (await verifyPassword(password, row.password_hash)) ? null : 'That password isn’t right.';
+}
+
 export function getUser(id: number): User | null {
   const row = sql('SELECT * FROM users WHERE id = ?').get(id) as UserRow | undefined;
   return row ? toUser(row) : null;
@@ -134,7 +163,12 @@ export async function changePassword(userId: number, current: string, next: stri
   const row = sql('SELECT * FROM users WHERE id = ?').get(userId) as UserRow | undefined;
   if (!row?.password_hash || !(await verifyPassword(current, row.password_hash))) return 'Your current password is incorrect.';
   if (next.length < 8 || next.length > 200) return 'Passwords need at least 8 characters.';
-  sql('UPDATE users SET password_hash = ? WHERE id = ?').run(await hashPassword(next), userId);
+  const hash = await hashPassword(next);
+  transaction(() => {
+    sql('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, userId);
+    // A reset link that's still out there would undo this change.
+    sql('DELETE FROM password_resets WHERE user_id = ?').run(userId);
+  });
   return null;
 }
 
@@ -200,9 +234,21 @@ export interface SignupForm {
   agreedToTerms: boolean;
 }
 
+/** New accounts in a day: from one address (a whole house joining at once is fine), and on the whole site. */
+const NEW_ACCOUNTS_PER_IP = 10;
+const NEW_ACCOUNTS_A_DAY = 30;
+
+/**
+ * An admin's name, on a site that already has accounts, with nobody using it: whoever signed up with it
+ * would become an admin. A new database's first account may take it, or there'd never be an admin.
+ */
+const reservedForAdmin = (username: string) =>
+  adminNames().includes(username.toLowerCase()) && !!sql('SELECT 1 FROM users WHERE is_bot = 0').get();
+
 /**
  * Every sign-up check, in order: the fields, the terms box, the rate limit (only counted once the
- * form is otherwise fine), then the invite code. A new account records the terms version it agreed to.
+ * form is otherwise fine), the invite code, the username, then how many accounts are new today. A new
+ * account records the terms version it agreed to.
  */
 export async function signUp(form: SignupForm, ip: string): Promise<{ user: User } | { error: string }> {
   const fieldError = validateSignup(form.username, form.displayName, form.password);
@@ -213,8 +259,19 @@ export async function signUp(form: SignupForm, ip: string): Promise<{ user: User
     return { error: 'Too many sign-up attempts. Please wait a few minutes and try again.' };
   }
   if (!signupCodeValid(form.signupCode)) return { error: 'That family invite code isn’t right.' };
+  const taken = { error: 'That username is already taken.' };
+  if (reservedForAdmin(form.username) || sql('SELECT 1 FROM users WHERE username = ?').get(form.username)) return taken;
+  const { n } = sql('SELECT COUNT(*) AS n FROM users WHERE is_bot = 0 AND created_at > ?').get(now() - DAY) as { n: number };
+  // Counted in memory as well, before the slow password work, so a burst all at once can't slip past.
+  const allowed = takeAttempt([
+    { key: `signup:new:${ip}`, limit: NEW_ACCOUNTS_PER_IP, windowMs: DAY },
+    { key: 'signup:new', limit: NEW_ACCOUNTS_A_DAY, windowMs: DAY },
+  ]);
+  if (n >= NEW_ACCOUNTS_A_DAY || !allowed) {
+    return { error: 'That’s a lot of new accounts for one day. Please try again tomorrow.' };
+  }
   const user = await createUser(form.username, form.displayName, form.password, TERMS_VERSION);
-  return user ? { user } : { error: 'That username is already taken.' };
+  return user ? { user } : taken;
 }
 
 /** Record that someone agreed to the current Terms and Privacy Policy, and when. */
@@ -230,14 +287,16 @@ export function deleteOtherSessions(userId: number, keepToken: string | undefine
 // ---------------------------------------------------------------------------
 // Site admins and password reset links
 
-/** Accounts named in ADMIN_USERNAMES (comma-separated) can make password reset links for anyone. */
-export function isAdmin(user: User | null | undefined): boolean {
-  if (!user || user.isBot) return false;
-  const admins = (process.env.ADMIN_USERNAMES ?? '')
+/** The usernames in ADMIN_USERNAMES (comma-separated), in lower case. */
+const adminNames = () =>
+  (process.env.ADMIN_USERNAMES ?? '')
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
-  return admins.includes(user.username.toLowerCase());
+
+/** Accounts named in ADMIN_USERNAMES run the site: /admin, reset links for anyone, and backups. */
+export function isAdmin(user: User | null | undefined): boolean {
+  return !!user && !user.isBot && adminNames().includes(user.username.toLowerCase());
 }
 
 const RESET_HOURS = 24;

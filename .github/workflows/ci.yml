@@ -46,9 +46,34 @@ jobs:
     concurrency:
       group: fly-deploy
       cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read # to look up the last deploy that worked
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # to see what's changed since that deploy
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6, pinned: this step runs with a deploy token
+      # Without a snapshot, only a release that can't change the database goes ahead, so an urgent fix isn't
+      # stuck behind Fly having a bad day. It's compared with the last push that really deployed, not the last
+      # tag: tags are often made before the deploy they name has finished, or failed.
+      - name: Snapshot the volume first
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if bash scripts/snapshot-volume.sh hearts-table; then exit 0; fi
+          last=$(gh run list --workflow ci.yml --branch main --event push --status success --limit 1 --json headSha --jq '.[0].headSha // empty' || true)
+          # Every migration has a "// v11: …" comment. Fewer of them than last time is a revert, which can't migrate anything.
+          migrations() { git show "$1:src/lib/server/db.ts" | grep -c '^  // v[0-9]'; }
+          if [ -n "$last" ] && git diff --quiet "$last" HEAD -- src/lib/server/db.ts src/lib/server/backup.ts; then
+            echo "::warning::No snapshot was made. The database code hasn't changed since the last deploy, so this is deploying anyway."
+          elif [ -n "$last" ] && [ "$(migrations HEAD)" -lt "$(migrations "$last")" ]; then
+            echo "::warning::No snapshot was made. This takes a migration back out, so it can't change the database and is deploying anyway."
+          else
+            echo "::error::No snapshot was made, and this release may change the database, so it wasn't deployed. Run it again."
+            exit 1
+          fi
       - run: flyctl deploy --remote-only
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
@@ -72,4 +97,6 @@ jobs:
             echo "::warning::FLY_DEV_API_TOKEN isn't set yet, so the dev site wasn't deployed. See README → Dev site."
             exit 0
           fi
+          # The same first step as a release, so it's proven here every time. The dev site can do without one.
+          bash scripts/snapshot-volume.sh hearts-table-dev || echo "::warning::No snapshot was made of the dev site's volume."
           flyctl deploy --remote-only --config fly.dev.toml

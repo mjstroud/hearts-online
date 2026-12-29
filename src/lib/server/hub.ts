@@ -36,6 +36,20 @@ export function sendTo(gameId: string, userId: number, event: string, data: unkn
   }
 }
 
+/** How many people have a game open right now, and at how many tables. */
+export function whoIsHere(): { people: number; tables: number } {
+  const people = new Set<number>();
+  for (const subs of channels.values()) for (const s of subs) people.add(s.userId);
+  return { people: people.size, tables: channels.size };
+}
+
+/** How many live streams one person has open, across every game. */
+export function streamsOpen(userId: number): number {
+  let n = 0;
+  for (const subs of channels.values()) for (const s of subs) if (s.userId === userId) n += 1;
+  return n;
+}
+
 export function onlineUsers(gameId: string): Set<number> {
   return new Set(subscribers(gameId).map((s) => s.userId));
 }
