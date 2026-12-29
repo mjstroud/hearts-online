@@ -145,7 +145,7 @@ describe('terms and privacy', () => {
     process.env.SIGNUP_CODE = 'family';
     try {
       expect(await signUp(form({ username: 'nocode', signupCode: 'guess' }), 'ip:code')).toEqual({
-        error: 'That family invite code isn’t right.',
+        error: 'That invite code isn’t right.',
       });
       expect('user' in (await signUp(form({ username: 'hascode', signupCode: 'family' }), 'ip:code'))).toBe(true);
       for (let i = 0; i < 18; i++) await signUp(form({ username: `spam${i}`, signupCode: 'guess' }), 'ip:code');

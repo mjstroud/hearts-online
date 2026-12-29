@@ -44,7 +44,7 @@ const paused = signupsPaused();
 ---
 
 <Layout title="Create account">
-  <AuthCard title="Pull up a chair" subtitle={paused ? 'The table’s full for the moment.' : 'Create an account to join the family table.'}>
+  <AuthCard title="Pull up a chair" subtitle={paused ? 'The table’s full for the moment.' : 'There’s always room for one more.'}>
     {paused && <p class="alert" role="alert">{SIGNUPS_PAUSED}</p>}
     {
       !paused && (
@@ -82,7 +82,7 @@ const paused = signupsPaused();
           {
             needCode && (
               <label class="field">
-                <span>Family invite code</span>
+                <span>Invite code</span>
                 <input class="input" name="signupCode" required autocomplete="off" />
                 <small class="hint">Ask whoever runs this site for the code.</small>
               </label>

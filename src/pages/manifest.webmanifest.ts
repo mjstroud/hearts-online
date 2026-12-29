@@ -9,7 +9,7 @@ export const GET: APIRoute = () => {
     id: '/games',
     name,
     short_name: name,
-    description: 'Online Hearts with house rules, for family games that run all year.',
+    description: 'Your friendly neighborhood Hearts table, with house rules and games that run all year.',
     start_url: '/games',
     scope: '/',
     display: 'standalone',
