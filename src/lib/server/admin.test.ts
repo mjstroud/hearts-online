@@ -73,6 +73,7 @@ const changes = (session: string | null, id: number, gameId: string, hostId: num
   ['resetLink', () => admin.makeResetLink(session, id)],
   ['rename', () => admin.rename(session, id, 'Hacked')],
   ['removePhoto', () => admin.removePhoto(session, id)],
+  ['removeEmail', () => admin.removeEmail(session, id)],
   ['signOut', () => admin.signOutEverywhere(session, id)],
   ['disable', () => admin.disable(session, id)],
   ['enable', () => admin.enable(session, id)],
@@ -303,15 +304,17 @@ describe('the lookups every way in goes through', () => {
 });
 
 describe('one account at a time', () => {
-  const TABLES = ['users', 'sessions', 'password_resets', 'avatars', 'chat_messages'];
-  it.each(['delete', 'disable', 'enable', 'signOut', 'rename', 'removePhoto', 'giveAdmin', 'takeAdmin'])(
-    '%s leaves everybody else’s account, sign-ins, link, photo and chat as they were',
+  const TABLES = ['users', 'sessions', 'password_resets', 'email_codes', 'avatars', 'chat_messages'];
+  it.each(['delete', 'disable', 'enable', 'signOut', 'rename', 'removePhoto', 'removeEmail', 'giveAdmin', 'takeAdmin'])(
+    '%s leaves everybody else’s account, sign-ins, links, codes, photo and chat as they were',
     async (action) => {
       const { id, users } = await table();
       const [a, other] = [await boss(), await boss()];
       for (const u of users) {
         signedIn(u.id);
         createPasswordReset(u.id, other.id);
+        sql("UPDATE users SET email = ?, email_key = ?, email_at = 1 WHERE id = ?").run(`u${u.id}@example.com`, `u${u.id}@example.com`, u.id);
+        sql("INSERT INTO email_codes (id, purpose, typed, user_id, code_hash, created_at, expires_at) VALUES (?, 'signin', 'x', ?, 'x', 1, ?)").run(`code-${u.id}`, u.id, Date.now() + MINUTE);
         expect(saveAvatar(u.id, tinyJpeg())).toHaveProperty('id');
         sendChat(id, u.id, 'hello');
       }
@@ -338,6 +341,9 @@ describe('one account at a time', () => {
         terms_version: null,
         terms_accepted_at: null,
         theme: null,
+        email: null,
+        email_key: null,
+        email_at: null,
         is_admin: 0,
         disabled_at: null,
         deleted_at: expect.any(Number),
@@ -870,7 +876,7 @@ describe('what an admin sees', () => {
 
   it('is sent these things about an account, and nothing else', async () => {
     const p = await person();
-    expect(Object.keys(admin.getAccount(p.id)!).sort()).toEqual(['avatarId', 'createdAt', 'disabled', 'id', 'isAdmin', 'name', 'resetUntil', 'sessions', 'username']);
+    expect(Object.keys(admin.getAccount(p.id)!).sort()).toEqual(['avatarId', 'createdAt', 'disabled', 'email', 'id', 'isAdmin', 'name', 'resetUntil', 'sessions', 'username']);
   });
 });
 

@@ -22,7 +22,7 @@ if (Astro.request.method === 'POST') {
     const result = await redeemPasswordReset(token, form.password ?? '');
     if (typeof result === 'string') error = result;
     else {
-      const { token: session, expires } = createSession(result.id);
+      const { token: session, expires } = createSession(result.id, { code: true });
       setSessionCookie(Astro.cookies, session, expires, isSecure(Astro.request));
       return Astro.redirect('/games?notice=password-reset', 303);
     }

@@ -1,0 +1,173 @@
+---
+import AuthCard from '../../components/AuthCard.astro';
+import CodeForm from '../../components/CodeForm.astro';
+import Layout from '../../layouts/Layout.astro';
+import { codeFresh } from '../../lib/server/auth';
+import {
+  CODE_COOKIE,
+  LATER_COOKIE,
+  LATER_DAYS,
+  addAgain,
+  askToAdd,
+  confirmAddress,
+  emailOf,
+  removeAddress,
+  setCodeCookie,
+  waitingCode,
+} from '../../lib/server/email';
+import { isSecure, readForm } from '../../lib/server/http';
+import { emailOn } from '../../lib/server/mail';
+
+/** Add an email address to your account, change it, or take it off. Nobody has to have one. */
+const user = Astro.locals.user!;
+const { session } = Astro.locals;
+const token = Astro.cookies.get(CODE_COOKIE)?.value;
+const secure = isSecure(Astro.request);
+const current = emailOf(user.id);
+if (!emailOn() && !current) return Astro.redirect('/account');
+
+let error = '';
+let typed = '';
+let startOver = Astro.url.searchParams.has('change');
+if (Astro.request.method === 'POST') {
+  const form = await readForm(Astro.request);
+  if (form.intent === 'later') {
+    // Remembered on this device only. It's asked again in a month, on the games page and nowhere else.
+    Astro.cookies.set(LATER_COOKIE, '1', { path: '/', httpOnly: true, sameSite: 'lax', secure, maxAge: LATER_DAYS * 24 * 60 * 60 });
+    return Astro.redirect('/games', 303);
+  }
+  if (form.intent === 'verify') {
+    const result = confirmAddress(user, session, token, form.code ?? '');
+    if ('email' in result) {
+      Astro.cookies.delete(CODE_COOKIE, { path: '/' });
+      return Astro.redirect(`/account?email=${current ? 'changed' : 'saved'}`, 303);
+    }
+    error = result.error;
+    startOver = result.over;
+  } else if (form.intent === 'remove') {
+    error = (await removeAddress(user, session, form.password ?? '')) ?? '';
+    if (!error) return Astro.redirect('/account?email=removed', 303);
+    startOver = true;
+  } else {
+    const again = form.intent === 'again';
+    typed = form.email ?? '';
+    // The form had no password box when it was opened, just after a code or a reset link, and that has run out since.
+    const late = !again && form.password === undefined && !codeFresh(session);
+    const made = late
+      ? { error: 'It’s been over 10 minutes, so please type your password.' }
+      : again
+        ? await addAgain(user, token)
+        : await askToAdd(user, session, typed, form.password ?? '', token);
+    if (!('error' in made)) {
+      setCodeCookie(Astro.cookies, made, secure);
+      return Astro.redirect('/account/email', 303);
+    }
+    error = made.error;
+    startOver = !again;
+  }
+  Astro.response.status = 400;
+}
+Astro.response.headers.set('Cache-Control', 'no-store');
+const waiting = startOver ? null : waitingCode(token, 'add', user.id);
+const fresh = codeFresh(session);
+---
+
+<Layout title="Your email">
+  {
+    waiting ? (
+      <AuthCard title="Check your email">
+        <CodeForm typed={waiting.typed} error={error} button="Save this address">
+          <Fragment slot="help">Is the address right?</Fragment>
+          <a slot="other" class="btn btn-ghost btn-sm" href="/account/email?change">
+            Change the address
+          </a>
+        </CodeForm>
+        <p slot="below">
+          <a href="/games">Back to your games</a>
+        </p>
+      </AuthCard>
+    ) : (
+      <AuthCard
+        title={current ? 'Change your email' : 'Add your email'}
+        subtitle={current ? undefined : 'So you can always get back in, even if you forget your password.'}
+      >
+        <p class="muted who">
+          For <strong>{user.displayName}</strong> (@{user.username}).{' '}
+          {current ? (
+            <>
+              The address on your account is <strong>{current}</strong>.
+            </>
+          ) : (
+            'Nothing else about your account changes: your games, your scores, and signing in with your username and password.'
+          )}
+        </p>
+        {error && (
+          <p class="alert" role="alert">
+            {error}
+          </p>
+        )}
+        {emailOn() && (
+          <form method="post" action="/account/email" class="stack">
+            <input type="hidden" name="intent" value="add" />
+            <input type="text" name="username" value={user.username} autocomplete="username" hidden />
+            <label class="field">
+              <span>{current ? 'New email address' : 'Email address'}</span>
+              <input class="input" name="email" type="email" autocomplete="email" autocapitalize="none" maxlength="254" required value={typed} />
+              <small class="hint">Only site admins can see it. We’ll use it for codes and to tell you if your account is changed, nothing else.</small>
+            </label>
+            {!fresh && (
+              <label class="field">
+                <span>Your password</span>
+                <input class="input" name="password" type="password" autocomplete="current-password" required />
+                <small class="hint">So nobody else can do this on your phone. Forgotten it? Ask whoever runs the site for a reset link.</small>
+              </label>
+            )}
+            <button class="btn btn-primary btn-lg btn-block" type="submit">
+              Email me a code
+            </button>
+          </form>
+        )}
+        {current && (
+          <details class="remove">
+            <summary>Take my address off</summary>
+            <form method="post" action="/account/email" class="stack" style="--gap: 12px">
+              <input type="hidden" name="intent" value="remove" />
+              <input type="text" name="username" value={user.username} autocomplete="username" hidden />
+              <p class="muted">You’ll sign in with your username, @{user.username}, and your password. If you forget it, only a site admin can help. Your other
+                devices will be signed out.</p>
+              <label class="field">
+                <span>Your password</span>
+                <input class="input" name="password" type="password" autocomplete="current-password" required />
+              </label>
+              <button class="btn btn-block" type="submit">
+                Take it off
+              </button>
+            </form>
+          </details>
+        )}
+        <p slot="below">
+          <a href={current ? '/account' : '/games'}>{current ? 'Back to your account' : 'Back to your games'}</a>
+        </p>
+      </AuthCard>
+    )
+  }
+</Layout>
+
+<style>
+  .who {
+    overflow-wrap: anywhere;
+  }
+
+  .remove {
+    font-size: 14px;
+  }
+
+  .remove summary {
+    cursor: pointer;
+    color: var(--muted);
+  }
+
+  .remove form {
+    margin-top: 12px;
+  }
+</style>

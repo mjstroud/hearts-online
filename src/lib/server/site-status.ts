@@ -8,6 +8,7 @@ import { getUser, isAdmin, sessionLive, signupsPaused } from './auth';
 import { copyDatabase, listCopies, stamp } from './backup';
 import { databaseFile, db, now, sql } from './db';
 import { whoIsHere } from './hub';
+import { MAIL_A_DAY, type MailKind, emailOn, mailToday } from './mail';
 
 /** For site admins: how the site is doing right now, and a copy of the whole database to keep. */
 
@@ -34,8 +35,11 @@ export interface SiteStatus {
   lastDownloadAt: number | null;
   /** New accounts are paused (admin.ts). */
   signupsPaused: boolean;
+  /** Email handed over in the last 24 hours and the most there can be, or null when the site can't send any. `failed`: tried and refused. */
+  email: { sent: number; limit: number; failed: number } | null;
 }
 
+const kinds = Object.keys(MAIL_A_DAY) as MailKind[];
 export function siteStatus(): SiteStatus {
   const file = databaseFile();
   const size = (f: string) => fs.statSync(f, { throwIfNoEntry: false })?.size ?? 0;
@@ -59,6 +63,13 @@ export function siteStatus(): SiteStatus {
     lastCopyAt: listCopies(path.dirname(file)).find((c) => c.kind === 'pre')?.at ?? null,
     lastDownloadAt: downloaded || null,
     signupsPaused: signupsPaused(),
+    email: emailOn()
+      ? {
+          sent: kinds.reduce((n, kind) => n + mailToday(kind), 0),
+          limit: kinds.reduce((n, kind) => n + MAIL_A_DAY[kind], 0),
+          failed: (sql("SELECT COUNT(*) AS n FROM email_log WHERE at > ? AND error IS NOT NULL AND error != 'sending'").get(now() - 24 * 60 * 60 * 1000) as { n: number }).n,
+        }
+      : null,
   };
 }
 

@@ -1,0 +1,108 @@
+---
+import AuthCard from '../../components/AuthCard.astro';
+import CodeForm from '../../components/CodeForm.astro';
+import Layout from '../../layouts/Layout.astro';
+import { createSession, setSessionCookie } from '../../lib/server/auth';
+import { CODE_COOKIE, TOO_SOON, askToSignIn, setCodeCookie, signInWithCode, waitingCode } from '../../lib/server/email';
+import { clientIp, isSecure, readForm, safeNext } from '../../lib/server/http';
+import { emailOn } from '../../lib/server/mail';
+
+/** Sign in with a code sent by email. Also the way back in for someone who's forgotten their password. */
+let next = safeNext(Astro.url.searchParams.get('next'));
+if (Astro.locals.user) return Astro.redirect(next);
+if (!emailOn()) return Astro.redirect('/login');
+
+const token = Astro.cookies.get(CODE_COOKIE)?.value;
+let error = '';
+let typed = '';
+/** They said the address was wrong, or their code has run out: ask for one again. */
+let startOver = Astro.url.searchParams.has('change');
+const withNext = (path: string) => `${path}${next === '/games' ? '' : `${path.includes('?') ? '&' : '?'}next=${encodeURIComponent(next)}`}`;
+
+if (Astro.request.method === 'POST') {
+  const form = await readForm(Astro.request);
+  next = safeNext(form.next ?? next);
+  let addr = 'unknown';
+  try {
+    addr = Astro.clientAddress;
+  } catch {}
+  const ip = clientIp(Astro.request, addr);
+  if (form.intent === 'verify') {
+    const result = signInWithCode(token, form.code ?? '', ip);
+    if ('user' in result) {
+      const { token: session, expires } = createSession(result.user.id, { code: true });
+      setSessionCookie(Astro.cookies, session, expires, isSecure(Astro.request));
+      Astro.cookies.delete(CODE_COOKIE, { path: '/' });
+      return Astro.redirect(next === '/games' ? '/games?notice=code' : next, 303);
+    }
+    error = result.error;
+    startOver = result.over;
+  } else {
+    // A new code, for what's typed on this page or the sign-in page, or for the same as last time.
+    const waiting = form.intent === 'again' ? waitingCode(token, 'signin') : null;
+    typed = waiting?.typed ?? form.username ?? '';
+    const made =
+      form.intent === 'again' && !waiting
+        ? { error: 'That code has run out. Ask for a new one.' }
+        : waiting?.tooSoon
+          ? { error: TOO_SOON }
+          : askToSignIn(typed, ip, token);
+    if (!('error' in made)) {
+      setCodeCookie(Astro.cookies, made, isSecure(Astro.request));
+      return Astro.redirect(withNext('/login/code'), 303);
+    }
+    error = made.error;
+    startOver = !waiting;
+  }
+  Astro.response.status = 400;
+}
+Astro.response.headers.set('Cache-Control', 'no-store');
+const waiting = startOver ? null : waitingCode(token, 'signin');
+---
+
+<Layout title="Sign in with a code">
+  {
+    waiting ? (
+      <AuthCard title="Check your email">
+        <CodeForm typed={waiting.typed} next={next} error={error} button="Sign in">
+          <Fragment slot="sent">
+            If <strong>{waiting.typed}</strong> has an account with an email address, we’ve just sent it a code.
+          </Fragment>
+          <Fragment slot="help">
+            If you’ve never added an email to your account, no code will come: sign in with your username and password, or ask
+            whoever runs the site for a reset link.
+          </Fragment>
+          <a slot="other" class="btn btn-ghost btn-sm" href={withNext('/login/code?change')}>
+            Change the address
+          </a>
+        </CodeForm>
+        <p slot="below">
+          <a href={withNext('/login?password')}>Use your password instead</a>
+        </p>
+      </AuthCard>
+    ) : (
+      <AuthCard title="Sign in with a code" subtitle="We’ll email you six digits to type here. It works if you’ve forgotten your password, too.">
+        <form method="post" action="/login/code" class="stack">
+          <input type="hidden" name="intent" value="send" />
+          <input type="hidden" name="next" value={next} />
+          {error && (
+            <p class="alert" role="alert">
+              {error}
+            </p>
+          )}
+          <label class="field">
+            <span>The email on your account</span>
+            <input class="input" name="username" type="text" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required value={typed} autofocus />
+            <small class="hint">Your username works too, if you’ve added an email.</small>
+          </label>
+          <button class="btn btn-primary btn-lg btn-block" type="submit">
+            Email me a code
+          </button>
+        </form>
+        <p slot="below">
+          <a href={withNext('/login?password')}>Use your password instead</a>
+        </p>
+      </AuthCard>
+    )
+  }
+</Layout>

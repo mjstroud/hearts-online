@@ -3,6 +3,7 @@ import {
   OFF_MARK,
   PROOF_MINUTES,
   type User,
+  cancelWaysIn,
   createPasswordReset,
   endSessions,
   findCat,
@@ -14,7 +15,9 @@ import {
 } from './auth';
 import { removeAvatar, saveAvatar } from './avatars';
 import { db, now, sql, transaction } from './db';
+import { clearAddress, emailOf } from './email';
 import { GameError, dropPremoves, moveHost, publish, publishPlayerChange } from './games';
+import { sendNotice } from './mail';
 
 /**
  * What a site admin can do to accounts and games. Every change goes through act(), which checks who's
@@ -51,7 +54,8 @@ export type AdminActionName =
   | 'pauseSignups'
   | 'openSignups'
   | 'catPhoto'
-  | 'backup';
+  | 'backup'
+  | 'removeEmail';
 
 /** Not for a person's account: one that doesn't exist, a cat's, or one that's been deleted. */
 const NO_ACCOUNT = 'That account doesn’t exist.';
@@ -150,12 +154,27 @@ export function removePhoto(session: string | null, userId: number): void {
   publishPlayerChange(userId);
 }
 
+/**
+ * Take someone's email address off their account: it was the wrong one, or somebody else needs it. They sign in
+ * with their username and password again, and can add another. An admin can't set one: only its code can.
+ */
+export function removeEmail(session: string | null, userId: number): void {
+  const old = act(session, 'removeEmail', { userId }, () => {
+    const p = person(userId);
+    const old = emailOf(p.id);
+    if (!old) throw new AdminError(`${p.display_name} hasn’t added an email address.`);
+    clearAddress(p.id);
+    return old;
+  });
+  sendNotice(old, userId, 'removed');
+}
+
 /** End every sign-in and cancel any reset link. On your own account, the device you're using stays signed in. */
 export function signOutEverywhere(session: string | null, userId: number): void {
   const keep = act(session, 'signOut', { userId }, (admin) => {
     const p = person(userId);
     const keep = p.id === admin.id ? (session ?? '') : '';
-    sql('DELETE FROM password_resets WHERE user_id = ?').run(p.id);
+    cancelWaysIn(p.id);
     sql('DELETE FROM sessions WHERE user_id = ? AND id != ?').run(p.id, keep);
     return keep;
   });
@@ -169,7 +188,7 @@ export function disable(session: string | null, userId: number): void {
     notAdmin(p, 'switched off');
     if (p.disabled_at !== null) throw new AdminError('This account is already switched off.');
     sql('UPDATE users SET disabled_at = ?, password_hash = ? || password_hash WHERE id = ?').run(now(), OFF_MARK, p.id);
-    sql('DELETE FROM password_resets WHERE user_id = ?').run(p.id);
+    cancelWaysIn(p.id);
     sql('DELETE FROM sessions WHERE user_id = ?').run(p.id);
   });
   dropPremoves(userId);
@@ -212,11 +231,15 @@ export function deleteAccount(session: string | null, userId: number, confirm: s
     const p = person(userId);
     notAdmin(p, 'deleted');
     if (confirm.trim().toLowerCase() !== p.username.toLowerCase()) throw new AdminError(`Type ${p.username} to confirm.`);
-    for (const table of ['sessions', 'password_resets', 'avatars', 'chat_messages']) sql(`DELETE FROM ${table} WHERE user_id = ?`).run(p.id);
+    for (const table of ['sessions', 'password_resets', 'email_codes', 'avatars', 'chat_messages']) {
+      sql(`DELETE FROM ${table} WHERE user_id = ?`).run(p.id);
+    }
+    // Still counted towards the day's email, but for nobody.
+    sql('UPDATE email_log SET user_id = NULL WHERE user_id = ?').run(p.id);
     // The ':' keeps the new username out of reach of sign-up and sign-in. The old one is free again.
     sql(
       `UPDATE users SET username = 'deleted:' || id, display_name = 'Former player', password_hash = NULL, avatar_id = NULL, created_at = 0,
-         theme = NULL, terms_version = NULL, terms_accepted_at = NULL, disabled_at = NULL, deleted_at = ? WHERE id = ?`,
+         email = NULL, email_key = NULL, email_at = NULL, theme = NULL, terms_version = NULL, terms_accepted_at = NULL, disabled_at = NULL, deleted_at = ? WHERE id = ?`,
     ).run(now(), p.id);
   });
   dropPremoves(userId);
@@ -284,6 +307,8 @@ export interface AccountSummary {
   id: number;
   username: string;
   name: string;
+  /** Null until they've added one. */
+  email: string | null;
   avatarId: string | null;
   createdAt: number;
   /** Signed-in devices right now. */
@@ -294,16 +319,17 @@ export interface AccountSummary {
   disabled: boolean;
 }
 
-const ACCOUNTS = `SELECT u.id, u.username, u.display_name, u.created_at, u.avatar_id, u.is_admin, u.disabled_at,
+const ACCOUNTS = `SELECT u.id, u.username, u.display_name, u.email, u.created_at, u.avatar_id, u.is_admin, u.disabled_at,
     (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS sessions,
     (SELECT MAX(r.expires_at) FROM password_resets r WHERE r.user_id = u.id AND r.expires_at > ?) AS reset_until
   FROM users u WHERE u.is_bot = 0 AND u.deleted_at IS NULL`;
-type AccountRow = PersonRow & { sessions: number; reset_until: number | null };
+type AccountRow = PersonRow & { email: string | null; sessions: number; reset_until: number | null };
 
 const toSummary = (r: AccountRow): AccountSummary => ({
   id: r.id,
   username: r.username,
   name: r.display_name,
+  email: r.email,
   avatarId: r.avatar_id,
   createdAt: r.created_at,
   sessions: r.sessions,
@@ -315,15 +341,15 @@ const toSummary = (r: AccountRow): AccountSummary => ({
 /** The most accounts one list shows. Search finds the rest. */
 export const ACCOUNTS_SHOWN = 100;
 
-/** Accounts, newest first, whose name or username contains `search`. */
-export function listAccounts(search = ''): { accounts: AccountSummary[]; total: number } {
+/** Accounts, newest first, whose name, username or email contains `search`, and how many there are with and without an email. */
+export function listAccounts(search = ''): { accounts: AccountSummary[]; total: number; withEmail: number } {
   const t = now();
   // instr, not LIKE: a % or _ in the search is just that character.
   const text = search.trim().toLowerCase().slice(0, 64);
-  const match = ` AND (? = '' OR instr(lower(u.username), ?) OR instr(lower(u.display_name), ?))`;
-  const rows = sql(`${ACCOUNTS}${match} ORDER BY u.created_at DESC, u.id DESC LIMIT ?`).all(t, t, text, text, text, ACCOUNTS_SHOWN);
-  const { n } = sql('SELECT COUNT(*) AS n FROM users WHERE is_bot = 0 AND deleted_at IS NULL').get() as { n: number };
-  return { accounts: (rows as unknown as AccountRow[]).map(toSummary), total: n };
+  const match = ` AND (? = '' OR instr(lower(u.username), ?) OR instr(lower(u.display_name), ?) OR instr(u.email_key, ?))`;
+  const rows = sql(`${ACCOUNTS}${match} ORDER BY u.created_at DESC, u.id DESC LIMIT ?`).all(t, t, text, text, text, text, ACCOUNTS_SHOWN);
+  const { n, e } = sql('SELECT COUNT(*) AS n, COUNT(email) AS e FROM users WHERE is_bot = 0 AND deleted_at IS NULL').get() as { n: number; e: number };
+  return { accounts: (rows as unknown as AccountRow[]).map(toSummary), total: n, withEmail: e };
 }
 
 export function getAccount(id: number): AccountSummary | null {
@@ -452,6 +478,9 @@ export function changeAccount(session: string | null, userId: number, input: Rec
     case 'signOut':
       signOutEverywhere(session, userId);
       return { done: 'Signed out everywhere. Any reset link is cancelled too.' };
+    case 'removeEmail':
+      removeEmail(session, userId);
+      return { done: 'Email address removed. Any reset link is cancelled too.' };
     case 'disable':
       disable(session, userId);
       return { done: 'Account switched off.' };

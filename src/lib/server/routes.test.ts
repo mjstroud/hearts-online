@@ -27,11 +27,17 @@ type Method = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'DELETE';
 /**
  * admin: site admins only, and a change needs the password lately. backup: needs it in the request itself.
  * unlock: for an admin whose password isn't recent. member: people seated at the game. self: anyone signed in,
- * about themselves.
+ * about themselves. anyone: signed out too, because it's how you sign in.
  */
-type Who = 'admin' | 'backup' | 'unlock' | 'member' | 'self';
+type Who = 'admin' | 'backup' | 'unlock' | 'member' | 'self' | 'anyone';
 const ROUTES: Record<string, Partial<Record<Method, { who: Who; body?: unknown }>>> = {
   'account/avatar.ts': { POST: { who: 'self' }, DELETE: { who: 'self' } },
+  'account/email.ts': {
+    GET: { who: 'self' },
+    POST: { who: 'self', body: { email: 'intruder@example.com', password: 'wrong' } },
+    PUT: { who: 'self', body: { code: '123456' } },
+    DELETE: { who: 'self', body: { password: 'wrong' } },
+  },
   'account/theme.ts': { GET: { who: 'self' }, PUT: { who: 'self', body: { colors: {} } }, DELETE: { who: 'self' } },
   'admin/accounts/index.ts': { GET: { who: 'admin' } },
   'admin/actions.ts': { GET: { who: 'admin' } },
@@ -43,6 +49,8 @@ const ROUTES: Record<string, Partial<Record<Method, { who: Who; body?: unknown }
   'admin/signups.ts': { POST: { who: 'admin', body: { paused: true } } },
   'admin/status.ts': { GET: { who: 'admin' } },
   'admin/unlock.ts': { POST: { who: 'unlock', body: { password: 'wrong' } }, DELETE: { who: 'self' } },
+  'auth/code.ts': { POST: { who: 'anyone', body: { email: 'nobody@example.com' } } },
+  'auth/verify.ts': { POST: { who: 'anyone', body: { code: '123456' } } },
   'games/[id]/action.ts': { POST: { who: 'member', body: { type: 'shuffleSeats' } } },
   'games/[id]/chat.ts': { GET: { who: 'member' }, POST: { who: 'member', body: { text: 'hello' } } },
   'games/[id]/events.ts': { GET: { who: 'member' }, HEAD: { who: 'self' } },
@@ -80,6 +88,7 @@ async function ask(file: string, method: Method, as: string | null, opts: { body
     request,
     url,
     params,
+    clientAddress: '192.0.2.1',
     locals: {},
     cookies: { get: (name: string) => jar.get(name), set: () => {}, delete: (name: string) => jar.delete(name) },
     redirect: (to: string, status = 302) => new Response(null, { status, headers: { Location: to } }),
@@ -93,7 +102,7 @@ async function ask(file: string, method: Method, as: string | null, opts: { body
 }
 const world = () =>
   JSON.stringify(
-    ['users', 'games', 'game_players', 'removed_players', 'chat_messages', 'password_resets', 'site_settings', 'admin_actions', 'avatars'].map((t) =>
+    ['users', 'games', 'game_players', 'removed_players', 'chat_messages', 'password_resets', 'email_codes', 'email_log', 'site_settings', 'admin_actions', 'avatars'].map((t) =>
       sql(`SELECT * FROM ${t}`).all(),
     ),
   );
@@ -131,7 +140,7 @@ describe('every API route', () => {
     (Object.entries(methods) as [Method, { who: Who; body?: unknown }][]).map(([method, rule]) => ({ file, method, ...rule })),
   );
 
-  it.each(each)('$method $file turns away anyone signed out, switched off or deleted', async ({ file, method, body }) => {
+  it.each(each.filter((r) => r.who !== 'anyone'))('$method $file turns away anyone signed out, switched off or deleted', async ({ file, method, body }) => {
     const before = world();
     for (const as of [null, 'made-up-cookie', 'off', 'gone']) {
       const res = await ask(file, method, as, { body });
@@ -141,7 +150,7 @@ describe('every API route', () => {
     expect(world()).toBe(before);
   });
 
-  it.each(each.filter((r) => r.who !== 'self'))('$method $file turns away people it isn’t for', async ({ file, method, who, body }) => {
+  it.each(each.filter((r) => r.who !== 'self' && r.who !== 'anyone'))('$method $file turns away people it isn’t for', async ({ file, method, who, body }) => {
     const before = world();
     const outsiders = who === 'member' ? ['stranger', 'boss, unlocked'] : ['stranger', 'guest', 'host'];
     for (const as of outsiders) {
@@ -185,6 +194,25 @@ describe('every API route', () => {
       expect(res.text).toBe('Cross-site request blocked.');
     }
     expect(world()).toBe(before);
+  });
+});
+
+describe('the two calls that work signed out', () => {
+  it('are the only ones, by their whole address, and give nothing away', async () => {
+    const signedOut = Object.keys(ROUTES).filter((file) => ROUTES[file].POST?.who === 'anyone');
+    expect(signedOut).toEqual(['auth/code.ts', 'auth/verify.ts']);
+    for (const where of ['/api/auth', '/api/auth/', '/api/auth/code/', '/api/auth/code/x', '/api/auth/CODE', '/api/authx', '/api/auth/codes']) {
+      const url = new URL(`http://localhost${where}`);
+      const request = new Request(url, { method: 'POST', headers: { host: 'localhost', origin: 'http://localhost' } });
+      const res = await onRequest({ request, url, params: {}, locals: {}, cookies: { get: () => undefined, delete: () => {} } } as unknown as APIContext, async () => new Response('let in'));
+      expect(res.status, where).toBe(401);
+    }
+    const res = await ask('auth/code.ts', 'POST', null, { body: { email: 'nobody@example.com' } });
+    expect([res.status, res.text, res.headers.get('cache-control')]).toEqual([200, '{"sent":true}', 'no-store']);
+    expect((await ask('auth/verify.ts', 'POST', null, { body: { code: '123456' } })).status).toBe(400);
+    for (const body of ['', '[]', '{"email":1}', '{"email":["a@example.com"]}', '{"email":{"a":1}}', '{"code":123456}']) {
+      for (const file of signedOut) expect((await ask(file, 'POST', null, { body })).status, body).toBe(400);
+    }
   });
 });
 

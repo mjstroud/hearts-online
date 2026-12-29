@@ -575,6 +575,8 @@ select.input {
   border: 1px solid rgb(240 71 91 / 0.35);
   background: rgb(240 71 91 / 0.1);
   color: var(--alert-ink);
+  /* It may hold a name or an address, which can be one long word. */
+  overflow-wrap: anywhere;
 }
 
 .alert.ok {

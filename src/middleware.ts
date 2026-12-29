@@ -8,6 +8,8 @@ import { ACCEPT_TERMS_PATH, isPageLoad, needsTerms, termsGatedPath } from './lib
 const g = globalThis as typeof globalThis & { __heartsBooted?: boolean };
 
 const PROTECTED = ['/games', '/stats', '/join', '/account', '/playtest', '/admin', '/api/', '/avatars/'];
+/** The only API calls that work signed out, by their whole path: they're how you sign in with a code. */
+const SIGNED_OUT_API = new Set(['/api/auth/code', '/api/auth/verify']);
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 function sameOrigin(request: Request): boolean {
@@ -71,7 +73,7 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   }
 
   const path = ctx.url.pathname;
-  if (!ctx.locals.user && PROTECTED.some((p) => path === p || path.startsWith(p.endsWith('/') ? p : `${p}/`))) {
+  if (!ctx.locals.user && !SIGNED_OUT_API.has(path) && PROTECTED.some((p) => path === p || path.startsWith(p.endsWith('/') ? p : `${p}/`))) {
     if (path.startsWith('/api/')) {
       return Response.json({ error: 'Please sign in.' }, { status: 401 });
     }

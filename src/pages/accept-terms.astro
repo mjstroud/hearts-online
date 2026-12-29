@@ -6,7 +6,7 @@ import { readForm, safeNext } from '../lib/server/http';
 import { MIN_AGE, needsTerms } from '../lib/terms';
 
 /**
- * Asked once of everyone who signed up before the terms existed (or before they last changed).
+ * Asked once of everyone who agreed to an older version, or never has.
  * The middleware sends people here from any page load; game actions and live updates never are.
  */
 const user = Astro.locals.user;
@@ -31,10 +31,12 @@ Astro.response.headers.set('Cache-Control', 'no-store');
 ---
 
 <Layout title="Terms and privacy">
-  <AuthCard title="One quick thing" subtitle="The site now has Terms and a Privacy Policy. Here’s the short version.">
+  <AuthCard title="One quick thing" subtitle="Our Privacy Policy has changed. Here’s the short version.">
     <ul class="summary">
+      <li><strong>New:</strong> you can add your email, so a forgotten password can’t lock you out. It’s up to you, and only site admins can see it.</li>
+      <li>A company called Resend delivers those emails for us, so it sees the address and the message.</li>
+      <li>Your account, games and scores stay just as they are. Still no ads, no analytics, and nothing sold.</li>
       <li>It’s a free hobby site, provided as-is. Play nice, and never for real money.</li>
-      <li>We keep only what the game needs, like your account and your games. No ads, no analytics, nothing sold.</li>
     </ul>
     <form method="post" class="stack">
       <input type="hidden" name="next" value={next} />
@@ -47,9 +49,13 @@ Astro.response.headers.set('Cache-Control', 'no-store');
       </label>
       <button class="btn btn-primary btn-lg btn-block" type="submit">Agree and continue</button>
     </form>
-    <form slot="below" method="post" action="/logout" class="leave">
-      Not now? <button type="submit">Sign out</button>
-    </form>
+    <details slot="below" class="leave">
+      <summary>I don’t agree</summary>
+      <form method="post" action="/logout">
+        <p>Then you’ll be signed out. Your account stays as it is, but you’ll need your username (@{user.username}) and password to come back.</p>
+        <button class="btn btn-sm" type="submit">Sign out</button>
+      </form>
+    </details>
   </AuthCard>
 </Layout>
 
@@ -83,22 +89,13 @@ Astro.response.headers.set('Cache-Control', 'no-store');
     cursor: pointer;
   }
 
-  /* Sign out is a POST, so it's a button dressed as a link. */
-  .leave button {
-    all: unset;
-    text-decoration: underline;
-    text-decoration-color: rgb(var(--hi) / 0.25);
-    text-underline-offset: 3px;
+  /* A second step, so nobody signs themselves out by accident with a username they've forgotten. */
+  .leave summary {
     cursor: pointer;
   }
 
-  .leave button:hover {
-    text-decoration-color: currentColor;
-  }
-
-  .leave button:focus-visible {
-    outline: 2px solid var(--gold);
-    outline-offset: 2px;
-    border-radius: 6px;
+  .leave p {
+    margin: 10px 0;
+    overflow-wrap: anywhere;
   }
 </style>
