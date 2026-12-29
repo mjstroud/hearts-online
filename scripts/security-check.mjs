@@ -490,9 +490,11 @@ try {
     ok('a host’s name is text on another player’s page', hosted.text.includes('hosts it') && !planted(hosted.text).length, planted(hosted.text));
     ok('and then has no say in it', (await move(ann, annId)).status === 403 && (await ask(`/games/${gameId}/settings`, { as: ann })).status === 302);
     ok('an admin can move it back', (await ask(`/api/admin/games/${gameId}/host`, { as: desk, json: { userId: annId } })).status === 200 && game() === annId);
+    // An admin's own name can be anything too.
+    await ask('/account', { as: desk, form: { intent: 'profile', displayName: XSS[0] } });
     const record = await ask('/admin', { as: desk });
     ok('the record says which game', record.text.replace(/\s+/g, ' ').includes('made a new host:') && JSON.parse((await ask('/api/admin/actions', { as: desk })).text).actions[0].game.id === gameId);
-    ok('and writes its name as text', record.text.includes('in “') && !planted(record.text).length, planted(record.text));
+    ok('and writes the game’s name, and the admin’s, as text', record.text.includes('in “') && !record.text.includes('(Owner)') && !planted(record.text).length, planted(record.text));
   }
 
   // --- The role itself ------------------------------------------------------------------------------------------------
