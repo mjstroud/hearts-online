@@ -323,7 +323,7 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
                     {named(r.admin)} {DID[r.action] ?? r.action}{' '}
                     {r.person &&
                       (r.person.username !== null && !r.person.isBot ? <a href={`/admin/accounts/${r.person.id}`}>{named(r.person)}</a> : named(r.person))}
-                    {r.game && (r.game.name === null ? 'in a game since deleted' : `in “${r.game.name}”`)}
+                    {r.game && (r.game.name === null ? ' in a game since deleted' : ` in “${r.game.name}”`)}
                   </span>
                 </li>
               ))}
