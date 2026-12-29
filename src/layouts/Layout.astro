@@ -18,7 +18,7 @@ interface Props {
   full?: boolean;
 }
 
-const { title, description = 'Online Hearts with house rules, for family games that run all year.', full = false } = Astro.props;
+const { title, description = 'Your friendly neighborhood Hearts table, with house rules and games that run all year.', full = false } = Astro.props;
 const user = Astro.locals.user;
 const path = Astro.url.pathname;
 // The dev site wears a DEV badge and a "Dev ·" tab title, so nobody plays the season game there by mistake.

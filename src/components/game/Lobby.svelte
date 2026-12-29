@@ -79,7 +79,7 @@
         <div class="tent-slot">{#if Tent}<Tent name={view.name} code={view.joinCode} />{/if}</div>
       {/if}
       <div class="stack" style="--gap: 4px">
-        <h2 class="panel-title">Invite the family</h2>
+        <h2 class="panel-title">Invite family and friends</h2>
         <p class="muted">Share the code or link. Anyone with an account can use it to take a seat.</p>
       </div>
       <button class="code" onclick={() => copy('code')} title="Copy join code">
