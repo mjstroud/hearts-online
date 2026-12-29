@@ -1,9 +1,8 @@
 ---
 import AuthCard from '../components/AuthCard.astro';
 import Layout from '../layouts/Layout.astro';
-import { USERNAME_RE, authenticate, createSession, setSessionCookie } from '../lib/server/auth';
+import { createSession, setSessionCookie, signIn } from '../lib/server/auth';
 import { clientIp, isSecure, readForm, safeNext } from '../lib/server/http';
-import { clearAttempts, takeAttempt } from '../lib/server/rate-limit';
 
 const next = safeNext(Astro.url.searchParams.get('next'));
 if (Astro.locals.user) return Astro.redirect(next);
@@ -17,25 +16,13 @@ if (Astro.request.method === 'POST') {
   try {
     addr = Astro.clientAddress;
   } catch {}
-  // Only real-looking usernames get their own rate-limit counter, so junk can't pile up in memory.
-  const validName = USERNAME_RE.test(username);
-  const userKey = validName ? `login:user:${username.toLowerCase()}` : null;
-  const allowed = takeAttempt([
-    ...(userKey ? [{ key: userKey, limit: 10 }] : []),
-    { key: `login:ip:${clientIp(Astro.request, addr)}`, limit: 40 },
-  ]);
-  if (!allowed) {
-    error = 'Too many attempts. Please wait a few minutes and try again.';
-  } else {
-    const user = validName ? await authenticate(username, form.password ?? '') : null;
-    if (user && userKey) {
-      clearAttempts(userKey);
-      const { token, expires } = createSession(user.id);
-      setSessionCookie(Astro.cookies, token, expires, isSecure(Astro.request));
-      return Astro.redirect(safeNext(form.next), 303);
-    }
-    error = 'That username and password don’t match.';
+  const result = await signIn(username, form.password ?? '', clientIp(Astro.request, addr));
+  if ('user' in result) {
+    const { token, expires } = createSession(result.user.id);
+    setSessionCookie(Astro.cookies, token, expires, isSecure(Astro.request));
+    return Astro.redirect(safeNext(form.next), 303);
   }
+  error = result.error;
   Astro.response.status = 400;
 }
 ---

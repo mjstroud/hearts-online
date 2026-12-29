@@ -14,8 +14,8 @@ pnpm-debug.log*
 
 
 # environment variables
-.env
-.env.production
+.env*
+!.env.example
 
 # macOS-specific files
 .DS_Store
@@ -23,11 +23,14 @@ pnpm-debug.log*
 # jetbrains setting folder
 .idea/
 
-# local database
+# local database, and backups: they hold everyone's accounts, and this repo is public
 data/
+backups/
 *.db
-*.db-shm
-*.db-wal
+*.db.*
+*.db-*
+*.sqlite*
+*.gz
 
 # Claude Code: temporary git worktrees made by parallel agents
 .claude/worktrees/

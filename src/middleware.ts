@@ -21,6 +21,14 @@ function sameOrigin(request: Request): boolean {
   }
 }
 
+/**
+ * A small policy that can't break a page: no plugins, no <base>, forms only post here, and nobody else
+ * can put the site in a frame. (/dev/phones shows the game in a frame of its own, so dev tools allow the
+ * same site to.) It doesn't limit scripts or styles yet.
+ */
+const contentPolicy = () =>
+  `object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors ${devToolsEnabled() ? "'self'" : "'none'"}`;
+
 export const onRequest = defineMiddleware(async (ctx, next) => {
   if (!g.__heartsBooted) {
     g.__heartsBooted = true;
@@ -30,6 +38,9 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   // One public address: send visitors on any other host (the fly.dev name, www.) to SITE_URL.
   const canonical = canonicalRedirect(ctx.request, ctx.url);
   if (canonical) return canonical;
+
+  // Astro's image resizer comes with the server, but nothing here uses it, and it's slow work anyone could ask for.
+  if (/^\/_image\/?$/.test(ctx.url.pathname)) return new Response('Not found.', { status: 404 });
 
   if (!SAFE_METHODS.has(ctx.request.method) && !sameOrigin(ctx.request)) {
     return new Response('Cross-site request blocked.', { status: 403 });
@@ -73,8 +84,11 @@ export const onRequest = defineMiddleware(async (ctx, next) => {
   const response = await next();
   try {
     response.headers.set('X-Content-Type-Options', 'nosniff');
-    // /dev/phones shows the game in a frame of its own, so dev tools allow the same site to frame it.
     response.headers.set('X-Frame-Options', devToolsEnabled() ? 'SAMEORIGIN' : 'DENY');
+    // Photos send a stricter policy of their own.
+    if (!response.headers.has('Content-Security-Policy')) response.headers.set('Content-Security-Policy', contentPolicy());
+    // Only over https: a local server, or a phone testing on the LAN, stays on http.
+    if (isSecure(ctx.request)) response.headers.set('Strict-Transport-Security', 'max-age=31536000');
     response.headers.set('Referrer-Policy', 'same-origin');
     // Keep the dev site out of search results.
     if (isDevSite()) response.headers.set('X-Robots-Tag', 'noindex, nofollow');

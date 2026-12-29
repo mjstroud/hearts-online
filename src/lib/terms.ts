@@ -8,7 +8,7 @@
 export const TERMS_VERSION = 1;
 
 /** When the current version was written, shown at the top of both pages. */
-export const TERMS_UPDATED = 'November 26, 2026';
+export const TERMS_UPDATED = 'December 28, 2026';
 
 // The owner chose terms with no operator name, address or governing law (ROADMAP, Decision 6).
 // An email address is optional: while it's null, the pages tell people to ask a site admin.

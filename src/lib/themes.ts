@@ -3,8 +3,8 @@
  * you see them. They're kept with your account and the server writes them into a style attribute on <html>,
  * so a page never flashes the default look first. With no theme, nothing is written and Color Block shows.
  *
- * A theme is only ever a few #rrggbb colours, checked on the way in and on the way out: the site has no
- * Content-Security-Policy, so anything else here would be CSS anyone could slip into their own pages.
+ * A theme is only ever a few #rrggbb colours, checked on the way in and on the way out: the site's
+ * Content-Security-Policy doesn't limit styles, so anything else here would be CSS anyone could slip into their own pages.
  * Shared by the server and the builder page; never imported by the game page.
  */
 

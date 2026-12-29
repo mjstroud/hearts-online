@@ -6,7 +6,7 @@ Built with [Astro](https://astro.build) (server-rendered), [Svelte](https://svel
 
 ## Features
 
-- **Accounts and private games.** Username and password sign-in. Each game has a 6-character join code and invite link, and only seated players can see it. On a phone, Share invite in the waiting room opens the share sheet with the link. Leave and come back from any device. Site admins can make one-time password reset links from `/admin`, and add the cats’ photos there.
+- **Accounts and private games.** Username and password sign-in. Each game has a 6-character join code and invite link, and only seated players can see it. On a phone, Share invite in the waiting room opens the share sheet with the link. Leave and come back from any device. Site admins can make one-time password reset links from `/admin`, add the cats’ photos, see whether anyone is playing, and download a backup.
 - **Profile photos.** Upload one from the Account page and it replaces your initials wherever players are shown. The browser crops it to a 256px square before uploading. It's stored in the SQLite file with camera and location metadata stripped. The cats get theirs from a site admin on `/admin` (`POST` or `DELETE /api/admin/cats/:username/avatar`, and `GET /api/admin/cats` lists them), so photos of the real cats stay out of this public repo; a cat without one shows 🐱.
 - **Live or at your own pace.** Moves sync instantly over Server-Sent Events. A game can also sit idle for days and resume where it left off. Optional browser alerts tell you when it's your turn, through a small service worker so they work on Android too. A tab left open across a deploy shows a "New version, tap to refresh" pill.
 - **Phone-first.** Built for phones: no zooming on text boxes or quick taps, notch-safe padding, an action bar that doesn't move the hand, and full reduced-motion support. Turned sideways, the table fills the screen with your cards along its bottom edge, and the page opens scrolled past the header to it. Add it to your home screen for an app-style icon and full-screen window. The Get the app page (`/app`, linked from the account menu, the footer and a dismissible card on /games on phones) shows a one-tap Install button when the browser offers one, and step-by-step instructions for iPhone, Android and computers when it doesn't.
@@ -116,7 +116,7 @@ Set these as environment variables, or in a `.env` file (see `.env.example`):
 | --------------- | ------------------- | ----------------------------------------------------------------------- |
 | `DATABASE_PATH` | `./data/hearts.db`  | SQLite file location. Put it on a persistent disk in production.        |
 | `SIGNUP_CODE`   | _(unset)_           | If set, new accounts must enter this code. Keeps sign-ups family-only.  |
-| `ADMIN_USERNAMES` | _(unset)_         | Comma-separated usernames that can open `/admin`, make password reset links and set the cats’ photos. |
+| `ADMIN_USERNAMES` | _(unset)_         | Comma-separated usernames that can open `/admin`, make password reset links, set the cats’ photos and download backups. Nobody can sign up with one of these names, except as the first account on a new database. |
 | `SITE_URL`      | _(unset)_           | The one public address (`https://shootthesun.com`). Other hosts redirect there, and reset links use it. |
 | `SITE_ENV`      | _(unset)_           | `dev` only on the dev site: DEV badge, "Dev ·" titles, noindex, and the `/dev` tools. Leave unset everywhere else. |
 | `HOST` / `PORT` | `localhost` / `4321`| Address the production server listens on.                               |
@@ -157,7 +157,28 @@ You can also do the one-time setup from your own computer with `fly auth login`,
 3. `fly certs add shootthesun.com` and `fly certs add www.shootthesun.com`. Then `fly certs check shootthesun.com` until both are issued.
 4. `fly secrets set SITE_URL=https://shootthesun.com`. From then on, the fly.dev address and `www.` redirect to the apex domain. Don't set this before the certificate is issued, or every visit gets redirected to an address that doesn't work yet.
 
-**Backups:** Fly snapshots the volume daily and keeps the snapshots for a few days (`fly volumes snapshots list`).
+### Backups
+
+Everything is in the one SQLite file, and there are four kinds of copy of it:
+
+| Copy | Made | Kept | Good for |
+|---|---|---|---|
+| A download from `/admin` | When a site admin asks, with their password again | By you, somewhere private. Delete it within 30 days. | Anything, even losing the Fly account |
+| `pre-vNN-….db` on the volume | By the server, just before it migrates the database | 14 days | A migration that went wrong |
+| `replaced-….db` on the volume | By a restore: the database it replaced | 14 days | Undoing a restore |
+| Fly's snapshots of the volume | Daily, and by CI before every deploy (`scripts/snapshot-volume.sh`) | 14 days | A damaged volume |
+
+The two 14s are there because a copy on the volume is in Fly's snapshots of it too, and the privacy page says deleted things are gone from every backup within 30 days.
+
+**To put one back.** A file named `restore.db` (or `restore.db.gz`, as `/admin` downloads it) next to the database takes its place the next time the server starts, if that's within the hour. It's checked first, and one that isn't a whole Shoot the Sun database, or has been waiting too long, is set aside as `refused-….db` and ignored. Everything played since the backup is lost from the site, but the database it replaced is kept.
+
+- **If a migration did the damage, revert that release first** and let it deploy (below). The code that's running migrates whatever it opens, so the bad release would only do it again.
+- **A copy that's already on the volume:** in GitHub, Actions → **Restore a copy** → Run workflow. Leave the file name blank to list what's there. It needs no `flyctl`.
+- **A download:** from a computer with `flyctl`, run `fly ssh sftp shell --app <app>`, then `put <file>.db.gz /data/restore.db.gz`, then `fly machine restart --app <app>`.
+- **A Fly snapshot**, when the volume itself is damaged (never rehearsed, so try a download first): `fly volumes snapshots list <volume id>`, then `fly volumes create hearts_data --snapshot-id <id> --region ord --size 1`. Stop the machine before anything else, so two can't answer at once with different databases. Then `fly machine clone <machine id> --attach-volume <new volume id>:/data`, check the site, and destroy the old machine and the old volume, which still holds everyone's data.
+- **To look inside one on your own computer:** put it at `data/restore.db.gz`, run `npm run dev` and open the site. To get your own back afterwards, stop the server, rename `data/replaced-….db` to `data/restore.db`, start it again and open the site. Then delete the backup, which is now the newest `replaced-….db`, and any `pre-v….db` made while you were looking.
+
+**If a release goes wrong,** revert its merge on `main` and push. Older code runs fine on a newer database, so only restore a copy if the data itself is wrong. When a migration fails, nothing in the database has changed: the server stops, the deploy shows as failed, and reverting brings the site back.
 
 ### Branches and releases
 
@@ -179,8 +200,8 @@ Two long-lived branches, each deployed by CI when it's pushed:
   ```
 
   Pushing `dev` deploys the dev site. Try it there, on real phones too, before it goes any further.
-- **A release** merges `dev` into `main`. Do it between play sessions: every push to `main` restarts the real site's one machine, mid-game for anyone playing. A quiet table shows in two places: the newest `games.updated_at` among active games, and the newest `chat_messages.created_at` (chat in a waiting room or on an end screen never touches the game row).
-  - If the release adds a database migration, snapshot the real site's volume just before pushing: `fly volumes list` shows the id, then `fly volumes snapshots create <volume id>`, and `fly volumes snapshots list <volume id>` to see it's there. (Bare `fly` commands act on the real app.)
+- **A release** merges `dev` into `main`. Do it between play sessions: every push to `main` restarts the real site's one machine, mid-game for anyone playing. **Right now** on `/admin` says whether it's quiet: the last move, the last chat, and how many people have a game open.
+  - CI snapshots the real site's volume before it deploys, and waits for the snapshot to be ready. If it can't get one, it stops when the release could change the database (`db.ts` or `backup.ts` changed since the last deploy that worked) and carries on with a warning when it couldn't, or when there are fewer migrations than before, as in a revert. Before a migration, download a backup from `/admin` as well.
   - Then merge and push. Pushing `main` deploys the real site once CI passes.
 
     ```bash
@@ -208,7 +229,7 @@ Two long-lived branches, each deployed by CI when it's pushed:
 **One-time setup** (already done for `hearts-table-dev`; kept here in case it ever needs redoing):
 
 1. `fly apps create hearts-table-dev --org personal`, then `fly volumes create hearts_dev_data --app hearts-table-dev --region ord --size 1`.
-2. `fly secrets set SIGNUP_CODE=<a code> ADMIN_USERNAMES=<your username> --app hearts-table-dev --stage`, so sign-up is never open. You'll need to sign up on the dev site under that username before admin works, because its database is separate.
+2. `fly secrets set SIGNUP_CODE=<a code> ADMIN_USERNAMES=<your username> --app hearts-table-dev --stage`, so sign-up is never open. Sign up on the dev site under that username first, before anyone else: its database is separate, and only the first account can take an admin's name.
 3. First deploy: `fly deploy --remote-only --config fly.dev.toml`. Then `fly ips list --app hearts-table-dev` should show an IPv6 and a shared IPv4; if not, run `fly ips allocate-v6 --app hearts-table-dev` and `fly ips allocate-v4 --shared --app hearts-table-dev`.
 4. `fly certs add dev.shootthesun.com --app hearts-table-dev`. It prints the DNS records to add (`fly certs setup dev.shootthesun.com --app hearts-table-dev` shows them again). In Cloudflare DNS for shootthesun.com, add an `A` record and an `AAAA` record, both named `dev`, pointing at the dev app's shared IPv4 and IPv6 from `fly ips list --app hearts-table-dev`. Set both to **DNS only** (grey cloud), like the main domain's records.
 5. `fly certs check dev.shootthesun.com --app hearts-table-dev` until it says the certificate is issued, usually within a few minutes of the DNS records existing.
@@ -220,7 +241,7 @@ Two long-lived branches, each deployed by CI when it's pushed:
 
 Deploy from this repo with the Dockerfile. Attach a volume mounted at `/data` and set `SIGNUP_CODE`.
 
-**Backups:** everything lives in the one SQLite file. Copy it (or use `sqlite3 hearts.db ".backup backup.db"`) to back up a year of scores.
+[Backups](#backups) work the same way anywhere, apart from Fly's snapshots.
 
 ## Project layout
 
@@ -244,6 +265,10 @@ src/
 
 - Passwords are hashed with scrypt. Sessions use random tokens, stored only as SHA-256 hashes, in `HttpOnly`, `SameSite=Lax` cookies.
 - State-changing requests must come from the same origin. The check works behind a TLS proxy.
-- Sign-in and sign-up attempts are rate-limited per username and per IP. Changing your password signs out your other devices.
+- Sign-in and sign-up attempts are rate-limited. Wrong passwords count against a username from one address at a time (an IPv6 /64 counts as one), so one person can't easily lock someone else out from elsewhere. A name also has a higher limit of its own, over all addresses. Changing your password signs out your other devices and cancels any reset link.
+- One person can try 20 wrong join codes in 15 minutes. Once a game has started or is full, its code shows nothing about it.
+- Accounts have limits far above ordinary use (`src/lib/server/limits.ts`): 10 unfinished games hosted, 5 playtest tables, 20 new tables a day (rematches included) and 20 live streams. There can be 30 new accounts a day, 10 of them from one address.
+- Every page sends a small Content-Security-Policy (no plugins or `<base>`, forms post only to this site, and no other site can frame it), plus HSTS over https.
+- A backup holds everything, so downloading one needs a site admin's password again. Backup files are in `.gitignore`: this repo is public.
 - Redirects after sign-in only go to paths on this site.
 - Profile photos are checked on the server, whatever the browser says they are. The format is worked out from the bytes and the file is parsed: JPEG or WebP only, no animation, at most 60 KB and a 32–512px square, so a tiny file can't claim to be huge. Each upload gets a new unguessable URL, served only to signed-in people with a sandboxing Content-Security-Policy.

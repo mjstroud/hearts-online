@@ -3,11 +3,13 @@ import AuthCard from '../../components/AuthCard.astro';
 import Avatar from '../../components/Avatar.astro';
 import Layout from '../../layouts/Layout.astro';
 import { avatarSrc } from '../../lib/avatars';
-import { GameError, findGameIdByCode, getPlayers, isMember, joinGame, loadGame } from '../../lib/server/games';
+import { MAX_PLAYERS } from '../../lib/engine/rules';
+import { GameError, getPlayers, isMember, joinGame, loadGame } from '../../lib/server/games';
+import { lookUpCode } from '../../lib/server/joining';
 
 const user = Astro.locals.user!;
-const id = findGameIdByCode(Astro.params.code ?? '');
-const game = id ? loadGame(id) : null;
+const found = lookUpCode(user.id, Astro.params.code ?? '');
+const game = 'id' in found ? loadGame(found.id) : null;
 if (!game) return Astro.redirect('/join');
 if (isMember(game.id, user.id)) return Astro.redirect(`/games/${game.id}`);
 
@@ -22,29 +24,35 @@ if (Astro.request.method === 'POST') {
   }
 }
 const players = getPlayers(game.id);
-const open = game.status === 'lobby' && players.length < 5;
+const open = game.status === 'lobby' && game.mode === 'normal' && players.length < MAX_PLAYERS;
 ---
 
-<Layout title={`Join ${game.name}`}>
-  <AuthCard title={game.name} subtitle={open ? 'You’ve been invited to a Hearts game.' : 'This game can’t take new players.'}>
+{/* Nobody can sit down any more, so there's no need to say whose game it is or who's playing. */}
+<Layout title={open ? `Join ${game.name}` : 'Join a game'}>
+  <AuthCard
+    title={open ? game.name : 'No room at this table'}
+    subtitle={open ? 'You’ve been invited to a Hearts game.' : 'This game can’t take new players.'}
+  >
     {error && <p class="alert" role="alert">{error}</p>}
-    <ul class="players">
-      {
-        players.map((p) => (
-          <li>
-            <Avatar name={p.displayName} seed={p.username} isBot={p.isBot} src={avatarSrc(p.avatarId)} size={28} />
-            <span class="pname" title={p.displayName}>{p.displayName}</span>
-          </li>
-        ))
-      }
-    </ul>
     {
       open ? (
-        <form method="post">
-          <button class="btn btn-primary btn-lg btn-block" type="submit">
-            Take seat {players.length + 1}
-          </button>
-        </form>
+        <>
+          <ul class="players">
+            {players.map((p) => (
+              <li>
+                <Avatar name={p.displayName} seed={p.username} isBot={p.isBot} src={avatarSrc(p.avatarId)} size={28} />
+                <span class="pname" title={p.displayName}>
+                  {p.displayName}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <form method="post">
+            <button class="btn btn-primary btn-lg btn-block" type="submit">
+              Take seat {players.length + 1}
+            </button>
+          </form>
+        </>
       ) : (
         <p class="muted" style="text-align: center">
           {game.status === 'lobby' ? 'The table is full.' : 'The game has already started.'}

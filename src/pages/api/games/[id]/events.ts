@@ -1,16 +1,22 @@
 import type { APIRoute } from 'astro';
 import { isMember, publish } from '../../../../lib/server/games';
 import { jsonError } from '../../../../lib/server/http';
-import { subscribe } from '../../../../lib/server/hub';
+import { streamsOpen, subscribe } from '../../../../lib/server/hub';
+import { STREAM_LIMIT } from '../../../../lib/server/limits';
 
 // Tests run without the build's defines.
 const BUILD_ID = typeof __BUILD_ID__ === 'string' ? __BUILD_ID__ : 'dev';
+
+/** Without this, Astro would answer a HEAD request with GET's stream, which nothing would ever close. */
+export const HEAD: APIRoute = () => new Response(null, { headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } });
 
 /** Server-Sent Events stream: pushes this player's view whenever the game changes. */
 export const GET: APIRoute = ({ params, locals, request }) => {
   const gameId = params.id!;
   const userId = locals.user!.id;
   if (!isMember(gameId, userId)) return jsonError('Game not found.', 404);
+  // Refusing the newest, not closing the oldest: a closed tab reconnects, so tabs would take turns closing each other.
+  if (streamsOpen(userId) >= STREAM_LIMIT) return jsonError('You have too many game tabs open. Close a few and try again.', 429);
 
   const encoder = new TextEncoder();
   let cleanup = (_announce = true) => {};

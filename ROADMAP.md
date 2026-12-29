@@ -1,6 +1,6 @@
 # Roadmap
 
-Updated 2026-12-01: [art prep and fixes](#art-prep-and-fixes-2026-12-01) are on the dev site, and [ART.md](ART.md) lists the drawings for the art pass. Before that, updated 2026-11-28, checked against the code and the git history. Phases 1 to 3 are live, and so is the [phone pass](#phone-pass-before-phase-4) (`release-2026-11-27.1`, polished in `.2`). Phase 4 was planned on 2026-11-26 after a read of the code it touches, and its [code pointers](#phase-4-code-pointers) cover the sideways layout. Every open question is answered (see [Decisions](#decisions)). Phase 4 is live: 4a (taunts) as `release-2026-11-27.4` and 4b (chat, migration v9) as `release-2026-11-28.1`, with back closing the chat added in `.2` (see [Phase 4](#phase-4-talk-and-tease)). Neither needed a budget rise. Phase 5 (personality) started on 2026-11-28 without new graphics: 5a and 5b are live as `release-2026-11-28.4`, and 5c (your colours, migration v10) as `release-2026-11-28.5`. The graphics moved to an [art pass](#art-pass-when-the-owners-designs-are-ready) once the owner has designed them.
+Updated 2026-12-01: [art prep and fixes](#art-prep-and-fixes-2026-12-01) are live as `release-2026-12-01.1`, and [ART.md](ART.md) lists the drawings for the art pass. Before that, updated 2026-11-28, checked against the code and the git history. Phases 1 to 3 are live, and so is the [phone pass](#phone-pass-before-phase-4) (`release-2026-11-27.1`, polished in `.2`). Phase 4 was planned on 2026-11-26 after a read of the code it touches, and its [code pointers](#phase-4-code-pointers) cover the sideways layout. Every open question is answered (see [Decisions](#decisions)). Phase 4 is live: 4a (taunts) as `release-2026-11-27.4` and 4b (chat, migration v9) as `release-2026-11-28.1`, with back closing the chat added in `.2` (see [Phase 4](#phase-4-talk-and-tease)). Neither needed a budget rise. Phase 5 (personality) started on 2026-11-28 without new graphics: 5a and 5b are live as `release-2026-11-28.4`, and 5c (your colours, migration v10) as `release-2026-11-28.5`. The graphics moved to an [art pass](#art-pass-when-the-owners-designs-are-ready) once the owner has designed them.
 
 Sizes are in Claude Code working sessions:
 
@@ -60,14 +60,14 @@ These are the "build it fast from the start" rules. Phase 1 wrote them into `CLA
    - Migrations only add things: append to `MIGRATIONS` in db.ts, never edit an old one.
    - Facts are worked out from tricks already stored, never stored again.
    - `GameView` and `TableView` fields are only ever added, never renamed or removed, because tabs open for days run old code.
-   - Take a Fly volume snapshot before deploying a migration.
+   - The server copies the database before it migrates, and CI snapshots the volume before every deploy. Download a backup from `/admin` before a release with a migration.
    - New host options reach running games through their defaults (`normalizeSettings` in rules.ts), so choose defaults on purpose.
 7. **The table only learns from face-up cards.** Anything shown to the table, and every table-wide moment, comes from cards played face-up. The crib winner's view counts the crib's points (`queenTakenBy`, `jackTakenBy`, `pointsTaken`), so those fields must never trigger a moment.
 8. **Phones come first.** Check every change that affects phones at four sizes, each upright and sideways, with 4 and 5 players and 32-character one-word names: a small Android (360×780), an iPhone SE (375×667), a standard iPhone (393×852) and a large phone (430×932). The sizes live in src/lib/phones.ts, and `/dev/phones` checks all eight.
    - A name may be cut short with "…", but never overflow or overlap.
    - Sideways, the whole table, your hand's rank corners and the action button fit on the screen without scrolling.
    - Check on a real iPhone before merging anything that affects phones. `/dev/checklist` on the dev site is the family's five-minute check (see [Rollout](#rollout)).
-9. **Try it on the dev site first, and release between play sessions.** Every release to `main` restarts the real site's one machine, mid-game for anyone playing. A migration needs a volume snapshot of the real site first.
+9. **Try it on the dev site first, and release between play sessions.** Every release to `main` restarts the real site's one machine, mid-game for anyone playing. **Right now** on `/admin` says whether it's quiet.
 10. **Ask before** adding an outside service (fonts, CDNs, APIs, push, paid accounts) or changing the site's look or branding.
 11. **The GitHub repo is public.** No secrets, no personal details and no family photos in it. Photos live in the database.
 
@@ -403,13 +403,13 @@ The tabletop, glass rings, props, napkin scoreboard and cat waiter wait for the 
 
 ### Art prep and fixes (2026-12-01)
 
-While the owner designs the art from [ART.md](ART.md), everything the art pass could build without drawings, plus the open bugs. **Status: on the dev site, not released.** No migration, no new `GameView` fields. Built in four parallel branches, merged, then reviewed by four reviewers with a skeptic each (six small findings, all fixed).
+While the owner designs the art from [ART.md](ART.md), everything the art pass could build without drawings, plus the open bugs. **Status (2026-12-01): live** as `release-2026-12-01.1` (main facfe6a, Fly release v25), at the owner's go-ahead, after the real site had been quiet for over two hours. No migration, no new `GameView` fields; a volume snapshot was taken anyway, `vs_D2aj6vp741GhVQ3Y2aLoOb`. The owner OK'd the link-preview wording, and asked for thrown emoji to be centred, which went out in the same release. Built in four parallel branches, merged, then reviewed by four reviewers with a skeptic each (six small findings, all fixed).
 
 - **Art prep:** ART.md, the `/dev/art` bench, art budgets, `/dev/phones` seeing overlays (plus a taunt check), and a slot for drawn taunts. See [Art pass](#art-pass-when-the-owners-designs-are-ready).
 - **Bugs fixed:** /stats re-reading every hand, the two endless loops, shadow and filter transitions, the 13px admin box, upright pages' lost top and bottom room, and no marker for kept-playing games (see [Bugs found](#bugs-found)).
-- **Link previews:** og and twitter tags on every page (the wording is the owner's to OK): "Online Hearts with house rules, for family games that run all year.", with each page's title. `og:url` is path-only, and a reset link's points at /login.
+- **Link previews:** og and twitter tags on every page (wording OK'd by the owner): "Online Hearts with house rules, for family games that run all year.", with each page's title. `og:url` is path-only, and a reset link's points at /login.
 - **Budgets:** game page JS 54.0 of 55 KB, its CSS 13.2 of 14 KB; TauntLayer 6.8 KB.
-- **Checked:** 673 tests, the type check, the build and the budgets. In headless Edge on a production build: `/dev/phones` at all eight sizes with 4 and 5 players and 32-character names, plain, with a throw stuck on every avatar and with a bubble by every cat (all fine); today's emoji taunts pixel-identical before and after; the turn ring starting again when a trick's winner leads, and holding still in gold under reduced motion; `/dev/art` with no sideways scroll at 360px. **Not checked:** a real phone, Firefox (the plaque's new glow layer is worth a look there) and Safari.
+- **Checked:** 673 tests, the type check, the build and the budgets. In headless Edge on a production build: `/dev/phones` at all eight sizes with 4 and 5 players and 32-character names, plain, with a throw stuck on every avatar and with a bubble by every cat (all fine); today's emoji taunts pixel-identical before and after; thrown emoji centred on their box once stuck (0–0.1px off, from about 4px), the turn ring starting again when a trick's winner leads, and holding still in gold under reduced motion; `/dev/art` with no sideways scroll at 360px. **Not checked:** a real phone, Firefox (the plaque's new glow layer is worth a look there) and Safari.
 
 ### Art pass (when the owner's designs are ready)
 
@@ -420,7 +420,7 @@ Moved out of Phase 5 on 2026-11-28: the owner wants to design the graphics befor
 - **M–L: restaurant decor:** the diner tabletop, glass rings, props, the napkin scoreboard and the cat waiter (see [Restaurant mode](#restaurant-mode)), plus the personal restaurant preset.
 - **Maybe:** cat-only taunts, drawn.
 
-**Prep done 2026-12-01, without any drawings** (on dev, see [Art prep and fixes](#art-prep-and-fixes-2026-12-01)):
+**Prep done 2026-12-01, without any drawings** (live in `release-2026-12-01.1`, see [Art prep and fixes](#art-prep-and-fixes-2026-12-01)):
 
 - **[ART.md](ART.md)**: the owner's list of every drawing, with sizes, states and a drawing spec.
 - **`/dev/art`, the art bench:** every drawing in ART.md at the sizes the site draws it, with today's stand-in. The owner chooses an SVG or PNG and sees it in place, on the test backgrounds and on any felt.
@@ -443,6 +443,10 @@ What the read of the code found (2026-11-28), for when it starts:
 ### Phase 6: Accounts and open tables
 
 This is everything a stranger needs before they can sit down.
+
+**Started 2026-12-28,** because a few friends from outside the family want to play. It goes out in four releases: a safety net, admin controls, email for the people who already play, then open sign-up by email. Public tables stay for later. See Decisions 29–32.
+
+- **Safety net (no migration):** backups that can be put back, a **Right now** card on `/admin`, limits on what one account can pile up, and small security gaps closed. Astro and its adapters were updated first, alone. README → Backups and Security notes describe it.
 
 - **M–L: sign in with email** (a migration). Email replaces usernames for signing in.
   - New accounts sign up with an email and verify it. Anyone can reset their own password by email.
@@ -585,7 +589,7 @@ Ideas worth keeping that aren't planned:
 
 ## Rollout
 
-- **Try everything on the dev site first** (dev.shootthesun.com, deployed from the `dev` branch), then release `dev` to `main` between play sessions. Take a Fly volume snapshot of the real site before each migration: v7 (terms acceptance, done), v8 (removed players, done), v9 (chat, Phase 4b, done), v10 (themes, Phase 5c, done), then later ones for email sign-in and public lobbies.
+- **Try everything on the dev site first** (dev.shootthesun.com, deployed from the `dev` branch), then release `dev` to `main` between play sessions. CI takes a Fly volume snapshot of the real site before every deploy. Migrations so far, each with a snapshot: v7 (terms acceptance, done), v8 (removed players, done), v9 (chat, Phase 4b, done), v10 (themes, Phase 5c, done), then later ones for email sign-in and public lobbies.
 - **The dev site is the https test bed** for service workers, home-screen installs and push on real phones.
 - **Real-iPhone loop:** run `npm run dev -- --host`, then open the PC's network address on an iPhone on the same Wi-Fi. Sign-in works over plain http there. Service workers, home-screen installs and push need https, so test those on the dev site (dev.shootthesun.com).
 - **The GitHub repo is public.** Cat photos go in the database, not the repo.
@@ -635,6 +639,13 @@ Made when starting Phase 5, 2026-11-28:
 26. **The poker-style throw ships now,** with today's emoji (5a).
 27. **The owner describes each cat** before their personalities are filled in.
 28. **Themes: the builder only,** with no presets beyond Color Block for now (5c).
+
+Made when starting Phase 6, 2026-12-28:
+
+29. **Anyone can make an account.** No invites and no approval: it's a family-friendly card game, and what matters is that nobody can sit at a table without its code. A shared `SIGNUP_CODE` still works as an off switch.
+30. **Admin is a role on the account,** set in the database, instead of a list of usernames in a Fly secret (the admin controls release).
+31. **Email goes through an outside service,** the free plan first, with sending in one place so it's easy to switch.
+32. **13 and up stays,** as a line people agree to. The site never asks for an age or a birth date.
 
 ## Code pointers
 

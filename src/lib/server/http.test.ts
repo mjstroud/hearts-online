@@ -30,6 +30,26 @@ describe('redirects after sign-in', () => {
 
 const req = (url: string, headers: Record<string, string> = {}) => new Request(url, { headers });
 
+describe('where a request comes from', () => {
+  const from = (ip: string) => clientIp(req('http://x/', { 'fly-client-ip': ip }));
+
+  it('counts a whole IPv6 home network as one, however it’s written', () => {
+    const home = from('2001:db8:1:2:aaaa:bbbb:cccc:dddd');
+    expect(home).toBe('2001:db8:1:2::/64');
+    expect(from('2001:db8:1:2::1')).toBe(home);
+    expect(from('2001:0DB8:0001:0002:0:0:0:9')).toBe(home);
+    expect(from('2001:db8:1:3::1')).not.toBe(home);
+    expect(from('2001:db8::1')).toBe('2001:db8:0:0::/64');
+    expect(from('::1')).toBe('0:0:0:0::/64');
+  });
+
+  it('leaves IPv4 alone, wrapped in IPv6 or not', () => {
+    expect(from('203.0.113.9')).toBe('203.0.113.9');
+    expect(from('::ffff:203.0.113.9')).toBe('203.0.113.9');
+    expect(clientIp(req('http://x/'))).toBe('unknown');
+  });
+});
+
 describe('canonical site address', () => {
   afterEach(() => {
     delete process.env.SITE_URL;

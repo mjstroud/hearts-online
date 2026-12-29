@@ -7,6 +7,7 @@ import { settingsFromForm } from '../../lib/server/forms';
 import { GAME_NAME_MAX, clipToLength } from '../../lib/names';
 import { createGame } from '../../lib/server/games';
 import { readForm } from '../../lib/server/http';
+import { newTableProblem } from '../../lib/server/limits';
 
 const user = Astro.locals.user!;
 let error = '';
@@ -18,8 +19,8 @@ if (Astro.request.method === 'POST') {
   const form = await readForm(Astro.request);
   name = clipToLength(form.name ?? '', GAME_NAME_MAX);
   settings = normalizeSettings(settingsFromForm(form));
-  if (!name) error = 'Give your game a name.';
-  else {
+  error = name ? (newTableProblem(user, 'normal') ?? '') : 'Give your game a name.';
+  if (!error) {
     const id = createGame(user.id, name, settings);
     return Astro.redirect(`/games/${id}`, 303);
   }
@@ -41,7 +42,7 @@ if (Astro.request.method === 'POST') {
       <label class="field">
         <span>Game name</span>
         <input class="input" name="name" required maxlength={GAME_NAME_MAX} value={name} />
-        <small class="hint">Something like “Stroud Family 2026”.</small>
+        <small class="hint">Something like “Sunday Night Hearts”.</small>
       </label>
       <label class="field">
         <span>Score limit <span class="faint">(optional)</span></span>

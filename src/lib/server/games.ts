@@ -31,11 +31,13 @@ import { summarizeHand, tableViewFor } from '../engine/view';
 import type { DevSettings, DevView, GameAction, GameListItem, GameMode, GameStatus, GameView } from '../types';
 import { avatarSrc } from '../avatars';
 import { GAME_NAME_MAX, clipToLength } from '../names';
+import { getUser } from './auth';
 import { isBirthday } from './birthday';
 import { CAT_NAMES } from './cats';
 import { catsReact, clearCatReaction } from './chatter';
 import { now, sql, transaction } from './db';
 import { type Subscriber, onlineUsers, sendTo, subscribers } from './hub';
+import { tooManyToday } from './limits';
 
 export class GameError extends Error {
   constructor(
@@ -380,11 +382,14 @@ function snapshot(game: GameRecord, by: Snapshot['by']): Snapshot | null {
   return { state: JSON.stringify(game.state), status: game.status, finishedAt: game.finishedAt, by };
 }
 
+/** About two hands' worth. Each step is a whole saved game, kept in memory. */
+export const UNDO_STEPS = 100;
+
 function remember(gameId: string, snap: Snapshot | null) {
   if (!snap) return;
   const stack = undoStacks.get(gameId) ?? [];
   stack.push(snap);
-  if (stack.length > 400) stack.splice(0, stack.length - 400);
+  if (stack.length > UNDO_STEPS) stack.splice(0, stack.length - UNDO_STEPS);
   undoStacks.set(gameId, stack);
 }
 
@@ -688,6 +693,9 @@ export function rematchGame(gameId: string, userId: number): string {
     if (game.status !== 'finished' || !state) throw new GameError('Only a finished game can have a rematch.');
     const existing = rematchFor(game);
     if (existing) return { id: existing.id, made: null };
+    // Only the day's limit: a family with plenty of games going can always play one again.
+    const enough = tooManyToday(getUser(userId)!);
+    if (enough) throw new GameError(enough, 429);
     const id = insertRematch(game, players);
     state.rematchId = id;
     // Only the link changes: updated_at and finished_at stay put, so the old game keeps its place on /games and /stats.

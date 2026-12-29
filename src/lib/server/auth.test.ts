@@ -9,10 +9,15 @@ const { sql } = await import('./db');
 const {
   TERMS_REQUIRED,
   acceptTerms,
+  changePassword,
+  clearAttempts,
+  createPasswordReset,
   createSession,
   createUser,
+  findPasswordReset,
   getSessionUser,
   getUser,
+  signIn,
   signUp,
   takeAttempt,
   trackedAttemptKeys,
@@ -36,6 +41,41 @@ describe('rate limiter', () => {
   it('stays bounded under a flood of distinct keys', { timeout: 20_000 }, () => {
     for (let i = 0; i < 25_000; i++) takeAttempt([{ key: `flood:${i}`, limit: 1 }]);
     expect(trackedAttemptKeys()).toBeLessThanOrEqual(10_000);
+  });
+});
+
+describe('signing in', () => {
+  const wrong = { error: 'That username and password don’t match.' };
+  const blocked = { error: expect.stringMatching(/Too many attempts/) };
+
+  it('doesn’t let a stranger lock someone out from another address', async () => {
+    const user = await createUser('target', 'Target', 'long-enough-pw');
+    for (let i = 0; i < 10; i++) expect(await signIn('target', 'guess', 'stranger')).toEqual(wrong);
+    expect(await signIn('Target', 'long-enough-pw', 'stranger')).toEqual(blocked);
+    expect(await signIn('Target', 'long-enough-pw', 'home')).toEqual({ user: expect.objectContaining({ id: user!.id }) });
+  });
+
+  it('still slows down guessing spread over many addresses', { timeout: 30_000 }, async () => {
+    await createUser('popular', 'Popular', 'long-enough-pw');
+    for (let i = 0; i < 50; i++) expect(await signIn('popular', 'guess', `spread:${i}`)).toEqual(wrong);
+    expect(await signIn('popular', 'long-enough-pw', 'spread:fresh')).toEqual(blocked);
+  });
+
+  it('forgets someone’s typos once they get in', async () => {
+    await createUser('typist', 'Typist', 'long-enough-pw');
+    for (let round = 0; round < 2; round++) {
+      for (let i = 0; i < 9; i++) expect(await signIn('typist', 'oops', 'typist-home')).toEqual(wrong);
+      expect(await signIn('typist', 'long-enough-pw', 'typist-home')).toHaveProperty('user');
+    }
+  });
+
+  it('cancels a reset link when the password changes', async () => {
+    const user = await createUser('changer', 'Changer', 'long-enough-pw');
+    const { token } = createPasswordReset(user!.id, user!.id)!;
+    expect(await changePassword(user!.id, 'wrong', 'another-long-pw')).toMatch(/incorrect/);
+    expect(findPasswordReset(token)).not.toBeNull();
+    expect(await changePassword(user!.id, 'long-enough-pw', 'another-long-pw')).toBeNull();
+    expect(findPasswordReset(token)).toBeNull();
   });
 });
 
@@ -115,6 +155,38 @@ describe('terms and privacy', () => {
     } finally {
       delete process.env.SIGNUP_CODE;
     }
+  });
+
+  it('won’t let a stranger take an admin’s name that nobody has yet', async () => {
+    process.env.ADMIN_USERNAMES = 'someone, Unclaimed';
+    try {
+      expect(await signUp(form({ username: 'unclaimed' }), 'ip:admin')).toEqual({ error: 'That username is already taken.' });
+    } finally {
+      delete process.env.ADMIN_USERNAMES;
+    }
+  });
+
+  it('limits new accounts in a day, from one address and on the whole site', async () => {
+    sql('UPDATE users SET created_at = 0').run();
+    clearAttempts('signup:new');
+    const join = (i: number, ip: string) => signUp(form({ username: `joiner${i}` }), ip);
+    for (let i = 0; i < 10; i++) expect(await join(i, 'ip:house'), `joiner${i}`).toHaveProperty('user');
+    expect(await join(10, 'ip:house')).toEqual({ error: expect.stringMatching(/new accounts for one day/) });
+    // A username that's taken doesn't use one up.
+    for (let i = 0; i < 12; i++) expect(await join(0, 'ip:unlucky')).toEqual({ error: 'That username is already taken.' });
+    expect(await join(10, 'ip:unlucky')).toHaveProperty('user');
+
+    for (let i = 11; i < 30; i++) expect(await join(i, `ip:${i}`), `joiner${i}`).toHaveProperty('user');
+    expect(await join(30, 'ip:30')).toEqual({ error: expect.stringMatching(/new accounts for one day/) });
+    sql('UPDATE users SET created_at = 0').run();
+    clearAttempts('signup:new');
+    expect(await join(30, 'ip:30')).toHaveProperty('user');
+
+    // All at once, before any of them is saved.
+    sql('UPDATE users SET created_at = 0').run();
+    clearAttempts('signup:new');
+    const burst = await Promise.all(Array.from({ length: 40 }, (_, i) => join(100 + i, `ip:burst${i}`)));
+    expect(burst.filter((r) => 'user' in r)).toHaveLength(30);
   });
 
   it('asks people from before the terms once, and stops once they agree', async () => {
