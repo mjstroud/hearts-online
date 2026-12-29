@@ -26,6 +26,8 @@ import { type AttemptKey, takeAttempt } from './rate-limit';
  * account once its code has been typed, and never before.
  *
  * Nobody signed out is ever told whether an address has an account. It gets the same page, just no email.
+ * (One thing shows: ten wrong passwords for a username, and then "too many" for an address, say the two belong
+ * together. You'd have to have guessed the address already. See signIn in auth.ts.)
  */
 
 const CODE_MS = 10 * 60 * 1000;
@@ -235,10 +237,13 @@ export async function askToAdd(
 async function sendToAdd(user: User, email: string, oldToken?: string): Promise<NewCode | { error: string }> {
   if (!takeAttempt(twice(`code:add:${user.id}`, 5, 10))) return { error: TOO_MANY_ATTEMPTS };
   if (!(await takesMail(email.split('@')[1]))) return { error: 'That address can’t receive email. Check the part after the @.' };
-  const { code, ...made } = makeCode('add', email, user.id, oldToken);
+  // Whoever is asking: anyone can type anyone's address here, and a few new accounts could fill a stranger's inbox.
+  if (!takeAttempt(twice(`code:to:${sha(email.toLowerCase())}`, 3, 10))) return { error: TOO_MANY_ATTEMPTS };
+  const { code, ...made } = makeCode('add', email, user.id);
   const problem = await sendMail('add', user.id, codeMail(email, code, 'add'));
+  // Only now, so if this one didn't go, the last one they were sent still works.
+  sql('DELETE FROM email_codes WHERE id = ?').run(sha(problem ? made.token : (oldToken ?? '')));
   if (!problem) return made;
-  sql('DELETE FROM email_codes WHERE id = ?').run(sha(made.token));
   if (problem === 'day_full') return { error: 'We’ve sent all the email we can for today. Please try again tomorrow.' };
   if (problem === 'not_on_dev_list') return { error: 'The dev site only writes to the addresses in EMAIL_ALLOW.' };
   return { error: 'We couldn’t send that email. Please try again in a few minutes.' };
@@ -264,9 +269,15 @@ export function confirmAddress(user: User, session: string | null, token: string
     if ('error' in row) return row;
     const { email, key } = readEmail(row.typed)!;
     // Said only now, to someone who has shown the address is theirs.
-    const holder = sql('SELECT display_name FROM users WHERE email_key = ? AND id != ?').get(key, user.id) as { display_name: string } | undefined;
+    const holder = sql('SELECT display_name, username FROM users WHERE email_key = ? AND id != ?').get(key, user.id) as
+      | { display_name: string; username: string }
+      | undefined;
     if (holder) {
-      return { error: `That address is already on ${holder.display_name}’s account. Each person needs their own. You can keep signing in as you do now.`, over: true };
+      // With the username, because it may be a second account of their own, under the same name.
+      return {
+        error: `That address is already on ${holder.display_name}’s account (@${holder.username}). Each person needs their own. You can keep signing in as you do now.`,
+        over: true,
+      };
     }
     const done = sql(`UPDATE users AS u SET email = ?, email_key = ?, email_at = ? WHERE u.id = ? AND ${USABLE}`).run(email, key, now(), user.id);
     if (!done.changes) return EXPIRED;
@@ -281,13 +292,20 @@ export function confirmAddress(user: User, session: string | null, token: string
   return result;
 }
 
-/** Take your own address off your account again. You can still sign in with your username and password. */
-export async function removeAddress(user: User, password: string): Promise<string | null> {
+/**
+ * Take your own address off your account again. You can still sign in with your username and password. Your other
+ * devices are signed out: if the address was somebody else's doing, they may be in already.
+ */
+export async function removeAddress(user: User, session: string | null, password: string): Promise<string | null> {
   const old = emailOf(user.id);
   if (!old) return 'There’s no address on your account.';
   const problem = await confirmPassword(user.id, password);
   if (problem) return problem;
-  transaction(() => clearAddress(user.id));
+  transaction(() => {
+    clearAddress(user.id);
+    forgetCode(session);
+  });
+  endSessions(user.id, session ?? '');
   sendNotice(old, user.id, 'removed');
   return null;
 }

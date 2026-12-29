@@ -30,9 +30,9 @@ export const PUT: APIRoute = async ({ request, locals, cookies }) => {
   return noStore(Response.json({ email: result.email }));
 };
 
-/** Take it off: `{ password }`. */
+/** Take it off, and sign out your other devices: `{ password }`. */
 export const DELETE: APIRoute = async ({ request, locals }) => {
   const { password } = await readJsonObject(request);
-  const error = await removeAddress(locals.user!, text(password));
+  const error = await removeAddress(locals.user!, locals.session, text(password));
   return error ? refused(error) : noStore(Response.json({ email: null }));
 };

@@ -40,18 +40,24 @@ if (Astro.request.method === 'POST') {
     const result = confirmAddress(user, session, token, form.code ?? '');
     if ('email' in result) {
       Astro.cookies.delete(CODE_COOKIE, { path: '/' });
-      return Astro.redirect('/account?email=saved', 303);
+      return Astro.redirect(`/account?email=${current ? 'changed' : 'saved'}`, 303);
     }
     error = result.error;
     startOver = result.over;
   } else if (form.intent === 'remove') {
-    error = (await removeAddress(user, form.password ?? '')) ?? '';
+    error = (await removeAddress(user, session, form.password ?? '')) ?? '';
     if (!error) return Astro.redirect('/account?email=removed', 303);
     startOver = true;
   } else {
     const again = form.intent === 'again';
     typed = form.email ?? '';
-    const made = again ? await addAgain(user, token) : await askToAdd(user, session, typed, form.password ?? '', token);
+    // The form had no password box when it was opened, just after a code or a reset link, and that has run out since.
+    const late = !again && form.password === undefined && !codeFresh(session);
+    const made = late
+      ? { error: 'It’s been over 10 minutes, so please type your password.' }
+      : again
+        ? await addAgain(user, token)
+        : await askToAdd(user, session, typed, form.password ?? '', token);
     if (!('error' in made)) {
       setCodeCookie(Astro.cookies, made, secure);
       return Astro.redirect('/account/email', 303);
@@ -77,7 +83,7 @@ const fresh = codeFresh(session);
           </a>
         </CodeForm>
         <p slot="below">
-          <a href="/games">Not now, back to your games</a>
+          <a href="/games">Back to your games</a>
         </p>
       </AuthCard>
     ) : (
@@ -127,7 +133,8 @@ const fresh = codeFresh(session);
             <form method="post" action="/account/email" class="stack" style="--gap: 12px">
               <input type="hidden" name="intent" value="remove" />
               <input type="text" name="username" value={user.username} autocomplete="username" hidden />
-              <p class="muted">You’ll sign in with your username, @{user.username}, and your password. If you forget it, only a site admin can help.</p>
+              <p class="muted">You’ll sign in with your username, @{user.username}, and your password. If you forget it, only a site admin can help. Your other
+                devices will be signed out.</p>
               <label class="field">
                 <span>Your password</span>
                 <input class="input" name="password" type="password" autocomplete="current-password" required />
@@ -139,7 +146,7 @@ const fresh = codeFresh(session);
           </details>
         )}
         <p slot="below">
-          <a href={current ? '/account' : '/games'}>{current ? 'Back to your account' : 'Not now, back to your games'}</a>
+          <a href={current ? '/account' : '/games'}>{current ? 'Back to your account' : 'Back to your games'}</a>
         </p>
       </AuthCard>
     )

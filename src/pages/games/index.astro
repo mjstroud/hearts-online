@@ -1,5 +1,6 @@
 ---
 import Layout from '../../layouts/Layout.astro';
+import { codeFresh } from '../../lib/server/auth';
 import { LATER_COOKIE, emailOf } from '../../lib/server/email';
 import { listGamesForUser } from '../../lib/server/games';
 import { emailOn } from '../../lib/server/mail';
@@ -8,17 +9,23 @@ import { SITE_NAME, timeAgo } from '../../lib/ui';
 
 const user = Astro.locals.user!;
 const games = listGamesForUser(user.id);
+const address = emailOf(user.id);
 const notices: Record<string, string> = {
   removed: 'You were removed from that game.',
   deleted: 'That game was deleted by its owner.',
   left: 'You left the game.',
   missing: 'We couldn’t find that game.',
-  'password-reset': 'Your new password is saved, and you’re signed in.',
-  code: 'You’re signed in. If you’ve forgotten your password, you have 10 minutes to choose a new one without it:',
+  'password-reset': `Your new password is saved, and you’re signed in.${address ? ` Codes for signing in go to ${address}. If that isn’t yours, change it on your Account page.` : ''}`,
+  // Named, because two people may share a mailbox, and gone once it isn't true any more.
+  ...(codeFresh(Astro.locals.session) && {
+    code: `You’re signed in as ${user.displayName} (@${user.username}). If you’ve forgotten this account’s password, you have 10 minutes to choose a new one without it:`,
+  }),
 };
 const byCode = Astro.url.searchParams.get('notice') === 'code';
+/** Good news, so not in red. */
+const good = byCode || Astro.url.searchParams.get('notice') === 'password-reset';
 /** Only here, never on the way to a table, and "Not now" puts it away for a month. Nobody has to. */
-const askForEmail = emailOn() && !emailOf(user.id) && !Astro.cookies.has(LATER_COOKIE);
+const askForEmail = emailOn() && !address && !Astro.cookies.has(LATER_COOKIE);
 const notice = notices[Astro.url.searchParams.get('notice') ?? ''];
 
 const real = games.filter((g) => g.mode === 'normal');
@@ -50,7 +57,7 @@ const groups: { title: string; items: GameListItem[] }[] = [
 
     {
       notice && (
-        <p class="alert" style="margin-bottom: 20px">
+        <p class:list={['alert', { ok: good }]} style="margin-bottom: 20px">
           {notice} {byCode && <a href="/account#password">choose a new password</a>}
         </p>
       )

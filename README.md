@@ -172,22 +172,23 @@ An admin is an account with the admin role, which is kept in the database. The f
 
 Some things are never possible: switching off or deleting an admin (take the role away first), and changing your own role, so there's always an admin. Taking the role away cancels every reset link that admin had made and nobody had used. If you took it away because you don't trust them, their account page lists everyone they made a link for: sign each of those out everywhere and send its owner a new link, in case they used one themselves. A backup they downloaded holds everything it held. Deleting an account wipes everything about the person, down to an empty row with the date it was deleted, but never touches a game, so scores and stats stay as they were, under "Former player". A game's own name stays too, so if it has theirs in it, have the host rename it first. The database file is rewritten to leave no trace, which holds everyone up for a moment once it's over about 20 MB, so delete accounts between play sessions, as for a release. Someone switched off or deleted keeps any seat they have until the host gives it to a cat.
 
-**Locked out of the only admin account?** Put a backup back from before you were, or change the account's row in a downloaded backup and restore that. There's no other way in, on purpose.
+**Locked out of the only admin account?** If it has an email address, sign in with a code and choose a new password on the Account page. If it doesn't, put a backup back from before you were locked out, or change the account's row in a downloaded backup and restore that. Without an address there's no other way in, on purpose.
 
 ### Email
 
 People can add an email address to their account. Then a 6-digit code sent to it gets them in when they've forgotten their password. Nobody has to: a username and password always work, and so does an admin's reset link. Everyone without one sees **Add your email** on the games page, and "Not now" puts it away for 30 days on that device. `/admin` counts who has added one and marks who hasn't.
 
-It goes through [Resend](https://resend.com), from one file (`src/lib/server/mail.ts`), so changing service means rewriting one function. The free plan allows 100 emails a day, shared by the real site and the dev site. The site stops itself at 90: 40 codes for signing in, 40 for adding an address and 10 notices that something was changed.
+It goes through [Resend](https://resend.com), from one file (`src/lib/server/mail.ts`), so changing service means rewriting one function. The free plan allows 100 emails a day, shared by the real site and the dev site. Each site stops itself at 90, counting only its own: 40 codes for signing in, 40 for adding an address and 10 notices that something was changed (at most 3 for one person).
 
 **To set it up** for one site:
 
 1. In Resend, turn on two-step sign-in (anyone in the account can read the codes), then add a domain of its own for sending: `mail.shootthesun.com` for the real site, `mail.dev.shootthesun.com` for the dev site. Add the DNS records it shows, to Cloudflare, as **DNS only**. Leave open and click tracking off.
 2. Once, for both: a TXT record `_dmarc` with `v=DMARC1; p=none;`. Some mail services refuse a domain without one.
 3. Make an API key with **Sending access**, for that one domain.
-4. In the Fly dashboard, set the app's secrets `RESEND_API_KEY` and `EMAIL_FROM` (`Shoot the Sun <hello@mail.shootthesun.com>`). The dev site needs `EMAIL_ALLOW` too. Never put a key in this repo.
+4. In the Fly dashboard, set the app's secrets `RESEND_API_KEY` and `EMAIL_FROM` (`Shoot the Sun <hello@mail.shootthesun.com>`). The dev site needs `EMAIL_ALLOW` too. Never put a key in this repo. Do this before releasing: everyone is asked to agree to a privacy page that says they can add an email, so there has to be somewhere to do it.
+5. Add your own address on the site, then look at `/admin`: it should say one was sent and none failed.
 
-**"It never came."** Look at the account on `/admin`: is the address right? Then find it in Resend's list of sent emails. **Delivered** means it's in their spam folder. **Bounced** means the address is wrong, and Resend won't write to it again until you take it off its blocked list. In the meantime, a reset link gets them in.
+**"It never came."** Look at the account on `/admin`: is the address right? Then find it in Resend's list of sent emails. **Delivered** means it's in their spam folder. **Bounced** means the address is wrong, and Resend won't write to it again until you take it off its blocked list. In the meantime, a reset link gets them in. If `/admin` says some **failed**, Resend turned them down, so they aren't in its list: the reason is in the app's logs in the Fly dashboard, on a line starting "An email".
 
 Whoever can read somebody's email can get into their account, as on most sites. For an admin that means everything on `/admin`, so an admin's mailbox needs two-step sign-in.
 
@@ -206,7 +207,7 @@ The two 14s are there because a copy on the volume is in Fly's snapshots of it t
 
 **To put one back.** A file named `restore.db` (or `restore.db.gz`, as `/admin` downloads it) next to the database takes its place the next time the server starts, if that's within the hour. It's checked first, and one that isn't a whole Shoot the Sun database, or has been waiting too long, is set aside as `refused-….db` and ignored. Everything played since the backup is lost from the site, but the database it replaced is kept.
 
-- **Accounts go back too.** Anyone switched off, deleted or signed out since the backup is back in on their old devices, and passwords and admin roles are as they were then. Do those again straight away. The record of what was done is in the `replaced-….db`. New accounts are open or paused as they were then, and a reset link made in the day before the backup works again until its 24 hours are up.
+- **Accounts go back too.** Anyone switched off, deleted or signed out since the backup is back in on their old devices, and passwords, email addresses and admin roles are as they were then. Do those again straight away. The record of what was done is in the `replaced-….db`. New accounts are open or paused as they were then, and a reset link made in the day before the backup works again until its 24 hours are up.
 - **If a migration did the damage, revert that release first** and let it deploy (below). The code that's running migrates whatever it opens, so the bad release would only do it again.
 - (The next two were rehearsed on the dev app on 2026-12-28, the second with the file already on its disk.)
 - **A copy that's already on the volume:** in GitHub, Actions → **Restore a copy** → Run workflow. Leave the file name blank to list what's there. It needs no `flyctl`.
@@ -302,7 +303,7 @@ src/
 - Passwords are hashed with scrypt. Sessions use random tokens, stored only as SHA-256 hashes, in `HttpOnly`, `SameSite=Lax` cookies.
 - State-changing requests must come from the same origin. The check works behind a TLS proxy.
 - Sign-in and sign-up attempts are rate-limited. Wrong passwords count against a username from one address at a time (an IPv6 /64 counts as one), so one person can't easily lock someone else out from elsewhere. A name also has a higher limit of its own, over all addresses. Changing your password signs out your other devices, cancels any reset link or code, and tells you by email if you've added one.
-- An emailed code is 6 digits, works once, for 10 minutes and 5 tries, and only in the browser that asked for it. Only hashes are stored. One address can ask for 3 in 15 minutes and 10 a day. Someone signed out gets the same answer whether or not an address has an account. An address is saved to an account only once its code has been typed, and adding one takes the password.
+- An emailed code is 6 digits, works once, for 10 minutes and 5 tries, and only in the browser that asked for it. Only hashes are stored. One address can be sent 3 in 15 minutes and 10 a day, whoever asks. Someone signed out gets the same answer whether or not an address has an account. (Enough wrong passwords do show that an address and a username belong together, to somebody who had both already.) An address is saved to an account only once its code has been typed, and adding one takes the password.
 - One person can try 20 wrong join codes in 15 minutes. Once a game has started or is full, its code shows nothing about it.
 - Accounts have limits far above ordinary use (`src/lib/server/limits.ts`): 10 unfinished games started (whoever hosts them now), 5 playtest tables, 20 new tables a day (rematches included) and 20 live streams. There can be 30 new accounts a day, 10 of them from one address.
 - Every page sends a small Content-Security-Policy (no plugins or `<base>`, forms post only to this site, and no other site can frame it), plus HSTS over https.

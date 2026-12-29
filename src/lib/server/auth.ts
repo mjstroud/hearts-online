@@ -244,7 +244,7 @@ export async function changePassword(userId: number, current: string, next: stri
 /** Choose a new password without the old one, just after signing in with an emailed code: that's how a forgotten one is replaced. */
 export async function choosePassword(session: string | null, userId: number, next: string): Promise<string | null> {
   if (next.length < 8 || next.length > 200) return 'Passwords need at least 8 characters.';
-  const late = 'It’s been over 10 minutes since you signed in with a code. Type your current password, or sign in with a new code.';
+  const late = 'It’s been over 10 minutes since you signed in with a code. Type your current password, or sign out and back in with a new code.';
   if (!codeFresh(session)) return late;
   const hash = await hashPassword(next);
   const problem = transaction(() => {

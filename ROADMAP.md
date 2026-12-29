@@ -453,7 +453,7 @@ This is everything a stranger needs before they can sit down.
 
 - **Email for the people already playing** (migration v12). Nobody's account is deleted or replaced: everyone keeps theirs, and is asked on the games page to add an email. "Not now" is fine, and a username and password go on working. A 6-digit code by email gets anyone with an address back in. `/admin` marks who hasn't added one, for the owner to chase later. README → Email describes it.
 - **Then open sign-up by email.** New accounts start with an address and its code, and a password is optional.
-  - Plan the store app's token sign-in at the same time.
+  - Plan the store app's token sign-in at the same time, with an endpoint for changing a password (only the Account page can today).
 - **S–M, maybe: Google sign-in,** after email works. It's mostly useful for public players. If the store app offers Google sign-in, Apple's rules generally require an Apple-approved privacy-friendly option as well (Sign in with Apple qualifies). So decide on Google when the app is closer.
 - **M: chat moderation before public tables.** Phase 4 has no deleting, which is fine for the family. Strangers sharing a table need at least report, block and a host mute.
 - **L:** public lobbies (a migration):
@@ -590,7 +590,7 @@ Ideas worth keeping that aren't planned:
 
 ## Rollout
 
-- **Try everything on the dev site first** (dev.shootthesun.com, deployed from the `dev` branch), then release `dev` to `main` between play sessions. CI takes a Fly volume snapshot of the real site before every deploy. Migrations so far, each with a snapshot: v7 (terms acceptance, done), v8 (removed players, done), v9 (chat, Phase 4b, done), v10 (themes, Phase 5c, done), then later ones for email sign-in and public lobbies.
+- **Try everything on the dev site first** (dev.shootthesun.com, deployed from the `dev` branch), then release `dev` to `main` between play sessions. CI takes a Fly volume snapshot of the real site before every deploy. Migrations so far, each with a snapshot: v7 (terms acceptance, done), v8 (removed players, done), v9 (chat, Phase 4b, done), v10 (themes, Phase 5c, done), v11 (admin controls, Phase 6, done), v12 (email, Phase 6), then a later one for public lobbies.
 - **The dev site is the https test bed** for service workers, home-screen installs and push on real phones.
 - **Real-iPhone loop:** run `npm run dev -- --host`, then open the PC's network address on an iPhone on the same Wi-Fi. Sign-in works over plain http there. Service workers, home-screen installs and push need https, so test those on the dev site (dev.shootthesun.com).
 - **The GitHub repo is public.** Cat photos go in the database, not the repo.

@@ -41,7 +41,12 @@ if (Astro.request.method === 'POST') {
     // A new code, for what's typed on this page or the sign-in page, or for the same as last time.
     const waiting = form.intent === 'again' ? waitingCode(token, 'signin') : null;
     typed = waiting?.typed ?? form.username ?? '';
-    const made = waiting?.tooSoon ? { error: TOO_SOON } : askToSignIn(typed, ip, token);
+    const made =
+      form.intent === 'again' && !waiting
+        ? { error: 'That code has run out. Ask for a new one.' }
+        : waiting?.tooSoon
+          ? { error: TOO_SOON }
+          : askToSignIn(typed, ip, token);
     if (!('error' in made)) {
       setCodeCookie(Astro.cookies, made, isSecure(Astro.request));
       return Astro.redirect(withNext('/login/code'), 303);

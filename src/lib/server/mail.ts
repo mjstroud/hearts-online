@@ -98,7 +98,11 @@ const PASSING = new Set(['unreachable', 'rate_limit_exceeded', 'application_erro
 export async function sendMail(kind: MailKind, userId: number | null, mail: Mail): Promise<string | null> {
   try {
     if (!emailOn()) return 'off';
-    if (!roomFor(kind)) return 'day_full';
+    if (!roomFor(kind)) {
+      // Nobody is waiting for a notice, so nobody would find out that it didn't go. /admin counts these.
+      if (kind === 'notice') sql('INSERT INTO email_log (at, kind, user_id, error) VALUES (?, ?, ?, ?)').run(now(), kind, userId, 'day_full');
+      return 'day_full';
+    }
     if (!onDevList(mail.to)) return 'not_on_dev_list';
     // Counted before it's sent, so a burst can't go past the day's limit.
     const id = Number(sql('INSERT INTO email_log (at, kind, user_id, error) VALUES (?, ?, ?, ?)').run(now(), kind, userId, SENDING).lastInsertRowid);
@@ -145,6 +149,9 @@ const NOTICES = {
 /** Tell someone about a change to their account, at an address it has or had. Doesn't wait, and it's no matter if it fails. */
 export function sendNotice(to: string | null, userId: number, what: keyof typeof NOTICES): void {
   if (!to) return;
+  // A few a day each, or somebody changing their own password over and over would use up everyone's.
+  const { n } = sql("SELECT COUNT(*) AS n FROM email_log WHERE kind = 'notice' AND user_id = ? AND at > ?").get(userId, now() - DAY) as { n: number };
+  if (n >= 3) return;
   void sendMail('notice', userId, {
     to,
     subject: `Your ${SITE_NAME} account was changed`,

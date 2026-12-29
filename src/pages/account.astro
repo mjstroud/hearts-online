@@ -38,7 +38,8 @@ if (Astro.request.method === 'POST') {
         : await changePassword(user.id, form.currentPassword, form.newPassword ?? '')) ?? '';
       if (!error) {
         deleteOtherSessions(user.id, Astro.cookies.get(SESSION_COOKIE)?.value);
-        saved = 'Password changed. Any other devices have been signed out.';
+        const to = emailOf(user.id);
+        saved = `Password changed. Any other devices have been signed out.${to ? ` Codes for signing in go to ${to}. If that isn’t yours, change it below, under Email.` : ''}`;
       }
     }
   }
@@ -50,7 +51,8 @@ if (Astro.request.method === 'POST') {
   else if (photo === 'removed') saved = 'Photo removed.';
   const email = cameFromHere(Astro.request) ? Astro.url.searchParams.get('email') : null;
   if (email === 'saved') saved = 'Your email is saved. You can sign in with it or with your username, and your password is the same as before.';
-  else if (email === 'removed') saved = 'Your email has been taken off your account.';
+  else if (email === 'changed') saved = 'Your new email is saved. Any other devices have been signed out.';
+  else if (email === 'removed') saved = 'Your email has been taken off your account. Any other devices have been signed out.';
 }
 const address = emailOf(user.id);
 const byCode = codeFresh(Astro.locals.session);
@@ -73,7 +75,8 @@ const byCode = codeFresh(Astro.locals.session);
         <noscript><p class="hint">Changing your photo needs JavaScript, which is turned off in this browser.</p></noscript>
       </div>
 
-      <form method="post" class="panel panel-pad stack">
+      {/* These go to the top of the page, where the answer is, even from a link to #password. */}
+      <form method="post" action="/account" class="panel panel-pad stack">
         <input type="hidden" name="intent" value="profile" />
         <h2 class="panel-title">Profile</h2>
         <label class="field">
@@ -96,7 +99,7 @@ const byCode = codeFresh(Astro.locals.session);
             <p class="muted small address">
               {address ? (
                 <>
-                  <strong>{address}</strong> is on your account, so we can email you a code if you ever forget your password.
+                  <strong>{address}</strong> is on your account{emailOn() && ', so we can email you a code if you ever forget your password'}.
                 </>
               ) : (
                 'Add one and a forgotten password can’t lock you out: we’ll email you a code instead. You don’t have to.'
@@ -130,13 +133,16 @@ const byCode = codeFresh(Astro.locals.session);
         <div><a class="btn" href="/account/theme">{user.theme ? 'Change your colours' : 'Choose colours'}</a></div>
       </section>
 
-      <form method="post" class="panel panel-pad stack password" id="password">
+      <form method="post" action="/account" class="panel panel-pad stack password" id="password">
         <input type="hidden" name="intent" value="password" />
         <h2 class="panel-title">Change password</h2>
         <input type="text" name="username" value={user.username} autocomplete="username" hidden />
         {
           byCode ? (
-            <p class="muted small">You’ve just signed in with a code, so you don’t need your old password. This lasts 10 minutes.</p>
+            <p class="muted small address">
+              This is for <strong>{user.displayName}</strong> (@{user.username}). You’ve just come in with a code or a reset link, so you don’t
+              need the old password. This lasts 10 minutes.
+            </p>
           ) : (
             <label class="field">
               <span>Current password</span>

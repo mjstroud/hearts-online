@@ -38,14 +38,15 @@ it('deletes what admins did after a year, old copies after 14 days, what was ema
   code('later', 48 * 60);
   // An older release deleted this one, and left its address behind.
   first.sql("INSERT INTO users (username, display_name, created_at, deleted_at, email, email_key) VALUES ('deleted:9', 'Former player', 0, 1, 'a@example.com', 'a@example.com')").run();
+  first.sql("INSERT INTO users (username, display_name, created_at, email, email_key) VALUES ('gran', 'Gran', 0, 'gran@example.com', 'gran@example.com')").run();
   for (const days of [366, 364.5, 1]) did(days);
   for (const days of [15, 13.5, 1]) copy(days);
   // The newest database, asked straight, so nothing is pruned by looking.
   const count = (from: string) => (g.__heartsDb as unknown as typeof first.db).prepare(`SELECT 1 FROM ${from}`).all().length;
   const left = () => [count('admin_actions'), fs.readdirSync(dir).filter((f) => f.startsWith('pre-')).length, count('email_log'), count('email_codes'), count('users WHERE email IS NOT NULL OR email_key IS NOT NULL')];
-  expect(left()).toEqual([3, 3, 3, 3, 1]);
+  expect(left()).toEqual([3, 3, 3, 3, 2]);
   await start();
-  expect(left()).toEqual([2, 2, 2, 2, 0]);
+  expect(left()).toEqual([2, 2, 2, 2, 1]);
   vi.advanceTimersByTime(DAY);
-  expect(left()).toEqual([1, 1, 1, 1, 0]);
+  expect(left()).toEqual([1, 1, 1, 1, 1]);
 });

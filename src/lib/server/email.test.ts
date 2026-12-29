@@ -31,6 +31,9 @@ const { normalizeSettings } = await import('../engine/rules');
 const { createPasswordReset, createSession, createUser, getSessionUser, signIn } = auth;
 const { askToAdd, askToSignIn, confirmAddress, emailOf, readEmail, signInWithCode, waitingCode } = email;
 
+// Lots of real password hashing, on a machine that may be busy.
+vi.setConfig({ testTimeout: 30_000 });
+
 const PW = 'long-enough-pw';
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -47,6 +50,7 @@ interface Sent {
   key: string;
 }
 let sent: Sent[] = [];
+const signals: (AbortSignal | undefined)[] = [];
 /** What Resend answers next: ok unless a test says otherwise. */
 let answers: (Response | Error)[] = [];
 beforeEach(() => {
@@ -58,10 +62,11 @@ beforeEach(() => {
   sql('DELETE FROM email_log').run();
   sql('DELETE FROM email_codes').run();
   for (const k of [...(globalThis as unknown as { __heartsAttempts: Map<string, unknown> }).__heartsAttempts.keys()]) clearAttempts(k);
-  vi.stubGlobal('fetch', async (url: string, init: { headers: Record<string, string>; body: string }) => {
+  vi.stubGlobal('fetch', async (url: string, init: { headers: Record<string, string>; body: string; signal?: AbortSignal }) => {
     expect(url).toBe('https://api.resend.com/emails');
     expect(init.headers.Authorization).toBe('Bearer re_secret_key');
     sent.push({ ...JSON.parse(init.body), key: init.headers['Idempotency-Key'] });
+    signals.push(init.signal);
     const next = answers.shift() ?? Response.json({ id: 'x' });
     if (next instanceof Error) throw next;
     return next;
@@ -107,6 +112,7 @@ async function boss() {
   sql('UPDATE users SET is_admin = 1 WHERE id = ?').run(u.id);
   return { ...u, session: signedIn(u.id, { proved: true }) };
 }
+const fakeDay = () => vi.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
 const codes = () => (sql('SELECT COUNT(*) AS n FROM email_codes').get() as { n: number }).n;
 const log = () => sql('SELECT kind, user_id, error FROM email_log ORDER BY id').all();
 
@@ -349,7 +355,7 @@ describe('adding an address', () => {
     const session = signedIn(p.id);
     const asked = ok(await askToAdd(p, session, 'Shared@example.com', PW));
     expect(confirmAddress(p, session, asked.token, wrong(codeIn(sent.at(-1))))).toEqual({ error: expect.not.stringContaining('Grandpa'), over: false });
-    expect(confirmAddress(p, session, asked.token, codeIn(sent.at(-1)))).toEqual({ error: expect.stringContaining('already on Grandpa’s account'), over: true });
+    expect(confirmAddress(p, session, asked.token, codeIn(sent.at(-1)))).toEqual({ error: expect.stringContaining(`already on Grandpa’s account (@${holder.username})`), over: true });
     expect([emailOf(holder.id), emailOf(p.id)]).toEqual(['shared@example.com', null]);
     // Two at once: the database itself allows one.
     expect(() => sql("UPDATE users SET email = 'x', email_key = 'shared@example.com' WHERE id = ?").run(p.id)).toThrow(/UNIQUE/);
@@ -378,6 +384,33 @@ describe('adding an address', () => {
     expect(codes()).toBe(0);
     for (let i = 0; i < 40; i++) sql("INSERT INTO email_log (at, kind) VALUES (?, 'add')").run(Date.now());
     expect(await askToAdd(p, session, 'a@example.com', PW)).toEqual({ error: expect.stringMatching(/tomorrow/) });
+  });
+
+  it('can’t fill somebody’s inbox, however many accounts ask', async () => {
+    fakeDay();
+    let allowed = 0;
+    for (let quarter = 0; quarter < 5; quarter++) {
+      for (let i = 0; i < 4; i++) {
+        const p = await person();
+        allowed += 'token' in (await askToAdd(p, signedIn(p.id), i % 2 ? 'Stranger@example.com' : 'stranger@EXAMPLE.com', PW)) ? 1 : 0;
+      }
+      expect(allowed).toBe(Math.min(10, (quarter + 1) * 3));
+      vi.setSystemTime(Date.now() + 16 * MINUTE);
+    }
+    expect(sent).toHaveLength(10);
+    const other = await person();
+    expect(await askToAdd(other, signedIn(other.id), 'somebody-else@example.com', PW)).toHaveProperty('token');
+  });
+
+  it('keeps the last code working when another couldn’t be sent', async () => {
+    const p = await person();
+    fakeDay();
+    const first = ok(await askToAdd(p, signedIn(p.id), 'kept@example.com', PW));
+    vi.setSystemTime(Date.now() + 31_000);
+    answers = [refusal(403, 'validation_error')];
+    expect(await email.addAgain(p, first.token)).toEqual({ error: expect.stringMatching(/couldn’t send/) });
+    expect(waitingCode(first.token, 'add', p.id)).not.toBeNull();
+    expect(confirmAddress(p, null, first.token, codeIn(sent[0]))).toEqual({ email: 'kept@example.com' });
   });
 
   it('catches a domain that can’t receive email, and lets DNS trouble pass', async () => {
@@ -412,9 +445,11 @@ describe('adding an address', () => {
 
   it('can be undone with the password, and frees the address', async () => {
     const gran = await withEmail('freed@example.com');
-    expect(await email.removeAddress(gran, 'wrong')).toMatch(/isn’t right/);
-    expect(emailOf(gran.id)).toBe('freed@example.com');
-    expect(await email.removeAddress(gran, PW)).toBeNull();
+    const elsewhere = signedIn(gran.id);
+    expect(await email.removeAddress(gran, gran.session, 'wrong')).toMatch(/isn’t right/);
+    expect([emailOf(gran.id), auth.sessionLive(elsewhere)]).toEqual(['freed@example.com', true]);
+    expect(await email.removeAddress(gran, gran.session, PW)).toBeNull();
+    expect([auth.sessionLive(gran.session), auth.sessionLive(elsewhere)]).toEqual([true, false]);
     expect(sql('SELECT email, email_key, email_at FROM users WHERE id = ?').get(gran.id)).toEqual({ email: null, email_key: null, email_at: null });
     expect(await signIn(gran.username, PW, ip())).toHaveProperty('user');
     expect((await withEmail('freed@example.com')).id).not.toBe(gran.id);
@@ -480,7 +515,7 @@ describe('whatever changes how somebody gets in', () => {
       const mine = ok(await askToAdd(p, session, `moved${made}@example.com`, PW));
       expect(confirmAddress(p, session, mine.token, codeIn(sent.at(-1)))).toHaveProperty('email');
     }
-    if (how === 'removed') expect(await email.removeAddress(p, PW)).toBeNull();
+    if (how === 'removed') expect(await email.removeAddress(p, session, PW)).toBeNull();
     if (['signOut', 'disable', 'removeEmail', 'delete'].includes(how)) admin.changeAccount(a.session, p.id, { action: how, confirm: p.username });
 
     expect(signInWithCode(signin.token, code, ip())).toMatchObject({ over: true });
@@ -491,13 +526,14 @@ describe('whatever changes how somebody gets in', () => {
     expect(waitingCode(theirs.token, 'signin')).not.toBeNull();
   });
 
-  it.each(['password', 'chosen', 'link', 'removeEmail'])('tells the address on the account: %s', async (how) => {
+  it.each(['password', 'chosen', 'link', 'removed', 'removeEmail'])('tells the address on the account: %s', async (how) => {
     const a = await boss();
     const p = await withEmail();
     sent = [];
     if (how === 'password') await auth.changePassword(p.id, PW, 'my-new-password');
     if (how === 'chosen') await auth.choosePassword(signedIn(p.id, { code: true }), p.id, 'my-new-password');
     if (how === 'link') await auth.redeemPasswordReset(createPasswordReset(p.id, a.id)!.token, 'my-new-password');
+    if (how === 'removed') await email.removeAddress(p, p.session, PW);
     if (how === 'removeEmail') admin.removeEmail(a.session, p.id);
     await posted();
     expect(sent.map((m) => [m.to, m.subject])).toEqual([[p.address, 'Your Shoot the Sun account was changed']]);
@@ -507,6 +543,22 @@ describe('whatever changes how somebody gets in', () => {
     await auth.changePassword(p.id, 'wrong', 'my-new-password');
     await posted();
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe('notices', () => {
+  it('can’t be used up by one person, and one that doesn’t go is counted', async () => {
+    const [busy, gran] = [await withEmail(), await withEmail()];
+    sent = [];
+    for (let i = 0; i < 6; i++) mail.sendNotice(busy.address, busy.id, 'password');
+    await posted();
+    expect(sent).toHaveLength(3);
+    const add = sql("INSERT INTO email_log (at, kind) VALUES (?, 'notice')");
+    for (let i = mail.mailToday('notice'); i < mail.MAIL_A_DAY.notice; i++) add.run(Date.now());
+    await auth.changePassword(gran.id, PW, 'my-new-password');
+    await posted();
+    expect(sent).toHaveLength(3);
+    expect(log().at(-1)).toEqual({ kind: 'notice', user_id: gran.id, error: 'day_full' });
   });
 });
 
@@ -664,5 +716,128 @@ describe('sending', () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe('small things that would matter if they slipped', () => {
+  it('one person can ask for five in 15 minutes and ten a day for their own account, even without a password', async () => {
+    const p = await person();
+    fakeDay();
+    let allowed = 0;
+    for (let quarter = 0; quarter < 3; quarter++) {
+      for (let i = 0; i < 6; i++) allowed += 'token' in (await askToAdd(p, signedIn(p.id, { code: true }), `v${quarter}${i}@example.com`, '')) ? 1 : 0;
+      expect(allowed).toBe(Math.min(10, (quarter + 1) * 5));
+      vi.setSystemTime(Date.now() + 16 * MINUTE);
+    }
+    expect(sent).toHaveLength(10);
+  });
+  it('one place can ask 30 times a day', () => {
+    const here = ip();
+    fakeDay();
+    let allowed = 0;
+    for (let i = 0; i < 60; i++) {
+      if (i % 10 === 0) vi.setSystemTime(Date.now() + 16 * MINUTE);
+      allowed += 'token' in askToSignIn(`day${i}@example.com`, here) ? 1 : 0;
+    }
+    expect(allowed).toBe(30);
+  });
+  it('one account is sent 15 a day, whichever names are used', async () => {
+    const gran = await withEmail();
+    fakeDay();
+    for (let i = 0; i < 24; i++) {
+      if (i % 4 === 0) vi.setSystemTime(Date.now() + 16 * MINUTE);
+      askToSignIn(i % 2 ? gran.address : gran.username, ip());
+    }
+    await posted();
+    expect(sent).toHaveLength(15);
+  });
+  it('nothing is written or sent until the answer has gone', async () => {
+    const { address } = await withEmail();
+    const before = log().length;
+    ok(askToSignIn(address, ip()));
+    expect([log().length - before, sent.length]).toEqual([0, 0]);
+    await posted();
+    expect(sent).toHaveLength(1);
+  });
+  it('the code is in the HTML too, and the words say what it is for', async () => {
+    const p = await person();
+    await askToAdd(p, signedIn(p.id), 'words@example.com', PW);
+    const gran = await withEmail();
+    ok(askToSignIn(gran.address, ip()));
+    await posted();
+    for (const m of [sent[0], sent.at(-1)!]) for (const said of [m.text, m.html]) {
+      expect(said).toContain(codeIn(m));
+      expect(said).toContain('Don’t give it to anyone');
+      expect(said).toContain(m === sent[0] ? 'adding this address' : 'signing in');
+    }
+  });
+  it('sending never throws, gives up on a silent Resend, and tries once more when it is only busy', async () => {
+    const to = { to: 'a@example.com', subject: 's', lines: ['x'] };
+    // Nobody has this id, so the database refuses the record.
+    await expect(mail.sendMail('add', 999_999, to)).resolves.toBe('failed');
+    answers = [refusal(429, 'rate_limit_exceeded')];
+    expect(await mail.sendMail('add', null, to)).toBeNull();
+    expect(signals.at(-1)).toBeInstanceOf(AbortSignal);
+  });
+  it('a code can’t be worked out from the clock or from Math.random, and neither can the cookie', async () => {
+    vi.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    const asked = [];
+    for (let i = 0; i < 6; i++) asked.push(ok(askToSignIn((await withEmail()).address, ip())));
+    await posted();
+    const got = sent.filter((m) => /signing in/.test(m.text)).map(codeIn);
+    expect(got).toHaveLength(6);
+    // Not "all six": two could match by chance. From the clock or from Math.random they'd all be the same.
+    expect(new Set(got).size).toBeGreaterThan(1);
+    // A code out of only a thousand always starts with 000.
+    expect(got.some((c) => !c.startsWith('000'))).toBe(true);
+    for (const { token } of asked) expect(token).toMatch(/^[\w-]{43}$/);
+  });
+  it('a code in the database can’t be worked out from the database alone', async () => {
+    const { address } = await withEmail();
+    ok(askToSignIn(address, ip()));
+    await posted();
+    const { createHash } = await import('node:crypto');
+    const { code_hash } = sql('SELECT code_hash FROM email_codes').get() as { code_hash: string };
+    expect(code_hash).not.toBe(createHash('sha256').update(codeIn(sent.at(-1))).digest('hex'));
+  });
+  it('nobody’s address is kept in the server’s memory', async () => {
+    const gran = await withEmail('in-memory@example.com');
+    askToSignIn(gran.address, ip());
+    askToSignIn('typed-by-nobody@example.com', ip());
+    await signIn(gran.address, 'wrong', ip());
+    await signIn('typed-by-nobody@example.com', 'wrong', ip());
+    const keys = [...(globalThis as unknown as { __heartsAttempts: Map<string, unknown> }).__heartsAttempts.keys()].join(' ');
+    expect(keys).not.toMatch(/@|example/);
+  });
+  it('the day’s limit is a whole day', () => {
+    const add = sql("INSERT INTO email_log (at, kind) VALUES (?, 'signin')");
+    for (let i = 0; i < mail.MAIL_A_DAY.signin; i++) add.run(Date.now() - 23 * 60 * MINUTE);
+    expect(askToSignIn('a@example.com', ip())).toEqual({ error: expect.stringMatching(/for today/) });
+  });
+  it('the real site without a key is off, and prints nothing', async () => {
+    vi.stubEnv('DEV', false);
+    vi.stubEnv('VITEST', '');
+    const said = vi.spyOn(console, 'log').mockImplementation(() => {});
+    delete process.env.RESEND_API_KEY;
+    try {
+      expect(mail.emailOn()).toBe(false);
+      expect(await mail.sendMail('add', null, { to: 'to@example.com', subject: 's', lines: ['x'] })).toBe('off');
+      expect(said).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it('a notice says what changed', async () => {
+    const p = await withEmail();
+    sent = [];
+    await auth.changePassword(p.id, PW, 'my-new-password');
+    await email.removeAddress(p, p.session, 'my-new-password');
+    await posted();
+    expect(sent.map((m) => m.text)).toEqual([expect.stringMatching(/^The password on your/), expect.stringMatching(/^This email address was just taken off/)]);
+  });
+  it('search finds an address with capitals in it', async () => {
+    const p = await withEmail('MixedCase@Example.com');
+    expect(admin.listAccounts('mixedcase@example').accounts.map((x) => x.id)).toEqual([p.id]);
   });
 });

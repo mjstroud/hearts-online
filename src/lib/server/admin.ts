@@ -480,7 +480,7 @@ export function changeAccount(session: string | null, userId: number, input: Rec
       return { done: 'Signed out everywhere. Any reset link is cancelled too.' };
     case 'removeEmail':
       removeEmail(session, userId);
-      return { done: 'Email address removed.' };
+      return { done: 'Email address removed. Any reset link is cancelled too.' };
     case 'disable':
       disable(session, userId);
       return { done: 'Account switched off.' };
