@@ -159,3 +159,9 @@ export async function readCapped(request: Request, limit: number): Promise<Uint8
 export function jsonTooSoon(message: string, retryAfterMs: number): Response {
   return Response.json({ error: message, retryAfterMs }, { status: 429, headers: { 'Retry-After': String(Math.ceil(retryAfterMs / 1000)) } });
 }
+
+/**
+ * Whether the browser says this page load came from this site: a link, a form, or the redirect after one.
+ * False for an address typed in or opened from somewhere else, and for a browser too old to say.
+ */
+export const cameFromHere = (request: Request): boolean => request.headers.get('sec-fetch-site') === 'same-origin';

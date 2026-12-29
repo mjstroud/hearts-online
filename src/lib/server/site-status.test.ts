@@ -12,7 +12,8 @@ const { createSession, createUser, getSessionUser, getUser } = await import('./a
 const { sql } = await import('./db');
 const { createGame, createPlaytest } = await import('./games');
 const { subscribe } = await import('./hub');
-const { siteStatus } = await import('./site-status');
+const { makeBackup, siteStatus } = await import('./site-status');
+const { setAdmin } = await import('./admin');
 const { normalizeSettings } = await import('../engine/rules');
 const { GET } = await import('../../pages/api/admin/status');
 const { POST } = await import('../../pages/api/admin/backup');
@@ -69,6 +70,13 @@ describe('downloading a backup', () => {
     // The right password, but the sign-in ended while it was being checked.
     expect((await askBackup(boss, { password: 'boss-password' }, 'long gone')).status).toBe(404);
     expect(siteStatus().lastDownloadAt).toBeNull();
+    // Or somebody took the role away in that moment.
+    const second = (await createUser('second', 'Second', 'second-password'))!;
+    sql('UPDATE users SET is_admin = 1 WHERE id = ?').run(second.id);
+    const theirs = sessionOf(second);
+    setAdmin(getSessionUser(createSession(boss.id, { proved: true }).token)!.id, second.id, false);
+    expect((await makeBackup(theirs)).status).toBe(404);
+    expect(sql("SELECT 1 FROM admin_actions WHERE action = 'backup'").all()).toEqual([]);
   });
 
   it('sends the whole database, checked and zipped, and leaves no copy behind', async () => {
@@ -87,6 +95,8 @@ describe('downloading a backup', () => {
     expect(copy.prepare('PRAGMA user_version').get()).toEqual(sql('PRAGMA user_version').get());
     copy.close();
     expect(siteStatus().lastDownloadAt).toBeGreaterThan(Date.now() - 60_000);
+    // It's the most an admin can take, so it's in the record with everything else.
+    expect(sql("SELECT admin_id, user_id FROM admin_actions WHERE action = 'backup'").all()).toEqual([{ admin_id: boss.id, user_id: null }]);
   });
 
   it('stops after too many wrong passwords', async () => {

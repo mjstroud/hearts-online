@@ -229,13 +229,17 @@ const hashToken = (token: string) => createHash('sha256').update(token).digest('
 
 /**
  * Sign someone in. Every way in ends here, so this is where a switched-off or deleted account is
- * refused, whatever route forgot to ask. `proved`: they typed their password just now.
+ * refused, whatever route forgot to ask. `proved`: they typed their password just now, which is only
+ * kept for an admin. Nobody else has a use for it.
  */
 export function createSession(userId: number, { proved = false } = {}): { token: string; expires: Date } {
   const token = randomBytes(32).toString('base64url');
   const t = now();
   const expires = t + SESSION_DAYS * DAY;
-  const made = sql(`INSERT INTO sessions (id, user_id, expires_at, auth_at) SELECT ?, u.id, ?, ? FROM users u WHERE u.id = ? AND ${USABLE}`).run(
+  const made = sql(
+    `INSERT INTO sessions (id, user_id, expires_at, auth_at)
+       SELECT ?, u.id, ?, CASE WHEN u.is_admin = 1 THEN ? END FROM users u WHERE u.id = ? AND ${USABLE}`,
+  ).run(
     hashToken(token),
     expires,
     proved ? t : null,

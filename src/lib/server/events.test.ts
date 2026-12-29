@@ -8,7 +8,8 @@ import type { GameView } from '../types';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-test-'));
 process.env.DATABASE_PATH = path.join(dir, 'test.db');
 const { sql } = await import('./db');
-const { createSession, endSessions, getSessionUser } = await import('./auth');
+const { createSession, deleteSession, endSessions, getSessionUser } = await import('./auth');
+const { deleteAccount, signOutEverywhere } = await import('./admin');
 const { createGame, joinGame, performAction } = await import('./games');
 const { normalizeSettings } = await import('../engine/rules');
 const { GET } = await import('../../pages/api/games/[id]/events');
@@ -20,22 +21,27 @@ function addUser(): number {
   return Number(res.lastInsertRowid);
 }
 
+const sessionFor = (userId: number, proved = false) => getSessionUser(createSession(userId, { proved }).token)!.id;
+
 /** Opens a player's live stream. close() hangs up and returns every event the stream sent. */
-async function openStream(gameId: string, userId: number) {
+async function openStream(gameId: string, userId: number, session = sessionFor(userId)) {
   const hangUp = new AbortController();
   const request = new Request(`http://localhost/api/games/${gameId}/events`, { signal: hangUp.signal });
-  const session = getSessionUser(createSession(userId).token)!.id;
   const res = (await GET({ params: { id: gameId }, locals: { user: { id: userId }, session }, request } as never)) as Response;
   const reader = res.body!.getReader();
-  /** Every event sent, once the stream has ended. */
-  const drain = async () => {
-    let text = '';
+  /** Hands over each piece as it arrives, until the stream ends. */
+  const read = async (each: (text: string) => void) => {
     const decoder = new TextDecoder();
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      text += decoder.decode(value, { stream: true });
+      each(decoder.decode(value, { stream: true }));
     }
+  };
+  /** Every event sent, once the stream has ended. */
+  const drain = async () => {
+    let text = '';
+    await read((piece) => (text += piece));
     return text
       .split('\n\n')
       .map((block) => /^event: (\w+)\ndata: (.*)$/s.exec(block))
@@ -49,7 +55,17 @@ async function openStream(gameId: string, userId: number) {
     },
     /** For a stream the server hangs up on itself. */
     drain,
+    read,
   };
+}
+
+const soon = () => new Promise((r) => setTimeout(r, 15));
+const player = (view: GameView, userId: number) => view.players.find((p) => p.userId === userId)!;
+/** Reads a stream as it goes, to see what has arrived and whether the server has hung up. */
+function watch(stream: Awaited<ReturnType<typeof openStream>>) {
+  const seen = { text: '', ended: false, states: () => [...seen.text.matchAll(/^event: state\ndata: (.*)$/gm)].map((m) => JSON.parse(m[1]) as GameView) };
+  void stream.read((text) => (seen.text += text)).then(() => (seen.ended = true));
+  return seen;
 }
 
 describe('live stream', () => {
@@ -108,13 +124,51 @@ describe('live stream', () => {
     joinGame(id, bob);
     const bobStream = await openStream(id, bob);
     const aliceStream = await openStream(id, alice);
+    const early = watch(bobStream);
     endSessions(alice);
+    // The table is told by that alone, not by whatever happens next.
+    await soon();
+    expect(player(early.states().at(-1)!, alice).online).toBe(false);
     // Nothing more reaches her, whatever happens at the table.
     const seen = (await aliceStream.drain()).length;
     performAction(id, alice, { type: 'shuffleSeats' });
     expect(seen).toBe(2);
-    const last = (await bobStream.close()).filter((e) => e.event === 'state').at(-1)!.data as GameView;
-    expect(last.players.find((p) => p.userId === alice)!.online).toBe(false);
+    await soon();
+    expect(player(early.states().at(-1)!, alice).online).toBe(false);
+    void bobStream.close();
+  });
+
+  it('hangs up on just the device that was signed out, and never on the one an admin is using', async () => {
+    const boss = addUser();
+    sql('UPDATE users SET is_admin = 1 WHERE id = ?').run(boss);
+    const id = createGame(boss, 'Three devices', normalizeSettings({}));
+    const phone = createSession(boss).token;
+    const desk = sessionFor(boss, true);
+    const streams = [await openStream(id, boss, desk), await openStream(id, boss, getSessionUser(phone)!.id), await openStream(id, boss)];
+    const watched = streams.map(watch);
+    // Looked at within milliseconds, so it can't be the 25-second check that closed one.
+    const ended = async () => (await soon(), watched.map((w) => w.ended));
+    expect(await ended()).toEqual([false, false, false]);
+    deleteSession(phone);
+    expect(await ended()).toEqual([false, true, false]);
+    signOutEverywhere(desk, boss);
+    expect(await ended()).toEqual([false, true, true]);
+    endSessions(boss);
+    expect(await ended()).toEqual([true, true, true]);
+  });
+
+  it('shows the table “Former player” the moment an account is deleted', async () => {
+    const [boss, alice, bob] = [addUser(), addUser(), addUser()];
+    sql('UPDATE users SET is_admin = 1 WHERE id = ?').run(boss);
+    const id = createGame(alice, 'Deleted', normalizeSettings({}));
+    joinGame(id, bob);
+    const stream = await openStream(id, bob);
+    const seen = watch(stream);
+    const { username } = sql('SELECT username FROM users WHERE id = ?').get(alice) as { username: string };
+    deleteAccount(sessionFor(boss, true), alice, username);
+    await soon();
+    expect(player(seen.states().at(-1)!, alice).name).toBe('Former player');
+    void stream.close();
   });
 
   it('refuses a sign-in that has ended, and notices within 25 seconds if one ends by itself', async () => {

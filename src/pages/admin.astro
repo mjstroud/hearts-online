@@ -9,14 +9,13 @@ import {
   type AdminActionName,
   AdminError,
   listAccounts,
+  type RecordName,
   pauseSignups,
-  provenAdmin,
   recentActions,
+  setCatPhoto,
 } from '../lib/server/admin';
 import { type CatSummary, confirmPassword, findCat, isAdmin, listCats, proveSession, provenUntil, unproveSession } from '../lib/server/auth';
-import { removeAvatar } from '../lib/server/avatars';
-import { publishPlayerChange } from '../lib/server/games';
-import { readForm } from '../lib/server/http';
+import { cameFromHere, readForm } from '../lib/server/http';
 import { makeBackup, siteStatus } from '../lib/server/site-status';
 
 const user = Astro.locals.user!;
@@ -51,27 +50,20 @@ if (Astro.request.method === 'POST') {
     backupError = (await confirmPassword(user.id, form.password ?? '')) ?? '';
     if (!backupError) return makeBackup(session);
   } else if (form.intent === 'removeAvatar') {
-    // Cats go by username and must be is_bot = 1, as in the cat photo routes.
-    const cat = findCat(form.cat ?? '');
     try {
-      provenAdmin(session);
-      if (!cat) catError = 'There’s no cat by that name.';
-      else if (!removeAvatar(cat.id)) catError = `${cat.displayName} doesn’t have a photo.`;
-      else {
-        // Tables the cat is sitting at swap the photo for 🐱 right away.
-        publishPlayerChange(cat.id);
-        catNotice = `Removed ${cat.displayName}’s photo.`;
-      }
+      setCatPhoto(session, form.cat ?? '', null);
+      return Astro.redirect(`/admin?cat=${encodeURIComponent(form.cat)}&photo=removed#cats`, 303);
     } catch (err) {
       if (!(err instanceof AdminError)) throw err;
       catError = err.message;
     }
   }
-  if (!catNotice) Astro.response.status = 400;
+  Astro.response.status = 400;
 } else {
-  // ?cat=bot-3 opens the photo editor for that cat. The editor comes back with &photo=saved or removed.
+  // ?cat=bot-3 opens the photo editor for that cat. The editor comes back with &photo=saved or removed, and
+  // so does Remove photo. Only believed from here: somebody else's link can't say a thing was done.
   const picked = findCat(Astro.url.searchParams.get('cat') ?? '');
-  const photo = Astro.url.searchParams.get('photo');
+  const photo = cameFromHere(Astro.request) ? Astro.url.searchParams.get('photo') : null;
   if (picked && photo === 'saved') catNotice = `${picked.displayName}’s photo updated.`;
   else if (picked && photo === 'removed') catNotice = `${picked.displayName}’s photo removed.`;
   else editing = picked;
@@ -94,7 +86,10 @@ const quiet = Date.now() - lastActive >= 20 * MINUTE;
 const search = (Astro.url.searchParams.get('q') ?? '').slice(0, 64);
 const { accounts, total } = listAccounts(search);
 const cats = listCats();
-const actions = recentActions();
+const before = Astro.url.searchParams.get('before');
+const { actions, older } = recentActions(before);
+/** Username first: a name can be anything, someone else's username included. */
+const named = (p: RecordName) => (p.username === null ? p.name : `@${p.username} (${p.name})`);
 const DID: Record<AdminActionName, string> = {
   resetLink: 'made a reset link for',
   rename: 'renamed',
@@ -108,6 +103,8 @@ const DID: Record<AdminActionName, string> = {
   makeHost: 'made a new host:',
   pauseSignups: 'paused new accounts',
   openSignups: 'opened new accounts',
+  catPhoto: 'changed the photo of',
+  backup: 'downloaded a backup',
 };
 const when = (t: number) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username)}#cats`;
@@ -316,18 +313,28 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
         <h2 class="panel-title" id="done-title">What admins have done</h2>
         {
           actions.length === 0 ? (
-            <p class="muted small">Nothing yet. Anything done here is listed for a year, so you’d notice if it wasn’t you.</p>
+            <p class="muted small">{before === null ? 'Nothing yet. Anything done here is listed for a year, so you’d notice if it wasn’t you.' : 'Nothing older than that.'}</p>
           ) : (
             <ul class="record small">
               {actions.map((r) => (
                 <li>
                   <span class="faint">{ago(r.at, '')}</span>
                   <span>
-                    {r.admin} {DID[r.action] ?? r.action} {r.person?.name}
+                    {named(r.admin)} {DID[r.action] ?? r.action}{' '}
+                    {r.person &&
+                      (r.person.username !== null && !r.person.isBot ? <a href={`/admin/accounts/${r.person.id}`}>{named(r.person)}</a> : named(r.person))}
                   </span>
                 </li>
               ))}
             </ul>
+          )
+        }
+        {
+          (older !== null || before !== null) && (
+            <p class="small row" style="--gap: 16px">
+              {before !== null && <a href="/admin#done">Newest</a>}
+              {older !== null && <a href={`/admin?before=${older}#done`}>Older</a>}
+            </p>
           )
         }
       </section>

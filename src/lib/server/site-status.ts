@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
+import { record } from './admin';
 import { getUser, isAdmin, sessionLive, signupsPaused } from './auth';
 import { copyDatabase, listCopies, stamp } from './backup';
 import { databaseFile, db, now, sql } from './db';
@@ -74,6 +75,7 @@ export async function makeBackup(session: string | null): Promise<Response> {
   try {
     const copy = path.join(dir, 'backup.db');
     copyDatabase(db, copy);
+    record(who, 'backup');
     // By way of the disk, so the whole database is never in memory at once.
     const zipped = `${copy}.gz`;
     await pipeline(fs.createReadStream(copy), createGzip(), fs.createWriteStream(zipped));

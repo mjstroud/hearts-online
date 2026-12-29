@@ -415,6 +415,11 @@ function dropPremove(gameId: string, userId: number) {
   if (queued?.size === 0) premoves.delete(gameId);
 }
 
+/** Forget someone's queued cards everywhere: their account has just been shut, so nothing more is played for them. */
+export function dropPremoves(userId: number): void {
+  for (const id of [...premoves.keys()]) dropPremove(id, userId);
+}
+
 /** Someone's queued card, if it's still for the trick in progress and theirs to play. */
 function premoveFor(game: GameRecord, seat: number | null, userId: number): Card | null {
   const entry = premoves.get(game.id)?.get(userId);

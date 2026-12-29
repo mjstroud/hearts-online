@@ -34,6 +34,7 @@ const ROUTES: Record<string, Partial<Record<Method, { who: Who; body?: unknown }
   'account/avatar.ts': { POST: { who: 'self' }, DELETE: { who: 'self' } },
   'account/theme.ts': { GET: { who: 'self' }, PUT: { who: 'self', body: { colors: {} } }, DELETE: { who: 'self' } },
   'admin/accounts/index.ts': { GET: { who: 'admin' } },
+  'admin/actions.ts': { GET: { who: 'admin' } },
   'admin/accounts/[id].ts': { GET: { who: 'admin' }, POST: { who: 'admin', body: { action: 'rename', name: 'Hacked' } } },
   'admin/backup.ts': { POST: { who: 'backup', body: { password: 'wrong' } } },
   'admin/cats/index.ts': { GET: { who: 'admin' } },
@@ -163,6 +164,7 @@ describe('every API route', () => {
       const before = world();
       const res = await ask(file, method, 'boss', { body });
       expect(res.status).toBe(403);
+      expect(res.headers.get('cache-control')).toBe('no-store');
       expect(world()).toBe(before);
     },
   );
@@ -235,6 +237,22 @@ describe('an admin’s own requests', () => {
 });
 
 describe('the middleware', () => {
+  it('gives the owner the admin role on the first request after a deploy, before anyone has it', async () => {
+    const p = (await createUser('the-owner', 'Owner', PW))!;
+    const admins = sql('SELECT id FROM users WHERE is_admin = 1').all() as { id: number }[];
+    sql('UPDATE users SET is_admin = 0').run();
+    process.env.ADMIN_USERNAMES = 'the-owner';
+    delete (globalThis as { __heartsBooted?: boolean }).__heartsBooted;
+    try {
+      await ask('games/[id]/state.ts', 'GET', null);
+      expect(sql('SELECT id FROM users WHERE is_admin = 1').all()).toEqual([{ id: p.id }]);
+    } finally {
+      delete process.env.ADMIN_USERNAMES;
+      sql('UPDATE users SET is_admin = 0').run();
+      for (const { id } of admins) sql('UPDATE users SET is_admin = 1 WHERE id = ?').run(id);
+    }
+  });
+
   it('waits for the whole request before deciding who’s asking', async () => {
     // Someone starts a rename, holds the last bytes back, and is switched off before sending them.
     const late = (await createUser('latecomer', 'Late', PW))!;

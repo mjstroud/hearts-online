@@ -162,13 +162,13 @@ You can also do the one-time setup from your own computer with `fly auth login`,
 
 An admin is an account with the admin role, which is kept in the database. The first one comes from `ADMIN_USERNAMES`: sign up with that username before anybody else does, or, if the account already exists, set it and restart. After that, admins give and take the role on each other's account pages.
 
-`/admin` shows how the site is doing, everyone's accounts, the cats, and what admins have done in the last year. Looking needs only the role. **Changing anything needs your password again,** which lasts 10 minutes on that device. (Signing in counts, and a backup asks every time.) From there an admin can:
+`/admin` shows how the site is doing, everyone's accounts, the cats, and everything admins have done in the last year, backups included. Looking needs only the role. **Changing anything needs your password again,** which lasts 10 minutes on that device. (Signing in counts, and a backup asks every time.) From there an admin can:
 
 - pause new accounts, and open them again;
 - on one person's page: make a reset link, rename them, remove their photo, sign them out everywhere, switch the account off and on, give or take the admin role, and delete it;
 - give an unfinished game a new host, for when the old one has gone quiet. Only who hosts changes. Admins never see cards or chat.
 
-Some things are never possible: switching off or deleting an admin (take the role away first), and changing your own role, so there's always an admin. Deleting an account wipes everything about the person but never touches a game, so scores and stats stay as they were, under "Former player". Someone switched off or deleted keeps any seat they have until the host gives it to a cat.
+Some things are never possible: switching off or deleting an admin (take the role away first), and changing your own role, so there's always an admin. Taking the role away cancels every reset link that admin had made. Deleting an account wipes everything about the person but never touches a game, so scores and stats stay as they were, under "Former player". A game's own name stays too, so if it has theirs in it, have the host rename it first. Someone switched off or deleted keeps any seat they have until the host gives it to a cat.
 
 **Locked out of the only admin account?** Put a backup back from before you were, or change the account's row in a downloaded backup and restore that. There's no other way in, on purpose.
 
@@ -187,6 +187,7 @@ The two 14s are there because a copy on the volume is in Fly's snapshots of it t
 
 **To put one back.** A file named `restore.db` (or `restore.db.gz`, as `/admin` downloads it) next to the database takes its place the next time the server starts, if that's within the hour. It's checked first, and one that isn't a whole Shoot the Sun database, or has been waiting too long, is set aside as `refused-….db` and ignored. Everything played since the backup is lost from the site, but the database it replaced is kept.
 
+- **Accounts go back too.** Anyone switched off, deleted or signed out since the backup is back in on their old devices, and passwords and admin roles are as they were then. Do those again straight away. The record of what was done is in the `replaced-….db`.
 - **If a migration did the damage, revert that release first** and let it deploy (below). The code that's running migrates whatever it opens, so the bad release would only do it again.
 - (The next two were rehearsed on the dev app on 2026-12-28, the second with the file already on its disk.)
 - **A copy that's already on the volume:** in GitHub, Actions → **Restore a copy** → Run workflow. Leave the file name blank to list what's there. It needs no `flyctl`.
@@ -283,9 +284,9 @@ src/
 - State-changing requests must come from the same origin. The check works behind a TLS proxy.
 - Sign-in and sign-up attempts are rate-limited. Wrong passwords count against a username from one address at a time (an IPv6 /64 counts as one), so one person can't easily lock someone else out from elsewhere. A name also has a higher limit of its own, over all addresses. Changing your password signs out your other devices and cancels any reset link.
 - One person can try 20 wrong join codes in 15 minutes. Once a game has started or is full, its code shows nothing about it.
-- Accounts have limits far above ordinary use (`src/lib/server/limits.ts`): 10 unfinished games hosted, 5 playtest tables, 20 new tables a day (rematches included) and 20 live streams. There can be 30 new accounts a day, 10 of them from one address.
+- Accounts have limits far above ordinary use (`src/lib/server/limits.ts`): 10 unfinished games started (whoever hosts them now), 5 playtest tables, 20 new tables a day (rematches included) and 20 live streams. There can be 30 new accounts a day, 10 of them from one address.
 - Every page sends a small Content-Security-Policy (no plugins or `<base>`, forms post only to this site, and no other site can frame it), plus HSTS over https.
-- Every admin change goes through one function (`act` in `src/lib/server/admin.ts`), which checks the sign-in, the role and a password given in the last 10 minutes inside the same transaction as the change, and records it. Everyone else gets the 404 an unknown address gets.
+- Every admin change goes through one function (`act` in `src/lib/server/admin.ts`), which checks the sign-in, the role and a password given in the last 10 minutes inside the same transaction as the change, and records it. A backup, which changes nothing, checks the same things and is recorded too. Everyone else gets the 404 an unknown address gets.
 - A switched-off or deleted account is refused where every sign-in, reset link and session is looked up, not route by route. Its open games are hung up at once, and a request it had half sent is refused when the rest arrives.
 - `src/lib/server/routes.test.ts` asks every API route as everyone who shouldn't get an answer, and `npm run check:security` attacks the built site over HTTP. Both fail if a new route or page isn't in their list.
 - A backup holds everything, so downloading one needs a site admin's password again. Backup files are in `.gitignore`: this repo is public.

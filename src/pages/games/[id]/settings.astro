@@ -209,8 +209,13 @@ const nextHosts = possibleHosts(game.id);
             <label class="field">
               <span>New host</span>
               <select class="input" name="userId" required>
+                <option value="" selected disabled>
+                  Choose someone
+                </option>
                 {nextHosts.map((p) => (
-                  <option value={p.userId}>{p.displayName}</option>
+                  <option value={p.userId}>
+                    @{p.username} · {p.displayName}
+                  </option>
                 ))}
               </select>
             </label>

@@ -224,8 +224,58 @@ try {
     }
   }
 
+  // --- What every reply carries, and how much anyone can send -----------------------------------------------------
+  {
+    const page = await ask('/rules', { headers: { 'x-forwarded-proto': 'https' } });
+    const sent = {
+      'content-security-policy': "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+      'referrer-policy': 'same-origin',
+      'x-content-type-options': 'nosniff',
+      'strict-transport-security': 'max-age=31536000',
+    };
+    for (const [header, value] of Object.entries(sent)) ok(`every page sends ${header}`, page.headers.get(header) === value, page.headers.get(header));
+    for (const p of ['/_image', '/_image/', '/_image?href=/icons/icon-192.png&w=10&f=webp']) {
+      const res = await ask(p);
+      ok(`${p}: nobody can use the image resizer`, res.status === 404 && res.text === 'Not found.', res.status);
+    }
+    // A request that would work if it were smaller, so only its size can be what stops it. Then the same in
+    // pieces, which doesn't say how long it is.
+    const name = () => look("SELECT display_name FROM users WHERE username = 'eve'")[0].display_name;
+    const type = { 'content-type': 'application/x-www-form-urlencoded' };
+    const form = (padding) => `intent=profile&displayName=Padded&x=${'y'.repeat(padding)}`;
+    await ask('/account', { as: eve, body: form(100_000), headers: type }).catch(() => {});
+    ok('a request over 64 KB does nothing', name() === 'Eve', name());
+    const pieces = new ReadableStream({
+      start(c) {
+        c.enqueue(new TextEncoder().encode(form(100_000)));
+        c.close();
+      },
+    });
+    await fetch(`${base}/account`, { method: 'POST', body: pieces, duplex: 'half', redirect: 'manual', headers: { origin: base, cookie: eve, ...type } }).catch(() => {});
+    ok('nor does one that doesn’t say how long it is', name() === 'Eve', name());
+    await ask('/account', { as: eve, body: form(10), headers: type });
+    ok('and a small one works', name() === 'Padded', name());
+    await ask('/account', { as: eve, form: { intent: 'profile', displayName: 'Eve' } });
+  }
+
+  // --- Signing out, and a new password, on a shared or lost device --------------------------------------------------
+  {
+    await signUp('fay', 'Fay');
+    const [here, there] = [(await signIn('fay')).cookie, (await signIn('fay')).cookie];
+    const mine = (await ask('/games/new', { as: here, form: { name: 'Mine' } })).to.split('/').pop();
+    const [one, two] = [await stream(mine, here), await stream(mine, there)];
+    await ask('/logout', { as: here, method: 'POST' });
+    ok('signing out ends that sign-in, not just the cookie', (await ask('/games', { as: here })).status === 302);
+    ok('and hangs up its open game at once', await until(() => one.ended, 1000));
+    ok('and no other', !two.ended && (await ask('/games', { as: there })).status === 200);
+    const now = (await signIn('fay')).cookie;
+    await ask('/account', { as: now, form: { intent: 'password', currentPassword: PW, newPassword: `${PW}-2`, confirmPassword: `${PW}-2` } });
+    ok('a new password signs out every other device', (await ask('/games', { as: there })).status === 302 && (await ask('/games', { as: now })).status === 200);
+    ok('and hangs up their open games', await until(() => two.ended, 1000));
+  }
+
   // --- Finding another way to an admin page ---------------------------------------------------------------------
-  const targets = [`/admin`, `/admin/accounts/${bobId}`, '/api/admin/status', '/api/admin/accounts', `/api/admin/accounts/${bobId}`];
+  const targets = ['/admin', `/admin/accounts/${bobId}`, '/api/admin/status', '/api/admin/actions', '/api/admin/accounts', `/api/admin/accounts/${bobId}`];
   const twists = [
     (p) => `${p}/`,
     (p) => p.toUpperCase(),
@@ -245,7 +295,7 @@ try {
     (p) => `${p}.json`,
     (p) => `/rules/..${p}`,
   ];
-  const secrets = /Running the site|Right now|Unfinished games|lastMoveAt|resetUntil|"accounts"|@owner/;
+  const secrets = /Running the site|Right now|Unfinished games|lastMoveAt|resetUntil|"accounts"|"actions"|@owner/;
   for (const p of targets) {
     for (const [i, twist] of twists.entries()) {
       for (const [who, as] of [['nobody', undefined], ['a host', ann]]) {
@@ -282,7 +332,9 @@ try {
       }
     }
     ok('pausing sign-ups needs the password', (await ask('/admin', { as: phone, form: { intent: 'signups', paused: 'yes' } })).status === 400);
-    ok('a cat’s photo needs the password', (await ask('/admin', { as: phone, form: { intent: 'removeAvatar', cat: 'bot-1' } })).status === 400);
+    const cat = await ask('/admin', { as: phone, form: { intent: 'removeAvatar', cat: 'bot-1' } });
+    // It has no photo to remove, so the words are what show why it was refused.
+    ok('a cat’s photo needs the password', cat.status === 400 && cat.text.includes('Enter your password again first'), cat.status);
     ok('a backup needs the password', (await ask('/admin', { as: phone, form: { intent: 'backup', password: '' } })).status === 400);
     ok('making a host needs the password', (await ask(`/api/admin/games/${gameId}/host`, { as: phone, json: { userId: bobId } })).status === 403);
     ok('the page offers nothing to press', !/name="action"/.test((await ask(page, { as: phone })).text));
@@ -314,6 +366,12 @@ try {
     for (const key of ['constructor', '__proto__', 'toString']) {
       ok(`nor can ?done=${key}`, !(await ask(`${account('bob')}?done=${key}`, { as: desk })).text.includes('role="status"'));
     }
+    // A link somebody else sent can't say a thing was done. Only this site's own redirect can.
+    for (const p of [`${account('bob')}?done=disable`, '/admin?cat=bot-1&photo=removed']) {
+      const from = async (site) => (await ask(p, { as: desk, headers: { 'sec-fetch-site': site } })).text.includes('role="status"');
+      ok(`${p} says nothing when it came from elsewhere`, !(await from('cross-site')) && !(await from('same-site')) && !(await from('none')) && !(await from(undefined)));
+      ok(`${p} works from here`, await from('same-origin'));
+    }
     ok('an admin still can’t open somebody’s game', (await ask(`/games/${gameId}`, { as: desk })).status === 302);
     ok('or its cards, chat or stream', (await Promise.all(['state', 'chat', 'events', 'hands/1'].map((w) => ask(`/api/games/${gameId}/${w}`, { as: desk })))).every((r) => r.status === 404));
   }
@@ -326,6 +384,16 @@ try {
     const link = res.text.match(/value="([^"]*\/reset\/([\w-]+))"/);
     ok('the link is on the site’s own address', link?.[1].startsWith(`${SITE}/reset/`), link?.[1]);
     ok('the reply with a link is never cached', res.headers.get('cache-control') === 'no-store');
+    ok('nor is the page it opens', (await ask(`/reset/${link[2]}`)).headers.get('cache-control') === 'no-store');
+    // Everywhere else an admin sees somebody's name.
+    const refused = await act('bob', 'removePhoto');
+    const record = await ask('/admin', { as: desk });
+    for (const [name, page, says] of [['the reply with a link', res, 'Reset link for'], ['a refusal', refused, 'have a photo'], ['the record', record, '@owner (Owner) made a reset link for']]) {
+      ok(`${name} says so`, page.text.replace(/\s+/g, ' ').includes(says));
+      ok(`${name} writes names as text`, !planted(page.text).length, planted(page.text));
+    }
+    const { actions } = JSON.parse((await ask('/api/admin/actions', { as: desk })).text);
+    ok('the record says who by username, which can’t be changed', actions[0].action === 'resetLink' && actions[0].person.username === 'dee' && actions[0].admin.username === 'owner');
     ok('the page never shows it again', !(await ask(account('dee'), { as: desk })).text.includes(link[2]));
     const open = await stream(gameId, dee);
     const use = (password) => ask(`/reset/${link[2]}`, { form: { password, confirmPassword: password } });
@@ -403,7 +471,14 @@ try {
     ok('or to somebody deleted', (await move(ann, look("SELECT id FROM users WHERE username LIKE 'deleted:%'")[0].id)).status === 400 && game() === annId);
     const settings = await ask(`/games/${gameId}/settings`, { as: ann });
     ok('the settings page writes names as text', settings.status === 200 && !planted(settings.text).length);
+    // Two people can go by one name, so the box starts with a username and with nobody chosen.
+    const boxes = [settings, await ask(account('ann'), { as: desk })].map((r) => r.text.match(/<select[^>]*name="userId"[^]*?<\/select>/)?.[0].replace(/\s+/g, ' ') ?? '');
+    ok('choosing a host goes by username', boxes.every((b) => /> ?@bob · /.test(b) && /> ?@dee · /.test(b)), boxes[0]);
+    ok('and starts with nobody chosen', boxes.every((b) => /<option value(="")? selected( disabled)?/.test(b) && b.match(/ selected/g).length === 1), boxes[0]);
+    ok('and needs the box ticked', (await ask(`/games/${gameId}/settings`, { as: ann, form: { intent: 'host', userId: String(bobId) } })).status !== 303 && game() === annId);
     ok('the host can hand it on', (await ask(`/games/${gameId}/settings`, { as: ann, form: { intent: 'host', userId: String(bobId), confirm: 'on' } })).status === 303 && game() === bobId);
+    const hosted = await ask(account('ann'), { as: desk });
+    ok('a host’s name is text on another player’s page', hosted.text.includes('hosts it') && !planted(hosted.text).length, planted(hosted.text));
     ok('and then has no say in it', (await move(ann, annId)).status === 403 && (await ask(`/games/${gameId}/settings`, { as: ann })).status === 302);
     ok('an admin can move it back', (await ask(`/api/admin/games/${gameId}/host`, { as: desk, json: { userId: annId } })).status === 200 && game() === annId);
   }
@@ -414,12 +489,33 @@ try {
     ok('or be switched off or deleted', (await act('owner', 'disable')).status === 400 && (await act('owner', 'delete', { confirm: 'owner' })).status === 400);
     await act('ann', 'giveAdmin');
     const annDesk = (await signIn('ann')).cookie;
+    {
+      // Each device by itself: Lock now on either page, then the password on the older one only.
+      const [older, newer] = [(await signIn('ann')).cookie, (await signIn('ann')).cookie];
+      const locked = async (as) => (await ask('/admin', { as })).text.includes('Unlock changes');
+      ok('an admin’s sign-in unlocks changes', !(await locked(older)) && !(await locked(newer)));
+      await ask('/admin', { as: older, form: { intent: 'lock' } });
+      ok('Lock now works on /admin, for that device only', (await locked(older)) && !(await locked(newer)));
+      await ask(account('bob'), { as: newer, form: { intent: 'lock' } });
+      ok('and on an account page', await locked(newer));
+      ok('the password unlocks', (await ask('/api/admin/unlock', { as: older, json: { password: PW } })).status === 200 && !(await locked(older)));
+      ok('that device only', await locked(newer));
+    }
+    // Each makes a link to the other's account, to keep for later.
+    const kept = {};
+    for (const [maker, as, target] of [['ann', annDesk, 'owner'], ['owner', desk, 'ann']]) {
+      kept[maker] = (await ask(account(target), { as, form: { action: 'resetLink' } })).text.match(/\/reset\/([\w-]+)"/)?.[1];
+    }
+    ok('both can make links', !!kept.ann && !!kept.owner);
     const [ownerId] = [idOf('owner')];
     const both = await Promise.all([act('ann', 'takeAdmin'), ask(`/admin/accounts/${ownerId}`, { as: annDesk, form: { action: 'takeAdmin' } })]);
     ok('two admins taking it from each other leaves one', look('SELECT COUNT(*) AS n FROM users WHERE is_admin = 1')[0].n === 1, both.map((r) => r.status));
     const [left] = look('SELECT username FROM users WHERE is_admin = 1');
     const loser = left.username === 'owner' ? annDesk : desk;
     ok('whoever lost it is out of /admin at once', (await ask('/admin', { as: loser })).status === 404);
+    const old = kept[left.username === 'owner' ? 'ann' : 'owner'];
+    const used = await ask(`/reset/${old}`, { form: { password: 'taken-over-pw', confirmPassword: 'taken-over-pw' } });
+    ok('and the links they kept open nobody’s account', !used.cookie && used.text.includes('expired') && !!(await signIn(left.username)).cookie, used.status);
   }
 
   // --- Things that should only ever be turned away -------------------------------------------------------------------
@@ -444,6 +540,11 @@ try {
       const res = await ask('/signup', { form: { username: 'zed', displayName: 'Zed', password: PW, confirmPassword: PW, agreeTerms: 'on', paused: 'no' } });
       return !res.cookie && res.text.includes('paused') && !look("SELECT 1 FROM users WHERE username = 'zed'").length;
     })());
+    ok('and the page says so', (await ask('/signup')).text.includes('New accounts are paused'));
+    // A reset link on an admin's own account lets them in, and nothing more until the new password is typed.
+    const made = await ask(account(admin.username), { as, form: { action: 'resetLink' } });
+    const fresh = await ask(`/reset/${made.text.match(/\/reset\/([\w-]+)"/)[1]}`, { form: { password: 'another-password', confirmPassword: 'another-password' } });
+    ok('a reset link lands with changes locked', !!fresh.cookie && (await ask('/admin', { as: fresh.cookie })).text.includes('Unlock changes'));
   }
 
   // --- Afterwards ------------------------------------------------------------------------------------------------------

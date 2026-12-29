@@ -6,15 +6,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // A throwaway database, set before the server modules open it.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-admin-test-'));
 process.env.DATABASE_PATH = path.join(dir, 'test.db');
-const { db, sql } = await import('./db');
+const { db, prune, sql } = await import('./db');
 const auth = await import('./auth');
 const admin = await import('./admin');
 const games = await import('./games');
+const hub = await import('./hub');
 const { saveAvatar } = await import('./avatars');
 const { sendChat } = await import('./chat');
 const { userOverview } = await import('./stats');
 const { clearAttempts } = await import('./rate-limit');
 const { normalizeSettings } = await import('../engine/rules');
+const { TERMS_VERSION } = await import('../terms');
 
 const { createPasswordReset, createSession, createUser, ensureAdmin, findPasswordReset, getSessionUser, getUser, proveSession, redeemPasswordReset, signIn } = auth;
 
@@ -25,7 +27,7 @@ const rules = normalizeSettings({});
 let made = 0;
 /** A fresh account. Usernames are unique; the display name is whatever the test wants. */
 async function person(name = 'Person') {
-  const user = await createUser(`person${++made}`, name, PW);
+  const user = await createUser(`person${++made}`, name, PW, TERMS_VERSION);
   return user!;
 }
 /** A sign-in for someone, by its stored id. `proved`: they've just given their password. */
@@ -80,6 +82,8 @@ const changes = (session: string | null, id: number, gameId: string, hostId: num
   ['makeHost', () => admin.makeHostAsAdmin(session, gameId, hostId)],
   ['pauseSignups', () => admin.pauseSignups(session, true)],
   ['openSignups', () => admin.pauseSignups(session, false)],
+  ['catPhoto', () => admin.setCatPhoto(session, 'bot-1', tinyJpeg())],
+  ['catPhoto', () => admin.setCatPhoto(session, 'bot-1', null)],
 ];
 
 describe('who can change anything', () => {
@@ -135,6 +139,32 @@ describe('who can change anything', () => {
     }
   });
 
+  it('unlocks only the device the password was typed on', async () => {
+    const a = await boss();
+    const [desk, phone] = [signedIn(a.id, false), signedIn(a.id, false)];
+    expect(await proveSession(desk, a.id, PW)).toBeNull();
+    expect(auth.provenUntil(desk)).toBeGreaterThan(Date.now());
+    expect(auth.provenUntil(phone)).toBeNull();
+  });
+
+  it('keeps when a password was typed for admins only, as the privacy page says', async () => {
+    const [a, p] = [await boss(), await person()];
+    const authAt = (id: number) => (sql('SELECT auth_at FROM sessions WHERE id = ?').get(signedIn(id)) as { auth_at: number | null }).auth_at;
+    expect(authAt(a.id)).toBeGreaterThan(0);
+    expect(authAt(p.id)).toBeNull();
+    // So someone given the role moments after signing in still has to type it, as an admin.
+    const session = signedIn(p.id);
+    admin.setAdmin(a.session, p.id, true);
+    expect(refusal(() => admin.rename(session, a.id, 'Hi')).needsPassword).toBe(true);
+  });
+
+  it('shares its limit on guesses with the Account page', async () => {
+    const a = await boss();
+    const session = signedIn(a.id, false);
+    for (let i = 0; i < 10; i++) auth.takeAttempt([{ key: `password:user:${a.id}`, limit: 10 }]); // as account.astro does
+    expect(await proveSession(session, a.id, PW)).toMatch(/Too many/);
+  });
+
   it('stops password guessing after 10 tries, even with the right one', async () => {
     const a = await boss();
     const session = signedIn(a.id, false);
@@ -177,6 +207,25 @@ describe('the admin role', () => {
     expect(getUser(b.id)!.isAdmin).toBe(false);
   });
 
+  it('leaves nothing behind when it’s taken away: not a reset link, and not an unlocked device', async () => {
+    const [a, b] = [await boss(), await boss()];
+    const [p, q] = [await person(), await person()];
+    // Links made while they had the role, kept for later: one for the other admin, one for a player.
+    const kept = [admin.makeResetLink(b.session, a.id).token, admin.makeResetLink(b.session, p.id).token];
+    const mine = admin.makeResetLink(a.session, q.id).token;
+    expect(kept.map((t) => findPasswordReset(t)?.id)).toEqual([a.id, p.id]);
+    admin.setAdmin(a.session, b.id, false);
+    for (const t of kept) {
+      expect(findPasswordReset(t)).toBeNull();
+      expect(await redeemPasswordReset(t, 'taken-over-pw')).toMatch(/expired/);
+    }
+    expect(findPasswordReset(mine)?.id).toBe(q.id);
+    for (const u of [a, p]) expect(await signIn(u.username, PW, 'ip:still-mine')).toHaveProperty('user');
+    // Given it back within ten minutes, they still have to type their password again.
+    admin.setAdmin(a.session, b.id, true);
+    expect(refusal(() => admin.rename(b.session, p.id, 'No')).needsPassword).toBe(true);
+  });
+
   it('protects whoever has it from being switched off or deleted, themselves included', async () => {
     const [a, b] = [await boss(), await boss()];
     for (const target of [a, b]) {
@@ -197,7 +246,99 @@ describe('the admin role', () => {
       expect([400, 404], String(id)).toContain(refusal(() => admin.setAdmin(a.session, id, true)).status);
     }
     expect(admins()).toBe(before);
+    // Even a cat's row that says so by mistake doesn't make an admin.
+    sql('UPDATE users SET is_admin = 1 WHERE id = ?').run(cat);
+    expect(auth.isAdmin(getUser(cat))).toBe(false);
+    sql('UPDATE users SET is_admin = 0 WHERE id = ?').run(cat);
   });
+});
+
+/**
+ * switching off and deleting an account end its sign-ins and links themselves, which would hide a lookup that
+ * had stopped checking. So these set only what the lookup looks at.
+ */
+describe('the lookups every way in goes through', () => {
+  it.each(['disabled_at', 'deleted_at'])('refuse an account with only %s set', async (column) => {
+    const a = await boss();
+    const p = await person();
+    const { token } = createSession(p.id);
+    const id = getSessionUser(token)!.id;
+    const link = createPasswordReset(p.id, a.id)!.token;
+    expect([auth.sessionLive(id), findPasswordReset(link)?.id]).toEqual([true, p.id]);
+    sql(`UPDATE users SET ${column} = 1 WHERE id = ?`).run(p.id);
+    expect(getSessionUser(token)).toBeNull();
+    expect(auth.sessionLive(id)).toBe(false);
+    expect(findPasswordReset(link)).toBeNull();
+    expect(await signIn(p.username, PW, 'ip:lookups')).toHaveProperty('error');
+  });
+
+  it('refuse a sign-in that has run out', async () => {
+    const [a, p] = [await boss(), await person()];
+    const { token } = createSession(p.id);
+    const late = Date.now() - 1;
+    sql('UPDATE sessions SET expires_at = ? WHERE id = ? OR user_id = ?').run(late, a.session, p.id);
+    // One each: getSessionUser deletes what it finds expired, which would answer for the others.
+    expect(auth.sessionLive(a.session)).toBe(false);
+    expect(refusal(() => admin.provenAdmin(a.session)).status).toBe(404);
+    expect(getSessionUser(token)).toBeNull();
+  });
+
+  it('refuse a reset link after 24 hours, or once a newer one is made', async () => {
+    const [a, p] = [await boss(), await person()];
+    const first = createPasswordReset(p.id, a.id)!;
+    const second = createPasswordReset(p.id, a.id)!;
+    expect(findPasswordReset(first.token)).toBeNull();
+    expect(findPasswordReset(second.token)?.id).toBe(p.id);
+    expect(second.expires.getTime() - Date.now()).toBeLessThanOrEqual(24 * 60 * MINUTE);
+    sql('UPDATE password_resets SET expires_at = ? WHERE user_id = ?').run(Date.now() - 1, p.id);
+    expect(findPasswordReset(second.token)).toBeNull();
+    expect(await redeemPasswordReset(second.token, 'brand-new-pw')).toMatch(/expired/);
+    expect(await signIn(p.username, PW, 'ip:expired')).toHaveProperty('user');
+  });
+});
+
+describe('one account at a time', () => {
+  const TABLES = ['users', 'sessions', 'password_resets', 'avatars', 'chat_messages'];
+  it.each(['delete', 'disable', 'enable', 'signOut', 'rename', 'removePhoto', 'giveAdmin', 'takeAdmin'])(
+    '%s leaves everybody else’s account, sign-ins, link, photo and chat as they were',
+    async (action) => {
+      const { id, users } = await table();
+      const [a, other] = [await boss(), await boss()];
+      for (const u of users) {
+        signedIn(u.id);
+        createPasswordReset(u.id, other.id);
+        expect(saveAvatar(u.id, tinyJpeg())).toHaveProperty('id');
+        sendChat(id, u.id, 'hello');
+      }
+      const target = users[1];
+      if (action === 'enable') admin.disable(a.session, target.id);
+      if (action === 'takeAdmin') admin.setAdmin(a.session, target.id, true);
+      const others = () => TABLES.map((t) => sql(`SELECT * FROM ${t} WHERE ${t === 'users' ? 'id' : 'user_id'} != ?`).all(target.id));
+      const before = others();
+      for (const [i, rows] of before.entries()) expect(rows.length, TABLES[i]).toBeGreaterThanOrEqual(3);
+      admin.changeAccount(a.session, target.id, { action, name: 'New', confirm: target.username });
+      expect(others()).toEqual(before);
+
+      if (action !== 'delete') return;
+      // And of the one that was deleted, nothing is left but an empty row.
+      for (const t of TABLES.slice(1)) expect(sql(`SELECT * FROM ${t} WHERE user_id = ?`).all(target.id), t).toEqual([]);
+      expect(row(target.id)).toEqual({
+        id: target.id,
+        username: `deleted:${target.id}`,
+        display_name: 'Former player',
+        password_hash: null,
+        is_bot: 0,
+        avatar_id: null,
+        created_at: expect.any(Number),
+        terms_version: null,
+        terms_accepted_at: null,
+        theme: null,
+        is_admin: 0,
+        disabled_at: null,
+        deleted_at: expect.any(Number),
+      });
+    },
+  );
 });
 
 describe('a new database, or one from before the role', () => {
@@ -238,6 +379,7 @@ describe('switching an account off', () => {
     const { token } = createSession(p.id);
     const link = createPasswordReset(p.id, a.id)!.token;
     const before = gameData(id);
+    const hash = row(p.id).password_hash;
     admin.disable(a.session, p.id);
 
     expect(getSessionUser(token)).toBeNull();
@@ -255,6 +397,8 @@ describe('switching an account off', () => {
     expect(await auth.verifyPassword(PW, String(row(p.id).password_hash))).toBe(false);
 
     admin.enable(a.session, p.id);
+    // Exactly as it was, or they could sign in but never change it.
+    expect(row(p.id).password_hash).toBe(hash);
     expect(await signIn(p.username, PW, 'ip:on')).toEqual({ user: expect.objectContaining({ id: p.id }) });
     // The old link and sign-in stay dead.
     expect(getSessionUser(token)).toBeNull();
@@ -280,11 +424,11 @@ describe('switching an account off', () => {
 
   it('doesn’t let an old password in once it’s been changed, however slow the sign-in', async () => {
     const p = await person();
+    const hash = await auth.hashPassword('the-new-password');
+    // It has read the old password's hash, and is busy checking it, when the password changes.
     const oldPassword = signIn(p.username, PW, 'ip:old');
-    sql('UPDATE users SET password_hash = ? WHERE id = ?').run(await auth.hashPassword('the-new-password'), p.id);
-    // Whichever finished first, the old password must not have won afterwards.
-    const result = await oldPassword;
-    if ('user' in result) expect(await signIn(p.username, PW, 'ip:old')).toHaveProperty('error');
+    sql('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, p.id);
+    expect(await oldPassword).toHaveProperty('error');
     expect(await signIn(p.username, 'the-new-password', 'ip:new')).toHaveProperty('user');
   });
 
@@ -296,6 +440,54 @@ describe('switching an account off', () => {
     expect(refusal(() => admin.disable(a.session, p.id)).message).toMatch(/already/);
     admin.enable(a.session, p.id);
     expect(await signIn(p.username, PW, 'ip:twice')).toHaveProperty('user');
+  });
+});
+
+describe('a game someone shut out was playing', () => {
+  it.each(['disable', 'delete'])('never plays a card they’d queued before the %s', async (action) => {
+    const { id, users } = await table();
+    const a = await boss();
+    const act = (seat: number, move: object) => games.performAction(id, users[seat].id, move as never);
+    const hand = () => games.loadGame(id)!.state!.hand!;
+    for (let seat = 0; seat < 4; seat++) if (!hand().passes[seat] && hand().phase === 'passing') act(seat, { type: 'pass', cards: hand().hands[seat].slice(0, 3) });
+    const leader = hand().turn!;
+    const play = (seat: number) => act(seat, { type: 'play', card: games.getGameView(id, users[seat].id)!.table!.legal[0] });
+    play(leader);
+    // Two seats on: they queue a card, and it's waiting for the seat before them.
+    const [next, waiting] = [(leader + 1) % 4, (leader + 2) % 4];
+    const card = hand().hands[waiting].find((c) => {
+      try {
+        act(waiting, { type: 'premove', card: c, hand: hand().number, trick: hand().tricks.length + 1 });
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    expect(games.getGameView(id, users[waiting].id)!.premove).toBe(card);
+    admin.changeAccount(a.session, users[waiting].id, { action, confirm: users[waiting].username });
+    play(next);
+    expect(hand().turn).toBe(waiting);
+    expect(hand().hands[waiting]).toContain(card);
+  });
+
+  it('is told straight away, and one that can’t be told stops nothing else', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { id, users } = await table();
+    const a = await boss();
+    const closed: string[] = [];
+    const leave = [
+      hub.subscribe(id, { userId: users[0].id, session: 'stuck', send() {}, signOut: () => { throw new Error('stuck'); } }),
+      hub.subscribe(id, { userId: users[0].id, session: 'fine', send() {}, signOut: () => void closed.push('fine') }),
+      hub.subscribe(id, { userId: users[1].id, session: 'other', send() {}, signOut: () => void closed.push('other') }),
+    ];
+    try {
+      admin.disable(a.session, users[0].id);
+      expect(closed).toEqual(['fine']);
+      expect(row(users[0].id).disabled_at).not.toBeNull();
+    } finally {
+      leave.forEach((go) => go());
+      vi.restoreAllMocks();
+    }
   });
 });
 
@@ -402,6 +594,17 @@ describe('deleting an account', () => {
     for (const mark of marks) expect(onDisk().includes(mark), `${mark} after`).toBe(false);
   });
 
+  it('writes the database file out afresh, because wiping a row can leave an old copy of it in a page that was split', async () => {
+    const a = await boss();
+    const p = await person();
+    db.exec("CREATE TABLE scrap (b BLOB); INSERT INTO scrap VALUES (randomblob(50000)); DROP TABLE scrap");
+    const spare = () => (db.prepare('PRAGMA freelist_count').get() as { freelist_count: number }).freelist_count;
+    expect(spare()).toBeGreaterThan(5);
+    admin.deleteAccount(a.session, p.id, p.username);
+    expect(spare()).toBe(0);
+    expect(fs.statSync(`${process.env.DATABASE_PATH}-wal`).size).toBe(0);
+  });
+
   it('frees the username without handing anything over to whoever takes it next', async () => {
     const a = await boss();
     const p = await person();
@@ -436,6 +639,7 @@ describe('giving a game a new host', () => {
     const [ann, bob, cat, dee] = users;
     const a = await boss();
     const outsider = await person();
+    const elsewhere = (await table()).users[0]; // at a table, but not this one
     const removed = cat;
     games.performAction(id, ann.id, { type: 'removePlayer', userId: removed.id });
     const bot = games.getPlayers(id)[2].userId;
@@ -447,7 +651,7 @@ describe('giving a game a new host', () => {
       for (const to of [who, bob]) expect(refusal(() => games.performAction(id, who.id, { type: 'makeHost', userId: to.id })).status).toBe(403);
     }
     // The host can't pick a cat, a stranger, someone removed, someone switched off, or nonsense.
-    for (const to of [bot, outsider.id, removed.id, dee.id, ann.id, 0, -1, 1.5, NaN, String(bob.id), null, undefined, { id: bob.id }, [bob.id]]) {
+    for (const to of [bot, outsider.id, elsewhere.id, removed.id, dee.id, ann.id, 0, -1, 1.5, NaN, String(bob.id), null, undefined, { id: bob.id }, [bob.id]]) {
       expect(refusal(() => games.performAction(id, ann.id, { type: 'makeHost', userId: to as number })).status, String(to)).toBe(400);
       expect([400, 404], String(to)).toContain(refusal(() => admin.makeHostAsAdmin(a.session, id, to)).status);
     }
@@ -543,7 +747,56 @@ describe('the record of what admins did', () => {
     for (const text of [link.token, 'Memorable', 'Rude Name', p.username]) expect(all).not.toContain(text);
     // Deleting the account changes the name the record shows, too.
     admin.deleteAccount(a.session, p.id, p.username);
-    expect(admin.recentActions(4).map((r) => r.person?.name)).toEqual(Array(4).fill('Former player'));
+    const shown = admin.recentActions().actions.slice(0, 4);
+    expect(shown.map((r) => r.person)).toEqual(Array(4).fill({ id: p.id, name: 'Former player', username: null, isBot: false }));
+    expect(shown[0]).toMatchObject({ action: 'delete', admin: { id: a.id, name: 'Boss', username: a.username } });
+  });
+
+  it('says which game, who made a link, and which cat', async () => {
+    const { id, users } = await table();
+    const a = await boss();
+    const last = () => sql('SELECT admin_id, action, user_id, game_id FROM admin_actions ORDER BY id DESC LIMIT 1').get();
+    admin.makeHostAsAdmin(a.session, id, users[1].id);
+    expect(last()).toEqual({ admin_id: a.id, action: 'makeHost', user_id: users[1].id, game_id: id });
+    admin.makeResetLink(a.session, users[2].id);
+    expect(sql('SELECT created_by FROM password_resets WHERE user_id = ?').get(users[2].id)).toEqual({ created_by: a.id });
+
+    const cat = auth.findCat('bot-3')!;
+    const before = records();
+    const photo = admin.setCatPhoto(a.session, 'bot-3', tinyJpeg());
+    expect(auth.findCat('bot-3')!.avatarId).toBe(photo);
+    expect(last()).toEqual({ admin_id: a.id, action: 'catPhoto', user_id: cat.id, game_id: null });
+    admin.setCatPhoto(a.session, 'bot-3', null);
+    expect(auth.findCat('bot-3')!.avatarId).toBeNull();
+    // Only a cat, only a real photo, and nothing refused is written down.
+    const p = await person();
+    expect(refusal(() => admin.setCatPhoto(a.session, p.username, tinyJpeg())).status).toBe(404);
+    expect(refusal(() => admin.setCatPhoto(a.session, 'bot-3', null)).message).toMatch(/doesn’t have a photo/);
+    expect(refusal(() => admin.setCatPhoto(a.session, 'bot-3', new Uint8Array([1, 2, 3]))).status).toBe(400);
+    expect(records() - before).toBe(2);
+  });
+
+  it('can be read back to the start, however much is piled on top', async () => {
+    const a = await boss();
+    const p = await person();
+    admin.makeResetLink(a.session, p.id);
+    for (let i = 0; i < admin.ACTIONS_SHOWN * 2; i++) admin.pauseSignups(a.session, false);
+    let page = admin.recentActions();
+    const seen = [...page.actions];
+    expect(seen).toHaveLength(admin.ACTIONS_SHOWN);
+    expect(seen.some((r) => r.action === 'resetLink')).toBe(false);
+    while (page.older !== null) seen.push(...(page = admin.recentActions(String(page.older))).actions);
+    expect(seen.map((r) => r.id)).toEqual((sql('SELECT id FROM admin_actions ORDER BY id DESC').all() as { id: number }[]).map((r) => r.id));
+    expect(seen.find((r) => r.action === 'resetLink')!.person).toEqual({ id: p.id, name: 'Person', username: p.username, isBot: false });
+    for (const odd of ['', 'x', '-1', '1e3', '1 OR 1=1', '9'.repeat(40)]) expect(admin.recentActions(odd).actions[0].id, odd).toBe(seen[0].id);
+  });
+
+  it('goes after a year, whether or not an admin does anything', async () => {
+    const a = await boss();
+    const add = (days: number) => Number(sql("INSERT INTO admin_actions (at, admin_id, action) VALUES (?, ?, 'rename')").run(Date.now() - days * 24 * 60 * MINUTE, a.id).lastInsertRowid);
+    const [gone, kept] = [add(366), add(364)];
+    prune();
+    expect(sql('SELECT id FROM admin_actions WHERE id IN (?, ?)').all(gone, kept)).toEqual([{ id: kept }]);
   });
 
   it('undoes the change if it can’t be recorded', async () => {
@@ -583,13 +836,21 @@ describe('what an admin sees', () => {
       status: 'active',
       hostId: users[0].id,
       hostName: 'Ann',
+      hostUsername: users[0].username,
       updatedAt: expect.any(Number),
-      others: [
-        { id: users[1].id, name: 'Bob' },
-        { id: users[2].id, name: 'Cat' },
-        { id: users[3].id, name: 'Dee' },
-      ],
+      others: users.slice(1).map((u) => ({ id: u.id, name: u.displayName, username: u.username })),
     });
+    // Their playtest tables are their own business, and nobody shut out is offered as a host.
+    const a = await boss();
+    games.createPlaytest(users[1].id, 'Playtest', rules, 4);
+    admin.disable(a.session, users[2].id);
+    admin.deleteAccount(a.session, users[3].id, users[3].username);
+    expect(admin.unfinishedGames(users[1].id).map((g) => [g.name, g.others.map((o) => o.id)])).toEqual([['Season', [users[1].id]]]);
+  });
+
+  it('is sent these things about an account, and nothing else', async () => {
+    const p = await person();
+    expect(Object.keys(admin.getAccount(p.id)!).sort()).toEqual(['avatarId', 'createdAt', 'disabled', 'id', 'isAdmin', 'name', 'resetUntil', 'sessions', 'username']);
   });
 });
 
@@ -597,9 +858,12 @@ describe('what everyone else sees', () => {
   it('never says who runs the site or who is switched off', async () => {
     const { id, users } = await table();
     const a = await boss();
-    sql('UPDATE users SET is_admin = 1 WHERE id = ?').run(users[0].id);
+    const look = () => JSON.stringify([games.getGameView(id, users[1].id), games.listGamesForUser(users[1].id), userOverview(users[1].id, '')]);
+    const before = look();
+    admin.setAdmin(a.session, users[0].id, true);
     admin.disable(a.session, users[2].id);
-    const seen = JSON.stringify([games.getGameView(id, users[1].id), games.listGamesForUser(users[1].id), userOverview(users[1].id, '')]);
+    const seen = look();
+    expect(seen).toBe(before);
     for (const word of ['admin', 'disabled', 'deleted', 'auth_at', 'created_by', 'createdBy', 'session', 'password']) expect(seen.toLowerCase()).not.toContain(word.toLowerCase());
     sql('UPDATE users SET is_admin = 0 WHERE id = ?').run(users[0].id);
   });

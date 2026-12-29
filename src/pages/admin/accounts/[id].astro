@@ -7,7 +7,7 @@ import { DISPLAY_NAME_MAX_UNITS } from '../../../lib/names';
 import { type AccountChange, AdminError, changeAccount, getAccount, makeHostAsAdmin, unfinishedGames } from '../../../lib/server/admin';
 import { accountId } from '../../../lib/server/admin-api';
 import { isAdmin, proveSession, provenUntil, unproveSession } from '../../../lib/server/auth';
-import { readForm, siteOrigin } from '../../../lib/server/http';
+import { cameFromHere, readForm, siteOrigin } from '../../../lib/server/http';
 
 const user = Astro.locals.user!;
 const { session } = Astro.locals;
@@ -60,7 +60,9 @@ if (Astro.request.method === 'POST') {
   }
   if (error || unlockError) Astro.response.status = 400;
 }
-const notice = Astro.request.method === 'POST' ? '' : (Object.entries(DONE).find(([key]) => key === Astro.url.searchParams.get('done'))?.[1] ?? '');
+// Only believed from here: somebody else's link can't say a thing was done.
+const done = Astro.request.method !== 'POST' && cameFromHere(Astro.request) ? Astro.url.searchParams.get('done') : null;
+const notice = Object.entries(DONE).find(([key]) => key === done)?.[1] ?? '';
 Astro.response.headers.set('Cache-Control', 'no-store');
 
 const account = getAccount(id)!;
@@ -182,7 +184,7 @@ const hosting = games.filter((g) => g.hostId === id);
               <div>
                 <strong>{g.name}</strong>
                 <p class="muted small">
-                  {g.status === 'lobby' ? 'Waiting room' : 'In play'} · last change {when(g.updatedAt)} · {g.hostId === id ? 'they host it' : `${g.hostName} hosts it`}
+                  {g.status === 'lobby' ? 'Waiting room' : 'In play'} · last change {when(g.updatedAt)} · {g.hostId === id ? 'they host it' : `@${g.hostUsername} (${g.hostName}) hosts it`}
                 </p>
               </div>
               {until !== null && g.others.length > 0 && (
@@ -190,8 +192,13 @@ const hosting = games.filter((g) => g.hostId === id);
                   <input type="hidden" name="action" value="makeHost" />
                   <input type="hidden" name="gameId" value={g.id} />
                   <select class="input" name="userId" aria-label={`New host for ${g.name}`} required>
+                    <option value="" selected disabled>
+                      Choose someone
+                    </option>
                     {g.others.map((p) => (
-                      <option value={p.id}>{p.name}</option>
+                      <option value={p.id}>
+                        @{p.username} · {p.name}
+                      </option>
                     ))}
                   </select>
                   <button class="btn" type="submit">
@@ -247,6 +254,10 @@ const hosting = games.filter((g) => g.hostId === id);
                   <p class="muted small">
                     Wipes their name, username, password, photo, colours and chat for good. Other people’s scores and stats stay as
                     they are, and finished hands show “Former player”. This can’t be undone.
+                  </p>
+                  <p class="muted small">
+                    A game keeps the name it was given. If one has their name in it, have the host rename it first; a finished game
+                    can’t be renamed.
                   </p>
                   {hosting.length > 0 && (
                     <p class="alert small">

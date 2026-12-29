@@ -76,6 +76,20 @@ describe('handing on a game', () => {
   });
 });
 
+describe('twenty tables in a day', () => {
+  it('counts them for whoever made them too, once they’re handed on', async () => {
+    const [maker, friend] = [await person(), await person()];
+    for (let i = 0; i < NEW_TABLES_A_DAY; i++) {
+      const id = createGame(maker.id, 'Table', rules);
+      joinGame(id, friend.id);
+      makeHost(id, maker.id, friend.id);
+      sql("UPDATE games SET status = 'finished' WHERE id = ?").run(id);
+    }
+    expect(newTableProblem(maker, 'normal')).toMatch(/one day/);
+    expect(newTableProblem(friend, 'normal')).toBeNull();
+  });
+});
+
 describe('rematches', () => {
   it('count as new tables for the day, and a second click still finds the first one', async () => {
     const host = await person();

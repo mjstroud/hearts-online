@@ -5,15 +5,16 @@ import {
   type User,
   createPasswordReset,
   endSessions,
+  findCat,
   getUser,
   isAdmin,
   provenUntil,
   sessionLive,
   updateDisplayName,
 } from './auth';
-import { removeAvatar } from './avatars';
+import { removeAvatar, saveAvatar } from './avatars';
 import { db, now, sql, transaction } from './db';
-import { GameError, moveHost, publish, publishPlayerChange } from './games';
+import { GameError, dropPremoves, moveHost, publish, publishPlayerChange } from './games';
 
 /**
  * What a site admin can do to accounts and games. Every change goes through act(), which checks who's
@@ -48,9 +49,10 @@ export type AdminActionName =
   | 'delete'
   | 'makeHost'
   | 'pauseSignups'
-  | 'openSignups';
+  | 'openSignups'
+  | 'catPhoto'
+  | 'backup';
 
-const YEAR = 365 * 24 * 60 * 60 * 1000;
 /** Not for a person's account: one that doesn't exist, a cat's, or one that's been deleted. */
 const NO_ACCOUNT = 'That account doesn’t exist.';
 
@@ -66,20 +68,26 @@ export function provenAdmin(session: string | null): User {
   return user;
 }
 
+/**
+ * Write down what an admin did. act() does it for every change. A backup, which changes nothing, does it itself.
+ * db.ts deletes each entry after a year.
+ */
+export function record(adminId: number, action: AdminActionName, on: { userId?: number; gameId?: string } = {}): void {
+  sql('INSERT INTO admin_actions (at, admin_id, action, user_id, game_id) VALUES (?, ?, ?, ?, ?)').run(
+    now(),
+    adminId,
+    action,
+    on.userId ?? null,
+    on.gameId ?? null,
+  );
+}
+
 /** Make one change as a site admin, and keep a record of it. The change and the record stand or fall together. */
 function act<T>(session: string | null, action: AdminActionName, on: { userId?: number; gameId?: string }, change: (admin: User) => T): T {
   return transaction(() => {
     const admin = provenAdmin(session);
     const result = change(admin);
-    const t = now();
-    sql('INSERT INTO admin_actions (at, admin_id, action, user_id, game_id) VALUES (?, ?, ?, ?, ?)').run(
-      t,
-      admin.id,
-      action,
-      on.userId ?? null,
-      on.gameId ?? null,
-    );
-    sql('DELETE FROM admin_actions WHERE at < ?').run(t - YEAR);
+    record(admin.id, action, on);
     return result;
   });
 }
@@ -164,6 +172,7 @@ export function disable(session: string | null, userId: number): void {
     sql('DELETE FROM password_resets WHERE user_id = ?').run(p.id);
     sql('DELETE FROM sessions WHERE user_id = ?').run(p.id);
   });
+  dropPremoves(userId);
   endSessions(userId);
 }
 
@@ -185,13 +194,18 @@ export function setAdmin(session: string | null, userId: number, on: boolean): v
     if (p.disabled_at !== null) throw new AdminError('This account is switched off. Switch it back on first.');
     if (!!p.is_admin === on) throw new AdminError(on ? 'They’re already an admin.' : 'They aren’t an admin.');
     sql('UPDATE users SET is_admin = ? WHERE id = ?').run(on ? 1 : 0, p.id);
+    if (on) return;
+    // Nothing they set up as an admin outlasts the role. A link they made and kept would open somebody's account.
+    sql('DELETE FROM password_resets WHERE created_by = ?').run(p.id);
+    sql('UPDATE sessions SET auth_at = NULL WHERE user_id = ?').run(p.id);
   });
 }
 
 /**
  * Delete an account: everything about the person goes, and the empty row stays because games point at it.
  * It never writes to games, seats or hands, so everybody else's scores and stats are untouched, and a seat
- * they still have reads "Former player" until the host gives it to a cat. `confirm` is their username, typed.
+ * they still have reads "Former player" until the host gives it to a cat. A game's own name stays too, even
+ * one with their name in it. `confirm` is their username, typed.
  */
 export function deleteAccount(session: string | null, userId: number, confirm: string): void {
   act(session, 'delete', { userId }, () => {
@@ -205,14 +219,37 @@ export function deleteAccount(session: string | null, userId: number, confirm: s
          theme = NULL, terms_version = NULL, terms_accepted_at = NULL, disabled_at = NULL, deleted_at = ? WHERE id = ?`,
     ).run(now(), p.id);
   });
+  dropPremoves(userId);
   endSessions(userId);
   publishPlayerChange(userId);
-  try {
-    // What was wiped is still in the -wal file until it's folded in, so do that now.
-    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-  } catch (err) {
-    console.error('Couldn’t clear the -wal file after deleting an account. It clears by itself later.', err);
+  // secure_delete misses what SQLite left behind when it once split a full page, so write the file out afresh.
+  // Then fold in the -wal file, which still has the old one. It's a small file: this takes a moment.
+  for (const step of ['VACUUM', 'PRAGMA wal_checkpoint(TRUNCATE)']) {
+    try {
+      db.exec(step);
+    } catch (err) {
+      console.error(`The account is deleted, but ${step} failed, so traces of it may stay in the database file for now.`, err);
+    }
   }
+}
+
+/** Change a cat's photo, or remove it when there are no `bytes`. Returns the new photo's id. */
+export function setCatPhoto(session: string | null, username: string, bytes: Uint8Array | null): string | null {
+  // By username, and only ever a cat: a person's photo can't be set by anybody else.
+  const cat = findCat(username);
+  const saved = act(session, 'catPhoto', { userId: cat?.id }, () => {
+    if (!cat) throw new AdminError('There’s no cat by that name.', 404);
+    if (!bytes) {
+      if (!removeAvatar(cat.id)) throw new AdminError(`${cat.displayName} doesn’t have a photo.`);
+      return null;
+    }
+    const res = saveAvatar(cat.id, bytes);
+    if ('error' in res) throw new AdminError(res.error);
+    return res.id;
+  });
+  // Tables the cat is sitting at swap 🐱 and the photo right away.
+  publishPlayerChange(cat!.id);
+  return saved;
 }
 
 // ---------------------------------------------------------------------------
@@ -301,54 +338,83 @@ export interface HostedGame {
   status: GameStatus;
   hostId: number;
   hostName: string;
+  hostUsername: string;
   updatedAt: number;
-  /** Everyone else seated who could host it. */
-  others: { id: number; name: string }[];
+  /** Everyone else seated who could host it. Two people can have the same name, so show the username. */
+  others: { id: number; name: string; username: string }[];
 }
 
 /** The unfinished games someone sits at: who hosts each, and who else could. Never a card, a score or a message. */
 export function unfinishedGames(userId: number): HostedGame[] {
   const rows = sql(
-    `SELECT g.id, g.name, g.status, g.owner_id, g.updated_at, h.display_name AS host FROM games g
+    `SELECT g.id, g.name, g.status, g.owner_id, g.updated_at, h.display_name AS host, h.username AS host_username FROM games g
        JOIN game_players gp ON gp.game_id = g.id AND gp.user_id = ? JOIN users h ON h.id = g.owner_id
      WHERE g.mode = 'normal' AND g.status != 'finished' ORDER BY g.updated_at DESC LIMIT 50`,
-  ).all(userId) as { id: string; name: string; status: GameStatus; owner_id: number; updated_at: number; host: string }[];
+  ).all(userId) as { id: string; name: string; status: GameStatus; owner_id: number; updated_at: number; host: string; host_username: string }[];
   return rows.map((g) => ({
     id: g.id,
     name: g.name,
     status: g.status,
     hostId: g.owner_id,
     hostName: g.host,
+    hostUsername: g.host_username,
     updatedAt: g.updated_at,
     others: (
       sql(
-        `SELECT u.id, u.display_name FROM game_players gp JOIN users u ON u.id = gp.user_id
+        `SELECT u.id, u.display_name, u.username FROM game_players gp JOIN users u ON u.id = gp.user_id
          WHERE gp.game_id = ? AND u.id != ? AND u.is_bot = 0 AND u.disabled_at IS NULL AND u.deleted_at IS NULL ORDER BY gp.seat`,
-      ).all(g.id, g.owner_id) as { id: number; display_name: string }[]
-    ).map((p) => ({ id: p.id, name: p.display_name })),
+      ).all(g.id, g.owner_id) as { id: number; display_name: string; username: string }[]
+    ).map((p) => ({ id: p.id, name: p.display_name, username: p.username })),
   }));
 }
 
+/** Someone in the record, as they are now. A name can be anything, so the username is what tells people apart. */
+export interface RecordName {
+  id: number;
+  name: string;
+  /** Null once the account has been deleted. */
+  username: string | null;
+  isBot: boolean;
+}
 export interface AdminActionRecord {
+  id: number;
   at: number;
-  admin: string;
+  admin: RecordName;
   action: AdminActionName;
-  /** The account it was done to, by the name it has now. */
-  person: { id: number; name: string } | null;
+  /** The account it was done to, if any. */
+  person: RecordName | null;
 }
 
-/** What admins have done lately, newest first. */
-export function recentActions(limit = 20): AdminActionRecord[] {
+/** How much of the record one page shows. */
+export const ACTIONS_SHOWN = 50;
+
+/**
+ * What admins have done, newest first, a page at a time. `before` is `older` from the page before, straight
+ * from the address; anything else starts at the newest. The whole year can be reached, so nobody can push
+ * what they did out of sight by doing more.
+ */
+export function recentActions(before: string | null = null): { actions: AdminActionRecord[]; older: number | null } {
   const rows = sql(
-    `SELECT a.at, a.action, a.user_id, w.display_name AS admin, u.display_name AS name FROM admin_actions a
-       JOIN users w ON w.id = a.admin_id LEFT JOIN users u ON u.id = a.user_id ORDER BY a.id DESC LIMIT ?`,
-  ).all(limit) as { at: number; action: AdminActionName; user_id: number | null; admin: string; name: string | null }[];
-  return rows.map((r) => ({
-    at: r.at,
-    admin: r.admin,
-    action: r.action,
-    person: r.user_id === null ? null : { id: r.user_id, name: r.name ?? '' },
+    `SELECT a.id, a.at, a.action,
+       w.id AS w_id, w.display_name AS w_name, w.username AS w_username, w.is_bot AS w_bot, w.deleted_at AS w_deleted,
+       u.id AS u_id, u.display_name AS u_name, u.username AS u_username, u.is_bot AS u_bot, u.deleted_at AS u_deleted
+     FROM admin_actions a JOIN users w ON w.id = a.admin_id LEFT JOIN users u ON u.id = a.user_id
+     WHERE a.id < ? ORDER BY a.id DESC LIMIT ?`,
+  ).all(/^\d{1,15}$/.test(before ?? '') ? Number(before) : Number.MAX_SAFE_INTEGER, ACTIONS_SHOWN + 1) as Record<string, never>[];
+  const who = (r: Record<string, never>, as: 'w' | 'u'): RecordName => ({
+    id: r[`${as}_id`],
+    name: r[`${as}_name`],
+    username: r[`${as}_deleted`] === null ? r[`${as}_username`] : null,
+    isBot: !!r[`${as}_bot`],
+  });
+  const actions = rows.slice(0, ACTIONS_SHOWN).map((r) => ({
+    id: r.id as number,
+    at: r.at as number,
+    admin: who(r, 'w'),
+    action: r.action as AdminActionName,
+    person: r.u_id === null ? null : who(r, 'u'),
   }));
+  return { actions, older: rows.length > ACTIONS_SHOWN ? actions[ACTIONS_SHOWN - 1].id : null };
 }
 
 // ---------------------------------------------------------------------------

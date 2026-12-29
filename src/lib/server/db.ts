@@ -199,17 +199,26 @@ function ready(): DatabaseSync {
 export const db: DatabaseSync = ready();
 const statements: Map<string, StatementSync> = (g.__heartsStmts ??= new Map());
 
-/** Old copies go on time, even if the server doesn't restart for months. */
-function pruneOldCopies() {
+const YEAR = 365 * 24 * 60 * 60 * 1000;
+/**
+ * What the privacy page says is deleted after a while goes on time, even if the server doesn't restart for
+ * months and no admin does anything: old copies, and what admins did over a year ago.
+ */
+export function prune() {
   try {
     pruneCopies(path.dirname(databaseFile()));
   } catch (err) {
     console.error('Failed to delete old database copies', err);
   }
+  try {
+    sql('DELETE FROM admin_actions WHERE at < ?').run(Date.now() - YEAR);
+  } catch (err) {
+    console.error('Failed to delete old entries from the record of what admins did', err);
+  }
 }
 if (!g.__heartsPrune) {
-  pruneOldCopies();
-  g.__heartsPrune = setInterval(pruneOldCopies, 24 * 60 * 60 * 1000);
+  prune();
+  g.__heartsPrune = setInterval(prune, 24 * 60 * 60 * 1000);
   g.__heartsPrune.unref();
 }
 
