@@ -344,7 +344,7 @@ export function setSessionCookie(cookies: AstroCookies, token: string, expires: 
 // The rate limiter is in rate-limit.ts. Re-exported for anything (the sign-in tests, say) that imports it from here.
 export { clearAttempts, takeAttempt, trackedAttemptKeys } from './rate-limit';
 
-/** If SIGNUP_CODE is set, new accounts need it (keeps the site family-only). */
+/** If SIGNUP_CODE is set, new accounts need it, so only people who have it can join. */
 export const signupCodeRequired = () => !!process.env.SIGNUP_CODE;
 export function signupCodeValid(code: string): boolean {
   const expected = process.env.SIGNUP_CODE;
@@ -394,7 +394,7 @@ export async function signUp(form: SignupForm, ip: string): Promise<{ user: User
   if (!takeAttempt([{ key: `signup:ip:${ip}`, limit: 20 }])) {
     return { error: 'Too many sign-up attempts. Please wait a few minutes and try again.' };
   }
-  if (!signupCodeValid(form.signupCode)) return { error: 'That family invite code isn’t right.' };
+  if (!signupCodeValid(form.signupCode)) return { error: 'That invite code isn’t right.' };
   const taken = { error: 'That username is already taken.' };
   if (reservedForAdmin(form.username) || sql('SELECT 1 FROM users WHERE username = ?').get(form.username)) return taken;
   const { n } = sql('SELECT COUNT(*) AS n FROM users WHERE is_bot = 0 AND created_at > ?').get(now() - DAY) as { n: number };
