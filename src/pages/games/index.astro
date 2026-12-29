@@ -14,8 +14,9 @@ const notices: Record<string, string> = {
   left: 'You left the game.',
   missing: 'We couldn’t find that game.',
   'password-reset': 'Your new password is saved, and you’re signed in.',
-  code: 'You’re signed in. If you’ve forgotten your password, you can choose a new one on your Account page in the next 10 minutes.',
+  code: 'You’re signed in. If you’ve forgotten your password, you have 10 minutes to choose a new one without it:',
 };
+const byCode = Astro.url.searchParams.get('notice') === 'code';
 /** Only here, never on the way to a table, and "Not now" puts it away for a month. Nobody has to. */
 const askForEmail = emailOn() && !emailOf(user.id) && !Astro.cookies.has(LATER_COOKIE);
 const notice = notices[Astro.url.searchParams.get('notice') ?? ''];
@@ -47,7 +48,13 @@ const groups: { title: string; items: GameListItem[] }[] = [
       </div>
     </div>
 
-    {notice && <p class="alert" style="margin-bottom: 20px">{notice}</p>}
+    {
+      notice && (
+        <p class="alert" style="margin-bottom: 20px">
+          {notice} {byCode && <a href="/account#password">choose a new password</a>}
+        </p>
+      )
+    }
 
     {
       askForEmail && (

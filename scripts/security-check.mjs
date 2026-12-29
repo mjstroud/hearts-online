@@ -553,7 +553,7 @@ try {
     await held();
     ok('or by a request held back until after signing out', look('SELECT COUNT(email) AS n FROM users')[0].n === 0);
     const saved = await post('/account/email', { intent: 'verify', code: codeOf(mails[0]) }, jar(gwen, asked.code));
-    ok('the right code saves it', saved.to === '/account?email=saved#email' && look("SELECT email FROM users WHERE username = 'gwen'")[0].email === 'Gwen@Example.com', saved.status);
+    ok('the right code saves it', saved.to === '/account?email=saved' && look("SELECT email FROM users WHERE username = 'gwen'")[0].email === 'Gwen@Example.com', saved.status);
     ok('a link from elsewhere can’t say so', !(await ask('/account?email=saved', { as: hal, headers: { 'sec-fetch-site': 'cross-site' } })).text.includes('role="status"'));
 
     // Who can see it.

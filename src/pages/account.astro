@@ -91,7 +91,7 @@ const byCode = codeFresh(Astro.locals.session);
 
       {
         (address || emailOn()) && (
-          <section class="panel panel-pad stack" id="email">
+          <section class="panel panel-pad stack">
             <h2 class="panel-title">Email</h2>
             <p class="muted small address">
               {address ? (
@@ -130,7 +130,7 @@ const byCode = codeFresh(Astro.locals.session);
         <div><a class="btn" href="/account/theme">{user.theme ? 'Change your colours' : 'Choose colours'}</a></div>
       </section>
 
-      <form method="post" class="panel panel-pad stack">
+      <form method="post" class="panel panel-pad stack password" id="password">
         <input type="hidden" name="intent" value="password" />
         <h2 class="panel-title">Change password</h2>
         <input type="text" name="username" value={user.username} autocomplete="username" hidden />
@@ -181,6 +181,11 @@ const byCode = codeFresh(Astro.locals.session);
 
   .address {
     overflow-wrap: anywhere;
+  }
+
+  /* Clear of the sticky header, for the link after signing in with a code. */
+  .password {
+    scroll-margin-top: calc(76px + env(safe-area-inset-top, 0px));
   }
 
   .preview {

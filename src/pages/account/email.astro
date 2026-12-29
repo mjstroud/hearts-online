@@ -40,13 +40,13 @@ if (Astro.request.method === 'POST') {
     const result = confirmAddress(user, session, token, form.code ?? '');
     if ('email' in result) {
       Astro.cookies.delete(CODE_COOKIE, { path: '/' });
-      return Astro.redirect('/account?email=saved#email', 303);
+      return Astro.redirect('/account?email=saved', 303);
     }
     error = result.error;
     startOver = result.over;
   } else if (form.intent === 'remove') {
     error = (await removeAddress(user, form.password ?? '')) ?? '';
-    if (!error) return Astro.redirect('/account?email=removed#email', 303);
+    if (!error) return Astro.redirect('/account?email=removed', 303);
     startOver = true;
   } else {
     const again = form.intent === 'again';
