@@ -1,0 +1,582 @@
+// Attacks the built site over HTTP, as a stranger, a player, a host, somebody holding an admin's phone and
+// somebody who's just been shut out would. Starts dist/ itself, on a throwaway database.
+//   npm run build && npm run check:security
+// The same rules are tested piece by piece in src/lib/server/admin.test.ts and routes.test.ts. This is what
+// only shows with the real server in the way: pages, cookies, half-sent requests, open streams, the log.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+// "localhost" can be two addresses, and the server only answers on one. Node gives up on the first after a
+// quarter of a second, so on a busy machine it could try the wrong one and stop a deploy for nothing.
+net.setDefaultAutoSelectFamilyAttemptTimeout(10_000);
+const PW = 'long-enough-pw';
+const SITE = 'https://cards.example';
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-security-'));
+const file = path.join(dir, 'test.db');
+const port = await new Promise((done) => {
+  const s = net.createServer().listen(0, '127.0.0.1', () => {
+    const { port } = s.address();
+    s.close(() => done(port));
+  });
+});
+const base = `http://localhost:${port}`;
+
+let log = '';
+const server = spawn(process.execPath, ['./dist/server/entry.mjs'], {
+  // SITE_URL is set as it is on the real site. Requests to localhost aren't sent there.
+  env: { ...process.env, DATABASE_PATH: file, PORT: String(port), HOST: 'localhost', ADMIN_USERNAMES: 'owner', SITE_URL: SITE, SIGNUP_CODE: '', SITE_ENV: '' },
+});
+server.stdout.on('data', (d) => (log += d));
+server.stderr.on('data', (d) => (log += d));
+let stopped = null;
+server.on('exit', (code) => (stopped = code));
+
+let checks = 0;
+const failures = [];
+function ok(what, passed, detail = '') {
+  checks++;
+  if (!passed) {
+    failures.push(what);
+    console.log(`FAIL  ${what}${detail ? `\n      ${String(detail).slice(0, 300)}` : ''}`);
+  }
+}
+
+/** One request. `as` is a cookie; `form` and `json` make it a POST, unless `method` says otherwise. */
+async function ask(where, { as, form, json, method, headers = {}, body } = {}) {
+  const h = { origin: base, 'fly-client-ip': '192.0.2.1', ...headers };
+  for (const k of Object.keys(h)) if (h[k] === undefined) delete h[k];
+  if (as) h.cookie = as;
+  if (form) body = new URLSearchParams(form);
+  if (json !== undefined) {
+    body = JSON.stringify(json);
+    h['content-type'] = 'application/json';
+  }
+  const res = await fetch(base + where, { method: method ?? (body === undefined ? 'GET' : 'POST'), headers: h, body, redirect: 'manual' });
+  const text = await res.text();
+  return { status: res.status, headers: res.headers, text, to: res.headers.get('location'), cookie: res.headers.getSetCookie().map((c) => c.split(';')[0]).find((c) => /^hearts_session=./.test(c)) };
+}
+/** The same, with the path sent exactly as written: fetch tidies up "..", "//" and the like first. */
+const raw = (where, as, headers = {}) =>
+  new Promise((done, fail) => {
+    const req = http.get({ host: 'localhost', port, path: where, headers: { ...(as && { cookie: as }), ...headers } }, (res) => {
+      let text = '';
+      res.on('data', (d) => (text += d));
+      res.on('end', () => done({ status: res.statusCode, text, to: res.headers.location ?? null }));
+    });
+    req.on('error', fail);
+  });
+let ips = 1;
+async function signUp(username, displayName = username, extra = {}) {
+  const res = await ask('/signup', {
+    form: { username, displayName, password: PW, confirmPassword: PW, agreeTerms: 'on', ...extra },
+    headers: { 'fly-client-ip': `198.51.100.${ips++}` },
+  });
+  if (!res.cookie) throw new Error(`Couldn’t sign up ${username}: ${res.status} ${res.text.match(/role="alert">([^<]*)/)?.[1]}`);
+  return res.cookie;
+}
+const signIn = (username, password = PW) => ask('/login', { form: { username, password }, headers: { 'fly-client-ip': `203.0.113.${ips++}` } });
+const db = () => new DatabaseSync(file, { readOnly: true });
+function look(query, ...args) {
+  const d = db();
+  try {
+    return d.prepare(query).all(...args);
+  } finally {
+    d.close();
+  }
+}
+const idOf = (username) => look('SELECT id FROM users WHERE username = ?', username)[0].id;
+/** Everything an attack might have changed. Sign-ins are left out: attackers may sign in. */
+const world = () =>
+  JSON.stringify(['users', 'games', 'game_players', 'chat_messages', 'password_resets', 'site_settings', 'admin_actions', 'avatars'].map((t) => look(`SELECT * FROM ${t}`)));
+
+/**
+ * The tags a browser would see in a page that came from somebody's name or a game's. A "<" inside a quoted
+ * attribute is only text, so tags are read whole, quoted values and all.
+ */
+const planted = (html) =>
+  [...html.matchAll(/<[a-z/!](?:"[^"]*"|'[^']*'|[^'">])*>/gi)]
+    .filter((m) => /^<(img src=x|svg\/onload|b onx|i a=)/i.test(m[0]) || (m[0] === '<script>' && html.startsWith('alert(', m.index + m[0].length)))
+    .map((m) => html.slice(m.index, m.index + 60));
+
+/** Open a live stream. `ended` turns true when the server hangs up. */
+async function stream(gameId, as) {
+  const hangUp = new AbortController();
+  const res = await fetch(`${base}/api/games/${gameId}/events`, { headers: { cookie: as }, signal: hangUp.signal });
+  const s = { status: res.status, text: '', ended: false, close: () => hangUp.abort() };
+  (async () => {
+    try {
+      for await (const chunk of res.body) s.text += Buffer.from(chunk).toString();
+    } catch {
+      // We hung up.
+    }
+    s.ended = true;
+  })();
+  await until(() => s.text.includes('event: state'));
+  return s;
+}
+async function until(test, ms = 3000) {
+  for (const end = Date.now() + ms; Date.now() < end; ) {
+    if (await test()) return true;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  return false;
+}
+/** Send a request but hold back its last bytes. Returns a function that sends them and gives the answer's status. */
+async function halfSend(where, as, body, type) {
+  const socket = net.connect(port, 'localhost');
+  let got = '';
+  socket.on('data', (d) => (got += d));
+  socket.on('error', () => {});
+  await new Promise((r) => socket.once('connect', r));
+  const bytes = Buffer.from(body);
+  socket.write(
+    `POST ${where} HTTP/1.1\r\nHost: localhost:${port}\r\nOrigin: ${base}\r\nCookie: ${as}\r\nContent-Type: ${type}\r\nContent-Length: ${bytes.length}\r\nConnection: close\r\n\r\n`,
+  );
+  socket.write(bytes.subarray(0, -4));
+  await new Promise((r) => setTimeout(r, 150));
+  return async () => {
+    socket.write(bytes.subarray(-4));
+    await until(() => got.includes('\r\n\r\n'));
+    socket.destroy();
+    return { status: Number(got.match(/^HTTP\/1\.1 (\d+)/)?.[1]), text: got };
+  };
+}
+
+try {
+  if (!(await until(async () => (await fetch(`${base}/healthz`).catch(() => null))?.status === 200, 15_000))) throw new Error(`The server didn’t start.\n${log}`);
+
+  // The page reader itself: it has to see a planted tag, and not one that's only text inside quotes.
+  ok('a planted tag is spotted', planted('<p title="a"><img src=x></p>').length === 1 && planted("<b>hi</b><script>alert('x')</script>").length === 1);
+  ok('text in quotes isn’t one', planted('<p title="&quot;><img src=x><script>alert(1)</script>">hi</p>').length === 0);
+
+  // --- The people ---------------------------------------------------------------------------------------------
+  const XSS = ['"><img src=x>', '<svg/onload=x>', "'><b onx=1>"];
+  const GAME_XSS = `"><script>alert('x')</script><i a="`;
+  const owner = await signUp('owner', 'Owner', { isAdmin: '1', is_admin: '1' });
+  const ann = await signUp('ann', 'Ann', { is_admin: '1', isAdmin: 'true', role: 'admin' });
+  const bob = await signUp('bob', XSS[0]);
+  const cal = await signUp('cal', XSS[1]);
+  const dee = await signUp('dee', XSS[2]);
+  const eve = await signUp('eve', 'Eve');
+  ok('only the first account, with an admin’s name, runs the site', JSON.stringify(look('SELECT username FROM users WHERE is_admin = 1')) === '[{"username":"owner"}]');
+  const made = await ask('/games/new', { as: ann, form: { name: GAME_XSS } });
+  const gameId = made.to.split('/').pop();
+  const { joinCode } = JSON.parse((await ask(`/api/games/${gameId}/state`, { as: ann })).text);
+  for (const p of [bob, cal, dee]) await ask(`/join/${joinCode}`, { as: p, form: { x: '1' } });
+  await ask(`/api/games/${gameId}/action`, { as: ann, json: { type: 'start' } });
+  ok('four people are playing', JSON.parse((await ask(`/api/games/${gameId}/state`, { as: bob })).text).status === 'active');
+
+  // --- Every page, as everyone ----------------------------------------------------------------------------------
+  // out: what somebody signed out gets. in: what an ordinary account gets that has nothing to do with it.
+  const [annId, bobId] = [idOf('ann'), idOf('bob')];
+  const PAGES = {
+    '404.astro': null,
+    'accept-terms.astro': ['/accept-terms', 302, 302],
+    'account.astro': ['/account', 302, 200],
+    'account/theme.astro': ['/account/theme', 302, 200],
+    'admin.astro': ['/admin', 302, 404],
+    'admin/accounts/[id].astro': [`/admin/accounts/${annId}`, 302, 404],
+    'app.astro': ['/app', 200, 200],
+    'avatars/[id].ts': ['/avatars/aaaaaaaaaaaaaaaaaaaaaa', 401, 404],
+    'dev/art.astro': ['/dev/art', 404, 404],
+    'dev/checklist.astro': ['/dev/checklist', 404, 404],
+    'dev/long-names.ts': ['/dev/long-names', 404, 404],
+    'dev/phones.astro': ['/dev/phones', 404, 404],
+    'games/[id]/index.astro': [`/games/${gameId}`, 302, 302],
+    'games/[id]/scoreboard.astro': [`/games/${gameId}/scoreboard`, 302, 302],
+    'games/[id]/settings.astro': [`/games/${gameId}/settings`, 302, 302],
+    'games/[id]/stats.astro': [`/games/${gameId}/stats`, 302, 302],
+    'games/index.astro': ['/games', 302, 200],
+    'games/new.astro': ['/games/new', 302, 200],
+    'healthz.ts': ['/healthz', 200, 200],
+    'index.astro': ['/', 200, 302],
+    'join/[code].astro': [`/join/${joinCode}`, 302, 200],
+    'join/index.astro': ['/join', 302, 200],
+    'login.astro': ['/login', 200, 302],
+    'logout.ts': ['/logout', 404, 404],
+    'manifest.webmanifest.ts': ['/manifest.webmanifest', 200, 200],
+    'playtest.astro': ['/playtest', 302, 200],
+    'privacy.astro': ['/privacy', 200, 200],
+    'reset/[token].astro': ['/reset/nope', 200, 200],
+    'rules.astro': ['/rules', 200, 200],
+    'signup.astro': ['/signup', 200, 302],
+    'stats.astro': ['/stats', 302, 200],
+    'terms.astro': ['/terms', 200, 200],
+  };
+  const pages = fs
+    .readdirSync('src/pages', { recursive: true })
+    .map((f) => f.replaceAll('\\', '/'))
+    .filter((f) => /\.(astro|ts)$/.test(f) && !f.startsWith('api/'));
+  ok('every page is in the list here', JSON.stringify(pages.sort()) === JSON.stringify(Object.keys(PAGES).sort()), pages.filter((p) => !(p in PAGES)));
+  for (const [name, rule] of Object.entries(PAGES)) {
+    if (!rule) continue;
+    const [where, out, ordinary] = rule;
+    const nobody = await ask(where);
+    ok(`${name}: signed out gets ${out}`, nobody.status === out, `${nobody.status} ${nobody.to ?? ''}`);
+    if (out === 302) ok(`${name}: and is sent to sign in`, nobody.to?.startsWith('/login') || where === '/accept-terms', nobody.to);
+    const stranger = await ask(where, { as: eve });
+    ok(`${name}: an outsider gets ${ordinary}`, stranger.status === ordinary, `${stranger.status} ${stranger.to ?? ''}`);
+    for (const [who, res] of [['signed out', nobody], ['an outsider', stranger]]) {
+      ok(`${name}: ${who} learns nothing about the game`, !/alert\(|onload=x|Ann\b/.test(res.text), res.text.match(/.{40}(alert\(|onload=x|Ann\b).{40}/)?.[0]);
+      ok(`${name}: ${who} can’t be framed`, res.headers.get('x-frame-options') === 'DENY' || res.status === 401 || res.status >= 300);
+    }
+  }
+
+  // --- What every reply carries, and how much anyone can send -----------------------------------------------------
+  {
+    const page = await ask('/rules', { headers: { 'x-forwarded-proto': 'https' } });
+    const sent = {
+      'content-security-policy': "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+      'referrer-policy': 'same-origin',
+      'x-content-type-options': 'nosniff',
+      'strict-transport-security': 'max-age=31536000',
+    };
+    for (const [header, value] of Object.entries(sent)) ok(`every page sends ${header}`, page.headers.get(header) === value, page.headers.get(header));
+    for (const p of ['/_image', '/_image/', '/_image?href=/icons/icon-192.png&w=10&f=webp']) {
+      const res = await ask(p);
+      ok(`${p}: nobody can use the image resizer`, res.status === 404 && res.text === 'Not found.', res.status);
+    }
+    // A request that would work if it were smaller, so only its size can be what stops it. Then the same in
+    // pieces, which doesn't say how long it is.
+    const name = () => look("SELECT display_name FROM users WHERE username = 'eve'")[0].display_name;
+    const type = { 'content-type': 'application/x-www-form-urlencoded' };
+    const form = (padding) => `intent=profile&displayName=Padded&x=${'y'.repeat(padding)}`;
+    await ask('/account', { as: eve, body: form(100_000), headers: type }).catch(() => {});
+    ok('a request over 64 KB does nothing', name() === 'Eve', name());
+    const pieces = new ReadableStream({
+      start(c) {
+        c.enqueue(new TextEncoder().encode(form(100_000)));
+        c.close();
+      },
+    });
+    await fetch(`${base}/account`, { method: 'POST', body: pieces, duplex: 'half', redirect: 'manual', headers: { origin: base, cookie: eve, ...type } }).catch(() => {});
+    ok('nor does one that doesn’t say how long it is', name() === 'Eve', name());
+    await ask('/account', { as: eve, body: form(10), headers: type });
+    ok('and a small one works', name() === 'Padded', name());
+    await ask('/account', { as: eve, form: { intent: 'profile', displayName: 'Eve' } });
+  }
+
+  // --- Signing out, and a new password, on a shared or lost device --------------------------------------------------
+  {
+    await signUp('fay', 'Fay');
+    const [here, there] = [(await signIn('fay')).cookie, (await signIn('fay')).cookie];
+    const mine = (await ask('/games/new', { as: here, form: { name: 'Mine' } })).to.split('/').pop();
+    const [one, two] = [await stream(mine, here), await stream(mine, there)];
+    await ask('/logout', { as: here, method: 'POST' });
+    ok('signing out ends that sign-in, not just the cookie', (await ask('/games', { as: here })).status === 302);
+    ok('and hangs up its open game at once', await until(() => one.ended, 1000));
+    ok('and no other', !two.ended && (await ask('/games', { as: there })).status === 200);
+    const now = (await signIn('fay')).cookie;
+    await ask('/account', { as: now, form: { intent: 'password', currentPassword: PW, newPassword: `${PW}-2`, confirmPassword: `${PW}-2` } });
+    ok('a new password signs out every other device', (await ask('/games', { as: there })).status === 302 && (await ask('/games', { as: now })).status === 200);
+    ok('and hangs up their open games', await until(() => two.ended, 1000));
+  }
+
+  // --- Finding another way to an admin page ---------------------------------------------------------------------
+  const targets = ['/admin', `/admin/accounts/${bobId}`, '/api/admin/status', '/api/admin/actions', '/api/admin/accounts', `/api/admin/accounts/${bobId}`];
+  const twists = [
+    (p) => `${p}/`,
+    (p) => p.toUpperCase(),
+    (p) => p,
+    (p) => `/${p}`,
+    (p) => p.replace('/admin', '/%61dmin'),
+    (p) => p.replace('/admin', '//admin'),
+    (p) => p.replace('/admin', '/./admin'),
+    (p) => p.replace('/admin', '/x/../admin'),
+    (p) => p.replace('/admin', '/%2e%2e/admin'),
+    (p) => (p.lastIndexOf('/') > 0 ? p.replace(/\/([^/]+)$/, '%2f$1') : `/%2f${p.slice(1)}`),
+    (p) => `${p}?isAdmin=1&admin=true`,
+    (p) => `${p}%23/../../login`,
+    (p) => `${p}%00`,
+    (p) => p.replace('/admin', '/\\admin'),
+    (p) => `${p};jsessionid=1`,
+    (p) => `${p}.json`,
+    (p) => `/rules/..${p}`,
+  ];
+  const secrets = /Running the site|Right now|Unfinished games|lastMoveAt|resetUntil|"accounts"|"actions"|@owner/;
+  for (const p of targets) {
+    for (const [i, twist] of twists.entries()) {
+      for (const [who, as] of [['nobody', undefined], ['a host', ann]]) {
+        const res = await raw(twist(p), as, { 'x-original-url': p, 'x-rewrite-url': p, 'x-forwarded-user': 'owner' });
+        ok(`${twist(p)} shows ${who} nothing (${i})`, !secrets.test(res.text) && (res.status !== 200 || /<title>Sign in/.test(res.text)), `${res.status} ${res.text.slice(0, 200)}`);
+      }
+    }
+    for (const method of ['HEAD', 'OPTIONS', 'PUT', 'PATCH', 'DELETE', 'POST']) {
+      const res = await ask(p, { as: ann, method, ...(method === 'POST' || method === 'PUT' || method === 'PATCH' ? { json: { action: 'rename', name: 'Hacked' } } : {}) });
+      ok(`${method} ${p} shows a host nothing`, !secrets.test(res.text) && (res.status >= 400 || (method === 'OPTIONS' && res.text === '')), `${res.status}`);
+    }
+  }
+  // An address of an account that exists says exactly what one that doesn't says.
+  const real = await ask(`/api/admin/accounts/${bobId}`, { as: ann });
+  const fake = await ask('/api/admin/accounts/987654', { as: ann });
+  ok('a player can’t tell which accounts exist', real.status === fake.status && real.text === fake.text);
+
+  // --- Somebody holding the owner's phone -------------------------------------------------------------------------
+  const phone = (await signIn('owner')).cookie;
+  {
+    // Signing in gives the password, so take that proof away: this phone has been signed in for weeks.
+    await ask('/api/admin/unlock', { as: phone, method: 'DELETE' });
+    ok('a sign-in from sign-up hasn’t given its password again', (await ask('/admin', { as: owner })).text.includes('Unlock changes'));
+    const before = world();
+    const page = `/admin/accounts/${bobId}`;
+    for (const action of ['resetLink', 'rename', 'removePhoto', 'signOut', 'disable', 'enable', 'giveAdmin', 'takeAdmin', 'delete', 'makeHost']) {
+      const fields = { action, name: 'Hacked', confirm: 'bob', gameId, userId: String(bobId) };
+      const viaForm = await ask(page, { as: phone, form: fields });
+      ok(`${action} by form needs the password`, viaForm.status === 400 && viaForm.text.includes('Enter your password again first'), viaForm.status);
+      ok(`${action} by form shows no link`, !viaForm.text.includes('/reset/'));
+      if (action !== 'makeHost') {
+        const viaJson = await ask(`/api${page}`, { as: phone, json: fields });
+        ok(`${action} as JSON needs the password`, viaJson.status === 403 && JSON.parse(viaJson.text).needsPassword === true, viaJson.text);
+      }
+    }
+    ok('pausing sign-ups needs the password', (await ask('/admin', { as: phone, form: { intent: 'signups', paused: 'yes' } })).status === 400);
+    const cat = await ask('/admin', { as: phone, form: { intent: 'removeAvatar', cat: 'bot-1' } });
+    // It has no photo to remove, so the words are what show why it was refused.
+    ok('a cat’s photo needs the password', cat.status === 400 && cat.text.includes('Enter your password again first'), cat.status);
+    ok('a backup needs the password', (await ask('/admin', { as: phone, form: { intent: 'backup', password: '' } })).status === 400);
+    ok('making a host needs the password', (await ask(`/api/admin/games/${gameId}/host`, { as: phone, json: { userId: bobId } })).status === 403);
+    ok('the page offers nothing to press', !/name="action"/.test((await ask(page, { as: phone })).text));
+    const guesses = await Promise.all(Array.from({ length: 25 }, (_, i) => ask('/api/admin/unlock', { as: phone, json: { password: `guess-${i}` } })));
+    // One of the ten went on the empty password for a backup, just above.
+    ok('25 guesses at once: ten in all are looked at, the rest refused', guesses.filter((g) => g.status === 403).length === 9 && guesses.filter((g) => g.status === 429).length === 16, guesses.map((g) => g.status));
+    ok('after that the right password is refused too', (await ask('/api/admin/unlock', { as: phone, json: { password: PW } })).status === 429);
+    const change = await ask('/account', { as: phone, form: { intent: 'password', currentPassword: PW, newPassword: 'stolen-phone-pw', confirmPassword: 'stolen-phone-pw' } });
+    ok('and the Account page gives no more tries', change.status === 400 && change.text.includes('Too many attempts'), change.status);
+    ok('and so is a backup, which shares the limit', (await ask('/api/admin/backup', { as: phone, json: { password: PW } })).status === 429);
+    ok('none of it changed anything', world() === before);
+  }
+
+  // --- The owner, at last ----------------------------------------------------------------------------------------
+  const desk = (await signIn('owner')).cookie; // Signing in counts as giving the password.
+  const account = (username) => `/admin/accounts/${idOf(username)}`;
+  const act = (username, action, more = {}) => ask(account(username), { as: desk, form: { action, ...more } });
+  {
+    const list = await ask('/admin?q=' + encodeURIComponent(GAME_XSS), { as: desk });
+    const all = await ask('/admin', { as: desk });
+    const one = await ask(account('bob'), { as: desk });
+    for (const [name, res] of [['the search', list], ['the account list', all], ['an account', one]]) {
+      ok(`${name} works`, res.status === 200, res.status);
+      ok(`${name} writes names as text`, !planted(res.text).length, planted(res.text));
+      ok(`${name} is never cached`, res.headers.get('cache-control') === 'no-store');
+      ok(`${name} can’t be framed`, res.headers.get('content-security-policy')?.includes("frame-ancestors 'none'"));
+    }
+    ok('names do show, escaped', /&quot;&gt;&lt;img src=x&gt;|&#34;&gt;&lt;img src=x&gt;|"&gt;&lt;img src=x&gt;/.test(all.text));
+    // From this site, or it wouldn't be looked at at all.
+    const here = { 'sec-fetch-site': 'same-origin' };
+    const said = await ask(`${account('bob')}?done=${encodeURIComponent('<b>hi</b>')}`, { as: desk, headers: here });
+    ok('the address bar can’t put words on the page', !said.text.includes('hi</b>') && !said.text.includes('role="status"'));
+    for (const key of ['constructor', '__proto__', 'toString']) {
+      ok(`nor can ?done=${key}`, !(await ask(`${account('bob')}?done=${key}`, { as: desk, headers: here })).text.includes('role="status"'));
+    }
+    // A link somebody else sent can't say a thing was done. Only this site's own redirect can.
+    for (const p of [`${account('bob')}?done=disable`, '/admin?cat=bot-1&photo=removed']) {
+      const from = async (site) => (await ask(p, { as: desk, headers: { 'sec-fetch-site': site } })).text.includes('role="status"');
+      ok(`${p} says nothing when it came from elsewhere`, !(await from('cross-site')) && !(await from('same-site')) && !(await from('none')) && !(await from(undefined)));
+      ok(`${p} works from here`, await from('same-origin'));
+      const referred = async (referer) => (await ask(p, { as: desk, headers: { referer } })).text.includes('role="status"');
+      ok(`${p} goes by the Referer when that’s all there is`, (await referred(`${base}/admin`)) && !(await referred('https://evil.example/admin')) && !(await referred(`http://evil.example/?${base}`)));
+    }
+    ok('an admin still can’t open somebody’s game', (await ask(`/games/${gameId}`, { as: desk })).status === 302);
+    ok('or its cards, chat or stream', (await Promise.all(['state', 'chat', 'events', 'hands/1'].map((w) => ask(`/api/games/${gameId}/${w}`, { as: desk })))).every((r) => r.status === 404));
+  }
+
+  // A reset link: right address whatever the request claims, shown once, and dead after one use.
+  {
+    const forged = await ask(account('dee'), { as: desk, form: { action: 'resetLink' }, headers: { 'x-forwarded-host': 'evil.example', origin: 'http://evil.example' } });
+    ok('a forged host gets no link', !forged.text.includes('/reset/') && forged.status >= 300, forged.status);
+    const res = await act('dee', 'resetLink');
+    const link = res.text.match(/value="([^"]*\/reset\/([\w-]+))"/);
+    ok('the link is on the site’s own address', link?.[1].startsWith(`${SITE}/reset/`), link?.[1]);
+    ok('the reply with a link is never cached', res.headers.get('cache-control') === 'no-store');
+    ok('nor is the page it opens', (await ask(`/reset/${link[2]}`)).headers.get('cache-control') === 'no-store');
+    // Everywhere else an admin sees somebody's name.
+    const refused = await act('bob', 'removePhoto');
+    const record = await ask('/admin', { as: desk });
+    for (const [name, page, says] of [['the reply with a link', res, 'Reset link for'], ['a refusal', refused, 'have a photo'], ['the record', record, '@owner (Owner) made a reset link for']]) {
+      ok(`${name} says so`, page.text.replace(/\s+/g, ' ').includes(says));
+      ok(`${name} writes names as text`, !planted(page.text).length, planted(page.text));
+    }
+    const { actions } = JSON.parse((await ask('/api/admin/actions', { as: desk })).text);
+    ok('the record says who by username, which can’t be changed', actions[0].action === 'resetLink' && actions[0].person.username === 'dee' && actions[0].admin.username === 'owner');
+    ok('the page never shows it again', !(await ask(account('dee'), { as: desk })).text.includes(link[2]));
+    const open = await stream(gameId, dee);
+    const use = (password) => ask(`/reset/${link[2]}`, { form: { password, confirmPassword: password } });
+    const both = await Promise.all([use('the-first-password'), use('the-second-password')]);
+    ok('two people using it at once: one gets in', both.filter((r) => r.cookie).length === 1, both.map((r) => r.status));
+    ok('it signs the old device out', (await ask('/account', { as: dee })).status === 302);
+    ok('and hangs up its open game', await until(() => open.ended));
+    ok('it’s dead afterwards', !(await use('the-third-password')).cookie);
+    ok('the token is in neither the log nor the database', !log.includes(link[2]) && !world().includes(link[2]));
+  }
+
+  // --- Shut out ----------------------------------------------------------------------------------------------------
+  {
+    const spare = (await signIn('cal')).cookie;
+    const open = [await stream(gameId, cal), await stream(gameId, spare)];
+    const watching = await stream(gameId, bob);
+    // Requests already on their way, with the last bytes held back.
+    const late = [
+      ['a chat message', await halfSend(`/api/games/${gameId}/chat`, cal, JSON.stringify({ text: 'from beyond the door' }), 'application/json')],
+      ['a new name', await halfSend('/account', cal, 'intent=profile&displayName=StillHere', 'application/x-www-form-urlencoded')],
+      ['a photo', await halfSend('/api/account/avatar', cal, 'not really a photo', 'image/jpeg')],
+      ['a new game', await halfSend('/games/new', cal, 'name=StillHere', 'application/x-www-form-urlencoded')],
+    ];
+    ok('switching off works', (await act('cal', 'disable')).to?.endsWith('?done=disable'));
+    const before = world();
+    ok('both open games are hung up at once', await until(() => open.every((s) => s.ended), 1000));
+    ok('the rest of the table isn’t', !watching.ended);
+    for (const [what, finish] of late) {
+      const res = await finish();
+      ok(`${what} held back until after is refused`, res.status === 401 || res.text.includes('/login'), res.text.slice(0, 200));
+    }
+    for (const as of [cal, spare]) {
+      for (const p of ['/games', '/account', `/games/${gameId}`, '/stats']) ok(`${p} sends them to sign in`, (await ask(p, { as })).to?.startsWith('/login'));
+      ok('their live stream won’t reopen', (await ask(`/api/games/${gameId}/events`, { as })).status === 401);
+      ok('they can’t play', (await ask(`/api/games/${gameId}/action`, { as, json: { type: 'leave' } })).status === 401);
+    }
+    const tried = await signIn('cal');
+    ok('the right password says it’s switched off', !tried.cookie && tried.text.includes('switched off'));
+    ok('a wrong one doesn’t', !(await signIn('cal', 'wrong')).text.includes('switched off'));
+    ok('they can’t sign up again under that name', !(await ask('/signup', { form: { username: 'CAL', displayName: 'Cal', password: PW, confirmPassword: PW, agreeTerms: 'on' } })).cookie);
+    ok('none of it changed anything', world() === before);
+    watching.close();
+    await act('cal', 'enable');
+    ok('switched back on, the old password works', !!(await signIn('cal')).cookie);
+    ok('the old sign-ins don’t', (await ask('/games', { as: cal })).status === 302);
+  }
+
+  // Deleted, with a table still waiting for them.
+  {
+    const cookie = (await signIn('cal')).cookie;
+    const open = await stream(gameId, cookie);
+    const late = await halfSend('/account', cookie, 'intent=profile&displayName=StillHere', 'application/x-www-form-urlencoded');
+    const table = JSON.stringify(look('SELECT state, version, updated_at FROM games WHERE id = ?', gameId).concat(look('SELECT * FROM game_players WHERE game_id = ?', gameId)));
+    ok('the wrong name typed deletes nobody', (await act('cal', 'delete', { confirm: 'bob' })).status === 400 && idOf('cal') > 0);
+    const page = account('cal');
+    const ten = await Promise.all(Array.from({ length: 10 }, () => ask(page, { as: desk, form: { action: 'delete', confirm: 'cal' } })));
+    ok('deleting ten times at once does it once', ten.filter((r) => r.to === '/admin#accounts').length === 1 && look("SELECT COUNT(*) AS n FROM admin_actions WHERE action = 'delete'")[0].n === 1, ten.map((r) => r.status));
+    ok('the account is gone from /admin', (await ask(page, { as: desk })).status === 404);
+    ok('their open game is hung up', await until(() => open.ended, 1000));
+    await late();
+    ok('a rename held back until after changes nothing', look("SELECT display_name FROM users WHERE username LIKE 'deleted:%'")[0].display_name === 'Former player');
+    ok('the game itself wasn’t touched', table === JSON.stringify(look('SELECT state, version, updated_at FROM games WHERE id = ?', gameId).concat(look('SELECT * FROM game_players WHERE game_id = ?', gameId))));
+    ok('the table sees “Former player”', (await ask(`/api/games/${gameId}/state`, { as: ann })).text.includes('Former player'));
+    ok('they can’t sign in', !(await signIn('cal')).cookie && !(await signIn(look("SELECT username FROM users WHERE username LIKE 'deleted:%'")[0].username, '')).cookie);
+  }
+
+  // --- Hosts ----------------------------------------------------------------------------------------------------------
+  {
+    const game = () => look('SELECT owner_id FROM games WHERE id = ?', gameId)[0].owner_id;
+    const move = (as, userId) => ask(`/api/games/${gameId}/action`, { as, json: { type: 'makeHost', userId } });
+    ok('a player can’t make themselves host', (await move(bob, bobId)).status === 403 && game() === annId);
+    ok('nor on the settings page', (await ask(`/games/${gameId}/settings`, { as: bob, form: { intent: 'host', userId: String(bobId), confirm: 'on' } })).status === 302 && game() === annId);
+    ok('an outsider can’t either', (await move(eve, idOf('eve'))).status === 403 && game() === annId);
+    ok('the host can’t hand it to an outsider', (await move(ann, idOf('eve'))).status === 400 && game() === annId);
+    ok('or to somebody deleted', (await move(ann, look("SELECT id FROM users WHERE username LIKE 'deleted:%'")[0].id)).status === 400 && game() === annId);
+    const settings = await ask(`/games/${gameId}/settings`, { as: ann });
+    ok('the settings page writes names as text', settings.status === 200 && !planted(settings.text).length);
+    // Two people can go by one name, so the box starts with a username and with nobody chosen.
+    const boxes = [settings, await ask(account('ann'), { as: desk })].map((r) => r.text.match(/<select[^>]*name="userId"[^]*?<\/select>/)?.[0].replace(/\s+/g, ' ') ?? '');
+    ok('choosing a host goes by username', boxes.every((b) => /> ?@bob · /.test(b) && /> ?@dee · /.test(b)), boxes[0]);
+    ok('and starts with nobody chosen', boxes.every((b) => /<option value(="")? selected( disabled)?/.test(b) && b.match(/ selected/g).length === 1), boxes[0]);
+    ok('and needs the box ticked', (await ask(`/games/${gameId}/settings`, { as: ann, form: { intent: 'host', userId: String(bobId) } })).status !== 303 && game() === annId);
+    ok('the host can hand it on', (await ask(`/games/${gameId}/settings`, { as: ann, form: { intent: 'host', userId: String(bobId), confirm: 'on' } })).status === 303 && game() === bobId);
+    const hosted = await ask(account('ann'), { as: desk });
+    ok('a host’s name is text on another player’s page', hosted.text.includes('hosts it') && !planted(hosted.text).length, planted(hosted.text));
+    ok('and then has no say in it', (await move(ann, annId)).status === 403 && (await ask(`/games/${gameId}/settings`, { as: ann })).status === 302);
+    ok('an admin can move it back', (await ask(`/api/admin/games/${gameId}/host`, { as: desk, json: { userId: annId } })).status === 200 && game() === annId);
+    const record = await ask('/admin', { as: desk });
+    ok('the record says which game', record.text.replace(/\s+/g, ' ').includes('made a new host:') && JSON.parse((await ask('/api/admin/actions', { as: desk })).text).actions[0].game.id === gameId);
+    ok('and writes its name as text', record.text.includes('in “') && !planted(record.text).length, planted(record.text));
+  }
+
+  // --- The role itself ------------------------------------------------------------------------------------------------
+  {
+    ok('the owner can’t drop their own role', (await act('owner', 'takeAdmin')).status === 400);
+    ok('or be switched off or deleted', (await act('owner', 'disable')).status === 400 && (await act('owner', 'delete', { confirm: 'owner' })).status === 400);
+    await act('ann', 'giveAdmin');
+    const annDesk = (await signIn('ann')).cookie;
+    {
+      // Each device by itself: Lock now on either page, then the password on the older one only.
+      const [older, newer] = [(await signIn('ann')).cookie, (await signIn('ann')).cookie];
+      const locked = async (as) => (await ask('/admin', { as })).text.includes('Unlock changes');
+      ok('an admin’s sign-in unlocks changes', !(await locked(older)) && !(await locked(newer)));
+      await ask('/admin', { as: older, form: { intent: 'lock' } });
+      ok('Lock now works on /admin, for that device only', (await locked(older)) && !(await locked(newer)));
+      await ask(account('bob'), { as: newer, form: { intent: 'lock' } });
+      ok('and on an account page', await locked(newer));
+      ok('the password unlocks', (await ask('/api/admin/unlock', { as: older, json: { password: PW } })).status === 200 && !(await locked(older)));
+      ok('that device only', await locked(newer));
+    }
+    // Each makes a link to the other's account, to keep for later.
+    const kept = {};
+    for (const [maker, as, target] of [['ann', annDesk, 'owner'], ['owner', desk, 'ann']]) {
+      kept[maker] = (await ask(account(target), { as, form: { action: 'resetLink' } })).text.match(/\/reset\/([\w-]+)"/)?.[1];
+    }
+    ok('both can make links', !!kept.ann && !!kept.owner);
+    const [ownerId] = [idOf('owner')];
+    const both = await Promise.all([act('ann', 'takeAdmin'), ask(`/admin/accounts/${ownerId}`, { as: annDesk, form: { action: 'takeAdmin' } })]);
+    ok('two admins taking it from each other leaves one', look('SELECT COUNT(*) AS n FROM users WHERE is_admin = 1')[0].n === 1, both.map((r) => r.status));
+    const [left] = look('SELECT username FROM users WHERE is_admin = 1');
+    const loser = left.username === 'owner' ? annDesk : desk;
+    ok('whoever lost it is out of /admin at once', (await ask('/admin', { as: loser })).status === 404);
+    const old = kept[left.username === 'owner' ? 'ann' : 'owner'];
+    const used = await ask(`/reset/${old}`, { form: { password: 'taken-over-pw', confirmPassword: 'taken-over-pw' } });
+    const winner = (await signIn(left.username)).cookie;
+    const theirPage = await ask(account(left.username === 'owner' ? 'ann' : 'owner'), { as: winner });
+    ok('and their page lists whose links they made', theirPage.text.includes('Reset links they made as an admin') && theirPage.text.replace(/\s+/g, ' ').includes(`@${left.username} (`));
+    ok('with names as text', !planted(theirPage.text).length, planted(theirPage.text));
+    ok('and the links they kept open nobody’s account', !used.cookie && used.text.includes('expired') && !!(await signIn(left.username)).cookie, used.status);
+  }
+
+  // --- Things that should only ever be turned away -------------------------------------------------------------------
+  {
+    const [admin] = look('SELECT username FROM users WHERE is_admin = 1');
+    const as = (await signIn(admin.username)).cookie;
+    const before = world();
+    for (const headers of [{ origin: 'https://evil.example' }, { origin: 'null' }, { origin: undefined, 'sec-fetch-site': 'cross-site' }, { origin: undefined, 'sec-fetch-site': 'same-site' }]) {
+      const res = await ask(account('bob'), { as, form: { action: 'delete', confirm: 'bob' }, headers });
+      ok(`another website can’t delete anyone (${JSON.stringify(headers)})`, res.status === 403, res.status);
+    }
+    // On a connection of its own: the server may hang up on it halfway.
+    const huge = await (await halfSend(`/api${account('bob')}`, as, JSON.stringify({ action: 'rename', name: 'x'.repeat(200_000) }), 'application/json'))();
+    ok('a huge request is refused', !(huge.status < 400), huge.status);
+    for (const body of ['{', '[]', '"x"', '{"action":{"$ne":1}}', '\0', '{"action":"rename","name":{"toString":"x"}}']) {
+      const res = await ask(`/api${account('bob')}`, { as, body, headers: { 'content-type': 'application/json' } });
+      ok(`nonsense is refused (${JSON.stringify(body)})`, res.status === 400, res.status);
+    }
+    ok('none of it changed anything', world() === before);
+    ok('paused sign-ups stay shut whatever is sent', await (async () => {
+      await ask('/admin', { as, form: { intent: 'signups', paused: 'yes' } });
+      const res = await ask('/signup', { form: { username: 'zed', displayName: 'Zed', password: PW, confirmPassword: PW, agreeTerms: 'on', paused: 'no' } });
+      return !res.cookie && res.text.includes('paused') && !look("SELECT 1 FROM users WHERE username = 'zed'").length;
+    })());
+    const shut = (await ask('/signup')).text;
+    ok('and the page says so, with no form to fill in', shut.includes('New accounts are paused') && !shut.includes('name="confirmPassword"'));
+    // A reset link on an admin's own account lets them in, and nothing more until the new password is typed.
+    const made = await ask(account(admin.username), { as, form: { action: 'resetLink' } });
+    const fresh = await ask(`/reset/${made.text.match(/\/reset\/([\w-]+)"/)[1]}`, { form: { password: 'another-password', confirmPassword: 'another-password' } });
+    ok('a reset link lands with changes locked', !!fresh.cookie && (await ask('/admin', { as: fresh.cookie })).text.includes('Unlock changes'));
+  }
+
+  // --- Afterwards ------------------------------------------------------------------------------------------------------
+  ok('the server is still up', stopped === null && (await ask('/healthz')).text === 'ok');
+  ok('nothing went wrong inside it', !/Error|error|Failed|Couldn/.test(log), log.match(/.*(Error|error|Failed|Couldn).*/)?.[0]);
+  ok('no password or sign-in is in its log', !log.includes(PW) && ![owner, ann, bob, cal, dee, desk, phone].some((c) => log.includes(c.split('=')[1])));
+} finally {
+  server.kill();
+  await until(() => stopped !== null || server.killed);
+  await new Promise((r) => setTimeout(r, 200));
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // Windows can hold on to the file for a moment. It's in the temp folder either way.
+  }
+}
+console.log(failures.length ? `\n${failures.length} of ${checks} security checks failed.` : `All ${checks} security checks passed.`);
+process.exit(failures.length ? 1 : 0);

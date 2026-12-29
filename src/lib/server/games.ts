@@ -283,8 +283,8 @@ function insertGame(ownerId: number, name: string, settings: GameSettings, mode:
   while (sql('SELECT 1 FROM games WHERE join_code = ?').get(code)) code = newJoinCode();
   const t = now();
   sql(
-    'INSERT INTO games (id, name, owner_id, join_code, status, mode, settings, dev, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-  ).run(id, name, ownerId, code, 'lobby', mode, JSON.stringify(settings), JSON.stringify(DEFAULT_DEV), t, t);
+    'INSERT INTO games (id, name, owner_id, created_by, join_code, status, mode, settings, dev, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(id, name, ownerId, ownerId, code, 'lobby', mode, JSON.stringify(settings), JSON.stringify(DEFAULT_DEV), t, t);
   sql('INSERT INTO game_players (game_id, user_id, seat, joined_at) VALUES (?, ?, 0, ?)').run(id, ownerId, t);
   return id;
 }
@@ -413,6 +413,11 @@ function dropPremove(gameId: string, userId: number) {
   const queued = premoves.get(gameId);
   queued?.delete(userId);
   if (queued?.size === 0) premoves.delete(gameId);
+}
+
+/** Forget someone's queued cards everywhere: their account has just been shut, so nothing more is played for them. */
+export function dropPremoves(userId: number): void {
+  for (const id of [...premoves.keys()]) dropPremove(id, userId);
 }
 
 /** Someone's queued card, if it's still for the trick in progress and theirs to play. */
@@ -653,8 +658,22 @@ export function rematchName(name: string): string {
   return clipToLength(m ? m[1] : name, GAME_NAME_MAX - suffix.length).trimEnd() + suffix;
 }
 
-/** The rematch's game row and seats. Runs inside rematchGame's transaction, so it can't call createGame (they don't nest). */
-function insertRematch(game: GameRecord, players: SeatedPlayer[]): string {
+/** People at a table whose accounts still work: not switched off or deleted. The cats don't count. */
+function usablePeople(gameId: string): Set<number> {
+  const rows = sql(
+    `SELECT u.id FROM game_players gp JOIN users u ON u.id = gp.user_id
+     WHERE gp.game_id = ? AND u.is_bot = 0 AND u.disabled_at IS NULL AND u.deleted_at IS NULL`,
+  ).all(gameId) as { id: number }[];
+  return new Set(rows.map((r) => r.id));
+}
+
+/**
+ * The rematch's game row and seats, inside rematchGame's transaction. Someone whose account has been
+ * switched off or deleted isn't dealt in again: they could never play, and the table would wait for them.
+ */
+function insertRematch(game: GameRecord, everyone: SeatedPlayer[]): string {
+  const usable = usablePeople(game.id);
+  const players = everyone.filter((p) => p.isBot || usable.has(p.userId));
   // The limit the game first finished with, from before any "Keep playing". Check the length rather
   // than using `??`: when the first limit was "no limit", `from` is null.
   const extensions = game.state?.extensions;
@@ -921,6 +940,8 @@ function validSettings(input: unknown): input is Partial<GameSettings> {
 export function performAction(gameId: string, userId: number, action: GameAction): void {
   // A rematch writes a new game as well, so it runs in its own transaction, away from the play path.
   if (action?.type === 'rematch') return void rematchGame(gameId, userId);
+  // Only who hosts changes, so it stays away from the play path too.
+  if (action?.type === 'makeHost') return makeHost(gameId, userId, action.userId);
   // The JSON twin of the settings page.
   if (action?.type === 'settings') {
     const { settings, name } = action;
@@ -1227,6 +1248,42 @@ export function updateSettings(gameId: string, userId: number, name: string, inp
   });
   publish(gameId);
   rescheduleBots(gameId);
+}
+
+/** Who a game could be handed to: people seated at it whose accounts work, apart from the host. Nobody at a playtest table. */
+export function possibleHosts(gameId: string): SeatedPlayer[] {
+  const game = loadGame(gameId);
+  if (game?.mode !== 'normal') return [];
+  const usable = usablePeople(gameId);
+  return getPlayers(gameId).filter((p) => usable.has(p.userId) && p.userId !== game.ownerId);
+}
+
+/**
+ * Give a game a new host: someone seated at it, whose account works. Only the host changes, never the
+ * cards, scores or seats, and the row is written without reading the saved game back in. Callers check
+ * who's asking, then publish.
+ */
+export function moveHost(gameId: string, toUserId: unknown): void {
+  const game = sql('SELECT mode, owner_id FROM games WHERE id = ?').get(gameId) as { mode: string; owner_id: number } | undefined;
+  if (!game) throw new GameError('That game no longer exists.', 404);
+  if (game.mode !== 'normal') throw new GameError('A playtest table stays with whoever made it.');
+  if (typeof toUserId !== 'number' || !Number.isInteger(toUserId)) throw new GameError('Invalid request.');
+  if (toUserId === game.owner_id) throw new GameError('They’re already the host.');
+  if (!usablePeople(gameId).has(toUserId)) throw new GameError('The host has to be a person sitting at this table.');
+  // updated_at stays put: nobody has moved, so the game keeps its place on /games. A game from before v11
+  // doesn't say who made it, and that's the last chance to note it.
+  sql('UPDATE games SET created_by = COALESCE(created_by, owner_id), owner_id = ?, version = version + 1 WHERE id = ?').run(toUserId, gameId);
+}
+
+/** The host hands their game to someone else at the table. */
+export function makeHost(gameId: string, userId: number, toUserId: unknown): void {
+  transaction(() => {
+    const game = sql('SELECT owner_id FROM games WHERE id = ?').get(gameId) as { owner_id: number } | undefined;
+    if (!game) throw new GameError('That game no longer exists.', 404);
+    if (game.owner_id !== userId) throw new GameError('Only the game’s owner can do that.', 403);
+    moveHost(gameId, toUserId);
+  });
+  publish(gameId);
 }
 
 export type EndMode = 'after-hand' | 'cancel' | 'now';

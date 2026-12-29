@@ -2,9 +2,13 @@
 
 export interface Subscriber {
   userId: number;
+  /** The sign-in it belongs to (Locals.session), so signing that out closes it. */
+  session?: string;
   send(event: string, data: unknown): void;
   /** Hang up this stream: once someone is removed or the game is deleted, it has nothing more to say. */
   close?(): void;
+  /** Hang up because they've been signed out. The rest of the table sees them go offline. */
+  signOut?(): void;
 }
 
 const g = globalThis as typeof globalThis & { __heartsHub?: Map<string, Set<Subscriber>> };
@@ -32,6 +36,20 @@ export function sendTo(gameId: string, userId: number, event: string, data: unkn
       s.send(event, data);
     } catch (err) {
       console.error('Failed to push update', err);
+    }
+  }
+}
+
+/**
+ * Close live streams whose sign-in has ended. Call it once the change is saved, never inside the
+ * transaction: closing one sends the rest of its table an update. Never throws.
+ */
+export function closeStreams(ended: (s: Subscriber) => boolean): void {
+  for (const s of [...channels.values()].flatMap((set) => [...set]).filter(ended)) {
+    try {
+      s.signOut?.();
+    } catch (err) {
+      console.error('Failed to close a live stream', err);
     }
   }
 }

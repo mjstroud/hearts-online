@@ -1,9 +1,9 @@
-import type { APIContext, APIRoute } from 'astro';
+import type { APIContext } from 'astro';
 import { avatarSrc } from '../../../../../lib/avatars';
-import { type CatSummary, findCat, isAdmin } from '../../../../../lib/server/auth';
-import { readAvatarUpload, removeAvatar, saveAvatar } from '../../../../../lib/server/avatars';
-import { publishPlayerChange } from '../../../../../lib/server/games';
-import { jsonError, noStore } from '../../../../../lib/server/http';
+import { AdminError, setCatPhoto } from '../../../../../lib/server/admin';
+import { adminRoute } from '../../../../../lib/server/admin-api';
+import { type CatSummary, type User, findCat, provenUntil } from '../../../../../lib/server/auth';
+import { readAvatarUpload } from '../../../../../lib/server/avatars';
 import { takeAttempt } from '../../../../../lib/server/rate-limit';
 
 /**
@@ -14,35 +14,32 @@ import { takeAttempt } from '../../../../../lib/server/rate-limit';
 /** Photo changes per admin per 15 minutes: all seven cats with a few tries each. */
 const CHANGE_LIMIT = 30;
 
-/** Admins only (a 404 for everyone else, as /admin answers them), then the rate limit, then the cat. */
-function catFor({ locals, params }: APIContext): CatSummary | Response {
-  const admin = locals.user;
-  if (!admin || !isAdmin(admin)) return jsonError('Not found.', 404);
+/** Before anything's read: their password lately, the rate limit, then the cat. setCatPhoto checks again. */
+function catFor({ locals, params }: APIContext, admin: User): CatSummary {
+  // The photo editor shows this on a page drawn while changes were still unlocked, so it says where to go.
+  if (provenUntil(locals.session) === null) {
+    throw new AdminError('Your 10 minutes are up. Reload this page, enter your password at the top, then pick the photo again.', 403, true);
+  }
   // Removals count too: each change republishes every live table the cat sits at.
   if (!takeAttempt([{ key: `avatar:admin:${admin.id}`, limit: CHANGE_LIMIT }])) {
-    return jsonError('That’s a lot of new photos. Please wait a few minutes and try again.', 429);
+    throw new AdminError('That’s a lot of new photos. Please wait a few minutes and try again.', 429);
   }
-  return findCat(params.username ?? '') ?? jsonError('There’s no cat by that name.', 404);
+  const cat = findCat(params.username ?? '');
+  if (!cat) throw new AdminError('There’s no cat by that name.', 404);
+  return cat;
 }
 
 /** Upload a cat's photo: the raw JPEG or WebP bytes as the body, exactly as /api/account/avatar takes them. */
-export const POST: APIRoute = async (ctx) => {
-  const cat = catFor(ctx);
-  if (cat instanceof Response) return noStore(cat);
+export const POST = adminRoute(async (ctx, admin) => {
+  const cat = catFor(ctx, admin);
   const bytes = await readAvatarUpload(ctx.request);
-  if (bytes instanceof Response) return noStore(bytes);
-
-  const saved = saveAvatar(cat.id, bytes);
-  if ('error' in saved) return noStore(jsonError(saved.error, 400));
-  // Tables the cat is sitting at swap its 🐱 for the photo right away.
-  publishPlayerChange(cat.id);
-  return noStore(Response.json({ avatar: avatarSrc(saved.id) }));
-};
+  if (bytes instanceof Response) return bytes;
+  return { avatar: avatarSrc(setCatPhoto(ctx.locals.session, cat.username, bytes)) };
+});
 
 /** Remove a cat's photo, so it shows 🐱 again. */
-export const DELETE: APIRoute = (ctx) => {
-  const cat = catFor(ctx);
-  if (cat instanceof Response) return noStore(cat);
-  if (removeAvatar(cat.id)) publishPlayerChange(cat.id);
-  return noStore(Response.json({ avatar: null }));
-};
+export const DELETE = adminRoute((ctx, admin) => {
+  const cat = catFor(ctx, admin);
+  if (cat.avatarId) setCatPhoto(ctx.locals.session, cat.username, null);
+  return { avatar: null };
+});

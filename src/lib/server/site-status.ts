@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
+import { record } from './admin';
+import { getUser, isAdmin, sessionLive, signupsPaused } from './auth';
 import { copyDatabase, listCopies, stamp } from './backup';
 import { databaseFile, db, now, sql } from './db';
 import { whoIsHere } from './hub';
@@ -30,6 +32,8 @@ export interface SiteStatus {
   /** The newest copy taken before a migration that's still on the server's disk. */
   lastCopyAt: number | null;
   lastDownloadAt: number | null;
+  /** New accounts are paused (admin.ts). */
+  signupsPaused: boolean;
 }
 
 export function siteStatus(): SiteStatus {
@@ -54,24 +58,37 @@ export function siteStatus(): SiteStatus {
     },
     lastCopyAt: listCopies(path.dirname(file)).find((c) => c.kind === 'pre')?.at ?? null,
     lastDownloadAt: downloaded || null,
+    signupsPaused: signupsPaused(),
   };
 }
 
 /**
  * A checked, zipped copy of the whole database. It holds every account, password hash, photo and hand,
- * so only hand it to an admin who has just given their password again (confirmPassword in auth.ts).
+ * so only hand it to an admin who has just given their password again (confirmPassword in auth.ts). Their
+ * sign-in is checked once more here, because it may have ended while the password was being checked.
  */
-export async function makeBackup(): Promise<Response> {
+export async function makeBackup(session: string | null): Promise<Response> {
+  const who = sessionLive(session ?? '') ? (sql('SELECT user_id FROM sessions WHERE id = ?').get(session) as { user_id: number }).user_id : 0;
+  if (!isAdmin(getUser(who))) return new Response('Not found.', { status: 404 });
   const t = now();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-backup-'));
   try {
     const copy = path.join(dir, 'backup.db');
     copyDatabase(db, copy);
+    // A full disk can't save anything, and that's when a backup matters most. So the log has to do.
+    const noted = (write: () => void) => {
+      try {
+        write();
+      } catch (err) {
+        console.error(`Account ${who} downloaded a backup, and it couldn’t be written down`, err);
+      }
+    };
+    noted(() => record(who, 'backup'));
     // By way of the disk, so the whole database is never in memory at once.
     const zipped = `${copy}.gz`;
     await pipeline(fs.createReadStream(copy), createGzip(), fs.createWriteStream(zipped));
     const body = fs.readFileSync(zipped);
-    fs.writeFileSync(downloadMark(), new Date(t).toISOString());
+    noted(() => fs.writeFileSync(downloadMark(), new Date(t).toISOString()));
     return new Response(new Uint8Array(body), {
       headers: {
         'Content-Type': 'application/gzip',

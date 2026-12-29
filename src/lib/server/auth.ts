@@ -5,6 +5,7 @@ import { displayNameError, normalizeDisplayName } from '../names';
 import { TERMS_VERSION } from '../terms';
 import { type Theme, checkTheme, parseTheme } from '../themes';
 import { now, sql, transaction } from './db';
+import { closeStreams } from './hub';
 import { clearAttempts, takeAttempt } from './rate-limit';
 
 const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, keylen: number, opts: object) => Promise<Buffer>;
@@ -25,6 +26,8 @@ export interface User {
   termsVersion: number | null;
   /** Their own colours (themes.ts), seen only by them; null is Color Block. */
   theme: Theme | null;
+  /** They run the site (see admin.ts). Only their own pages and /admin ever say so. */
+  isAdmin: boolean;
 }
 
 interface UserRow {
@@ -36,6 +39,8 @@ interface UserRow {
   avatar_id: string | null;
   terms_version: number | null;
   theme: string | null;
+  is_admin: number;
+  disabled_at: number | null;
 }
 
 const toUser = (r: UserRow): User => ({
@@ -47,7 +52,17 @@ const toUser = (r: UserRow): User => ({
   termsVersion: r.terms_version ?? null,
   // Checked again on the way out: a bad row shows Color Block, never anything but colours.
   theme: r.is_bot ? null : parseTheme(r.theme),
+  isAdmin: !r.is_bot && !!r.is_admin,
 });
+
+/** The accounts that can be used: not switched off, not deleted. For a query where users is `u`. */
+const USABLE = 'u.is_bot = 0 AND u.disabled_at IS NULL AND u.deleted_at IS NULL';
+/**
+ * Goes in front of a switched-off account's password hash. disabled_at is what counts, but an older
+ * release doesn't know about that, and after a rollback it refuses a hash it can't read.
+ */
+export const OFF_MARK = 'off:';
+export const SWITCHED_OFF = 'This account is switched off. Ask whoever runs the site about it.';
 
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
@@ -90,7 +105,7 @@ export async function createUser(
     const res = sql(
       'INSERT INTO users (username, display_name, password_hash, created_at, terms_version, terms_accepted_at) VALUES (?, ?, ?, ?, ?, ?)',
     ).run(username, displayName, hash, t, termsVersion, termsVersion === null ? null : t);
-    return { id: Number(res.lastInsertRowid), username, displayName, isBot: false, avatarId: null, termsVersion, theme: null };
+    return getUser(Number(res.lastInsertRowid));
   } catch {
     return null; // lost a race for the same username
   }
@@ -99,10 +114,18 @@ export async function createUser(
 // Dummy hash so failed lookups take as long as real ones.
 const DUMMY_HASH = 'scrypt$AAAAAAAAAAAAAAAAAAAAAA==$' + Buffer.alloc(64).toString('base64');
 
-export async function authenticate(username: string, password: string): Promise<User | null> {
-  const row = sql('SELECT * FROM users WHERE username = ? AND is_bot = 0').get(username) as UserRow | undefined;
-  const ok = await verifyPassword(password, row?.password_hash ?? DUMMY_HASH);
-  return ok && row ? toUser(row) : null;
+/** Whoever this username and password belong to, or null. 'off' for the right password to a switched-off account. */
+async function authenticate(username: string, password: string): Promise<User | 'off' | null> {
+  const find = () =>
+    sql('SELECT * FROM users WHERE username = ? AND is_bot = 0 AND deleted_at IS NULL').get(username) as UserRow | undefined;
+  const row = find();
+  const stored = row?.password_hash;
+  const ok = await verifyPassword(password, (stored?.startsWith(OFF_MARK) ? stored.slice(OFF_MARK.length) : stored) ?? DUMMY_HASH);
+  if (!ok || !row) return null;
+  // Checking takes a moment. If the password changed or the account was shut meanwhile, that's what counts.
+  const still = find();
+  if (still?.id !== row.id || still.password_hash !== stored) return null;
+  return still.disabled_at === null ? toUser(still) : 'off';
 }
 
 export const TOO_MANY_ATTEMPTS = 'Too many attempts. Please wait a few minutes and try again.';
@@ -123,15 +146,46 @@ export async function signIn(username: string, password: string, ip: string): Pr
   if (!allowed) return { error: TOO_MANY_ATTEMPTS };
   const user = name ? await authenticate(username, password) : null;
   if (!user) return { error: 'That username and password don’t match.' };
+  // Only someone with the right password is told, so nobody can find out by guessing names.
+  if (user === 'off') return { error: SWITCHED_OFF };
   clearAttempts(here);
   return { user };
 }
 
+/** Ten guesses in 15 minutes at a signed-in person's password, wherever on the site it's asked for. */
+export const mayTryPassword = (userId: number): boolean => takeAttempt([{ key: `password:user:${userId}`, limit: 10 }]);
+
 /** Ask someone who's already signed in for their password again. Returns why not, or null if it's right. */
 export async function confirmPassword(userId: number, password: string): Promise<string | null> {
-  if (!takeAttempt([{ key: `password:user:${userId}`, limit: 10 }])) return TOO_MANY_ATTEMPTS;
+  if (!mayTryPassword(userId)) return TOO_MANY_ATTEMPTS;
   const row = sql('SELECT password_hash FROM users WHERE id = ?').get(userId) as { password_hash: string | null } | undefined;
   return row?.password_hash && (await verifyPassword(password, row.password_hash)) ? null : 'That password isn’t right.';
+}
+
+/** How long giving a password again lasts, for the admin actions that need it. */
+export const PROOF_MINUTES = 10;
+const PROOF_MS = PROOF_MINUTES * 60 * 1000;
+
+/** Take a password for this sign-in, so its admin actions work for the next 10 minutes. Returns why not, or null. */
+export async function proveSession(session: string, userId: number, password: string): Promise<string | null> {
+  const problem = await confirmPassword(userId, password);
+  if (problem) return problem;
+  // The sign-in may have ended while the password was being checked.
+  const done = sql('UPDATE sessions SET auth_at = ? WHERE id = ? AND user_id = ?').run(now(), session, userId);
+  return done.changes ? null : 'You’ve been signed out. Please sign in again.';
+}
+
+/** Forget that proof before its 10 minutes are up. */
+export function unproveSession(session: string): void {
+  sql('UPDATE sessions SET auth_at = NULL WHERE id = ?').run(session);
+}
+
+/** When this sign-in's proof runs out, or null if it has none. */
+export function provenUntil(session: string | null): number | null {
+  const row = sql('SELECT auth_at FROM sessions WHERE id = ?').get(session ?? '') as { auth_at: number | null } | undefined;
+  const until = (row?.auth_at ?? 0) + PROOF_MS;
+  // The second check is for a server clock that was put back: proof never lasts longer than it should.
+  return until > now() && until <= now() + PROOF_MS ? until : null;
 }
 
 export function getUser(id: number): User | null {
@@ -144,7 +198,7 @@ export function updateDisplayName(userId: number, raw: string): { name: string }
   const name = normalizeDisplayName(raw);
   const error = displayNameError(name);
   if (error) return { error };
-  sql('UPDATE users SET display_name = ? WHERE id = ?').run(name, userId);
+  sql('UPDATE users SET display_name = ? WHERE id = ? AND deleted_at IS NULL').run(name, userId);
   return { name };
 }
 
@@ -155,7 +209,7 @@ export function updateDisplayName(userId: number, raw: string): { name: string }
 export function setUserTheme(userId: number, theme: Theme | null): { theme: Theme | null } | { error: string } {
   const problem = checkTheme(theme).errors[0];
   if (problem) return { error: problem.message };
-  sql('UPDATE users SET theme = ? WHERE id = ? AND is_bot = 0').run(theme ? JSON.stringify(theme) : null, userId);
+  sql('UPDATE users SET theme = ? WHERE id = ? AND is_bot = 0 AND deleted_at IS NULL').run(theme ? JSON.stringify(theme) : null, userId);
   return { theme };
 }
 
@@ -164,29 +218,46 @@ export async function changePassword(userId: number, current: string, next: stri
   if (!row?.password_hash || !(await verifyPassword(current, row.password_hash))) return 'Your current password is incorrect.';
   if (next.length < 8 || next.length > 200) return 'Passwords need at least 8 characters.';
   const hash = await hashPassword(next);
-  transaction(() => {
-    sql('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, userId);
+  return transaction(() => {
+    // Only if it's still the password that was checked: it may have been reset, or the account shut, meanwhile.
+    const done = sql('UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?').run(hash, userId, row.password_hash);
+    if (!done.changes) return 'Your password was just changed somewhere else. Please sign in again.';
     // A reset link that's still out there would undo this change.
     sql('DELETE FROM password_resets WHERE user_id = ?').run(userId);
+    return null;
   });
-  return null;
 }
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
-export function createSession(userId: number): { token: string; expires: Date } {
+/**
+ * Sign someone in. Every way in ends here, so this is where a switched-off or deleted account is
+ * refused, whatever route forgot to ask. `proved`: they typed their password just now, which is only
+ * kept for an admin. Nobody else has a use for it.
+ */
+export function createSession(userId: number, { proved = false } = {}): { token: string; expires: Date } {
   const token = randomBytes(32).toString('base64url');
-  const expires = now() + SESSION_DAYS * DAY;
-  sql('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)').run(hashToken(token), userId, expires);
-  sql('DELETE FROM sessions WHERE expires_at < ?').run(now());
+  const t = now();
+  const expires = t + SESSION_DAYS * DAY;
+  const made = sql(
+    `INSERT INTO sessions (id, user_id, expires_at, auth_at)
+       SELECT ?, u.id, ?, CASE WHEN u.is_admin = 1 THEN ? END FROM users u WHERE u.id = ? AND ${USABLE}`,
+  ).run(
+    hashToken(token),
+    expires,
+    proved ? t : null,
+    userId,
+  );
+  if (!made.changes) throw new Error('That account can’t be signed in to.');
+  sql('DELETE FROM sessions WHERE expires_at < ?').run(t);
   return { token, expires: new Date(expires) };
 }
 
 /** Look up a session, sliding its expiry forward when it's getting old. */
-export function getSessionUser(token: string): { user: User; renewed: Date | null } | null {
+export function getSessionUser(token: string): { id: string; user: User; renewed: Date | null } | null {
   const id = hashToken(token);
   const row = sql(
-    'SELECT u.*, s.expires_at AS expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?',
+    `SELECT u.*, s.expires_at AS expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND ${USABLE}`,
   ).get(id) as (UserRow & { expires_at: number }) | undefined;
   if (!row) return null;
   if (row.expires_at < now()) {
@@ -199,11 +270,17 @@ export function getSessionUser(token: string): { user: User; renewed: Date | nul
     sql('UPDATE sessions SET expires_at = ? WHERE id = ?').run(expires, id);
     renewed = new Date(expires);
   }
-  return { user: toUser(row), renewed };
+  return { id, user: toUser(row), renewed };
 }
 
+/** Whether a sign-in (by its stored id) still works. For a live stream, which outlasts the request that opened it. */
+export const sessionLive = (id: string): boolean =>
+  !!sql(`SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.expires_at >= ? AND ${USABLE}`).get(id, now());
+
 export function deleteSession(token: string) {
-  sql('DELETE FROM sessions WHERE id = ?').run(hashToken(token));
+  const id = hashToken(token);
+  sql('DELETE FROM sessions WHERE id = ?').run(id);
+  closeStreams((s) => s.session === id);
 }
 
 export function setSessionCookie(cookies: AstroCookies, token: string, expires: Date, secure: boolean) {
@@ -234,6 +311,10 @@ export interface SignupForm {
   agreedToTerms: boolean;
 }
 
+export const SIGNUPS_PAUSED = 'New accounts are paused for now. Please try again another day.';
+/** A site admin has paused new accounts (admin.ts). */
+export const signupsPaused = (): boolean => !!sql("SELECT 1 FROM site_settings WHERE key = 'signups' AND value = 'paused'").get();
+
 /** New accounts in a day: from one address (a whole house joining at once is fine), and on the whole site. */
 const NEW_ACCOUNTS_PER_IP = 10;
 const NEW_ACCOUNTS_A_DAY = 30;
@@ -251,6 +332,7 @@ const reservedForAdmin = (username: string) =>
  * account records the terms version it agreed to.
  */
 export async function signUp(form: SignupForm, ip: string): Promise<{ user: User } | { error: string }> {
+  if (signupsPaused()) return { error: SIGNUPS_PAUSED };
   const fieldError = validateSignup(form.username, form.displayName, form.password);
   if (fieldError) return { error: fieldError };
   if (form.password !== form.confirmPassword) return { error: 'Those passwords don’t match.' };
@@ -271,17 +353,25 @@ export async function signUp(form: SignupForm, ip: string): Promise<{ user: User
     return { error: 'That’s a lot of new accounts for one day. Please try again tomorrow.' };
   }
   const user = await createUser(form.username, form.displayName, form.password, TERMS_VERSION);
-  return user ? { user } : taken;
+  if (!user) return taken;
+  // A new database's first account, if it's an admin's name.
+  return ensureAdmin() ? { user: getUser(user.id)! } : { user };
 }
 
 /** Record that someone agreed to the current Terms and Privacy Policy, and when. */
 export function acceptTerms(userId: number) {
-  sql('UPDATE users SET terms_version = ?, terms_accepted_at = ? WHERE id = ? AND is_bot = 0').run(TERMS_VERSION, now(), userId);
+  sql('UPDATE users SET terms_version = ?, terms_accepted_at = ? WHERE id = ? AND is_bot = 0 AND deleted_at IS NULL').run(TERMS_VERSION, now(), userId);
 }
 
 /** Sign out every other session, e.g. after a password change. */
 export function deleteOtherSessions(userId: number, keepToken: string | undefined) {
-  sql('DELETE FROM sessions WHERE user_id = ? AND id != ?').run(userId, keepToken ? hashToken(keepToken) : '');
+  endSessions(userId, keepToken ? hashToken(keepToken) : '');
+}
+
+/** Sign someone out everywhere, except perhaps one sign-in (by its stored id), open game tabs included. */
+export function endSessions(userId: number, keep = '') {
+  sql('DELETE FROM sessions WHERE user_id = ? AND id != ?').run(userId, keep);
+  closeStreams((s) => s.userId === userId && s.session !== keep);
 }
 
 // ---------------------------------------------------------------------------
@@ -294,51 +384,25 @@ const adminNames = () =>
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
 
-/** Accounts named in ADMIN_USERNAMES run the site: /admin, reset links for anyone, and backups. */
-export function isAdmin(user: User | null | undefined): boolean {
-  return !!user && !user.isBot && adminNames().includes(user.username.toLowerCase());
+/** Whether someone runs the site: /admin, everyone's accounts, and backups. The role is in the database. */
+export const isAdmin = (user: User | null | undefined): boolean => !!user && !user.isBot && user.isAdmin;
+
+/**
+ * If nobody runs the site, give the role to the accounts named in ADMIN_USERNAMES. That's only ever the case
+ * on a new database, or one from before v11: an admin can't be switched off, deleted, or drop their own role.
+ * Once somebody has it, the setting does nothing. True if this changed anything.
+ */
+export function ensureAdmin(): boolean {
+  const names = adminNames();
+  if (!names.length || sql('SELECT 1 FROM users WHERE is_admin = 1').get()) return false;
+  let given = false;
+  for (const name of names) {
+    if (sql(`UPDATE users AS u SET is_admin = 1 WHERE u.username = ? AND ${USABLE}`).run(name).changes) given = true;
+  }
+  return given;
 }
 
 const RESET_HOURS = 24;
-
-export interface AccountSummary {
-  id: number;
-  username: string;
-  displayName: string;
-  createdAt: number;
-  /** Signed-in devices right now. */
-  sessions: number;
-  /** When the newest unused reset link expires, if there is one. */
-  resetUntil: number | null;
-  avatarId: string | null;
-}
-
-export function listAccounts(): AccountSummary[] {
-  const t = now();
-  const rows = sql(
-    `SELECT u.id, u.username, u.display_name, u.created_at, u.avatar_id,
-       (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS sessions,
-       (SELECT MAX(r.expires_at) FROM password_resets r WHERE r.user_id = u.id AND r.expires_at > ?) AS reset_until
-     FROM users u WHERE u.is_bot = 0 ORDER BY u.username COLLATE NOCASE`,
-  ).all(t, t) as {
-    id: number;
-    username: string;
-    display_name: string;
-    created_at: number;
-    avatar_id: string | null;
-    sessions: number;
-    reset_until: number | null;
-  }[];
-  return rows.map((r) => ({
-    id: r.id,
-    username: r.username,
-    displayName: r.display_name,
-    createdAt: r.created_at,
-    sessions: r.sessions,
-    resetUntil: r.reset_until,
-    avatarId: r.avatar_id,
-  }));
-}
 
 export interface CatSummary {
   id: number;
@@ -369,11 +433,12 @@ export function findCat(username: string): CatSummary | null {
   return row ? toCat(row) : null;
 }
 
-/** Make a one-time reset link for a person's account (valid 24 hours). Any older link for them stops working. */
+/** Make a one-time reset link for a usable account (valid 24 hours). Any older link for them stops working. */
 export function createPasswordReset(userId: number, adminId: number): { token: string; user: User; expires: Date } | null {
   return transaction(() => {
-    const user = getUser(userId);
-    if (!user || user.isBot) return null;
+    const row = sql(`SELECT u.* FROM users u WHERE u.id = ? AND ${USABLE}`).get(userId) as UserRow | undefined;
+    if (!row) return null;
+    const user = toUser(row);
     const token = randomBytes(32).toString('base64url');
     const t = now();
     const expires = t + RESET_HOURS * 60 * 60 * 1000;
@@ -393,7 +458,7 @@ export function createPasswordReset(userId: number, adminId: number): { token: s
 export function findPasswordReset(token: string): User | null {
   if (!token) return null;
   const row = sql(
-    'SELECT u.* FROM password_resets r JOIN users u ON u.id = r.user_id WHERE r.id = ? AND r.expires_at > ? AND u.is_bot = 0',
+    `SELECT u.* FROM password_resets r JOIN users u ON u.id = r.user_id WHERE r.id = ? AND r.expires_at > ? AND ${USABLE}`,
   ).get(hashToken(token), now()) as UserRow | undefined;
   return row ? toUser(row) : null;
 }
@@ -406,7 +471,7 @@ export async function redeemPasswordReset(token: string, password: string): Prom
   if (password.length < 8) return 'Passwords need at least 8 characters.';
   if (password.length > 200) return 'That password is too long.';
   const hash = await hashPassword(password);
-  return transaction(() => {
+  const result = transaction(() => {
     const user = findPasswordReset(token);
     if (!user) return 'This reset link has expired or was already used. Ask for a new one.';
     sql('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, user.id);
@@ -414,4 +479,7 @@ export async function redeemPasswordReset(token: string, password: string): Prom
     sql('DELETE FROM sessions WHERE user_id = ?').run(user.id);
     return user;
   });
+  // Any game tabs still open on the old sign-ins.
+  if (typeof result !== 'string') endSessions(result.id);
+  return result;
 }

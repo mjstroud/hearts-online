@@ -7,7 +7,18 @@ import Layout from '../../../layouts/Layout.astro';
 import { avatarSrc } from '../../../lib/avatars';
 import { finalHandWords } from '../../../lib/diner';
 import { settingsFromForm } from '../../../lib/server/forms';
-import { GameError, deleteGame, endGame, getPlayers, loadGame, performAction, toGameError, updateSettings } from '../../../lib/server/games';
+import {
+  GameError,
+  deleteGame,
+  endGame,
+  getPlayers,
+  loadGame,
+  makeHost,
+  performAction,
+  possibleHosts,
+  toGameError,
+  updateSettings,
+} from '../../../lib/server/games';
 import { readForm } from '../../../lib/server/http';
 
 const user = Astro.locals.user!;
@@ -39,6 +50,10 @@ if (Astro.request.method === 'POST') {
       if (form.confirmName !== game.name) throw new GameError('Type the game’s exact name to delete it.');
       deleteGame(game.id, user.id);
       return Astro.redirect('/games', 303);
+    } else if (form.intent === 'host') {
+      if (form.confirm !== 'on') throw new GameError('Tick the box to confirm handing over the game.');
+      makeHost(game.id, user.id, Number(form.userId));
+      return Astro.redirect(`/games/${game.id}`, 303);
     } else if (form.intent === 'remove') {
       if (form.confirm !== 'on') throw new GameError('Tick the box to confirm removing them.');
       const target = getPlayers(game.id).find((p) => p.userId === Number(form.userId));
@@ -64,6 +79,7 @@ const finalHand = finalHandWords(game.settings.restaurant);
 const ownerId = game.ownerId;
 const removable =
   game.status === 'active' && game.mode === 'normal' ? getPlayers(game.id).filter((p) => !p.isBot && p.userId !== ownerId) : [];
+const nextHosts = possibleHosts(game.id);
 ---
 
 <Layout title={`Settings · ${game.name}`}>
@@ -176,6 +192,42 @@ const removable =
               </label>
             </form>
           ))}
+        </section>
+      )
+    }
+
+    {
+      nextHosts.length > 0 && (
+        <section class="people stack">
+          <h2 class="panel-title">Hand over the game</h2>
+          <form method="post" class="panel panel-pad stack" style="--gap: 12px">
+            <input type="hidden" name="intent" value="host" />
+            <p class="muted small">
+              The new host gets this settings page: they can change the settings, remove players, and end or delete the game. You
+              keep your seat and your scores.
+            </p>
+            <label class="field">
+              <span>New host</span>
+              <select class="input" name="userId" required>
+                <option value="" selected disabled>
+                  Choose someone
+                </option>
+                {nextHosts.map((p) => (
+                  <option value={p.userId}>
+                    @{p.username} · {p.displayName}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label class="row small" style="--gap: 8px">
+              <input type="checkbox" name="confirm" required /> Yes, make them the host. Only they can hand it back.
+            </label>
+            <div>
+              <button class="btn" type="submit">
+                Make host
+              </button>
+            </div>
+          </form>
         </section>
       )
     }

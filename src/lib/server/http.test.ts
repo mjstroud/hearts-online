@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { canonicalRedirect, clientIp, previewUrl, safeNext, siteOrigin } from './http';
+import { cameFromHere, canonicalRedirect, clientIp, previewUrl, safeNext, siteOrigin } from './http';
 
 describe('redirects after sign-in', () => {
   it('keeps paths on this site', () => {
@@ -92,6 +92,25 @@ describe('canonical site address', () => {
     expect(canonicalRedirect(req(local.href, { host: 'localhost:4321' }), local)).toBeNull();
     const health = new URL('http://172.19.0.2:8080/healthz');
     expect(canonicalRedirect(req(health.href, { host: '172.19.0.2:8080' }), health)).toBeNull();
+  });
+});
+
+describe('whether a page load came from this site', () => {
+  const load = (headers: Record<string, string>) => cameFromHere(req('http://laptop.lan:4321/admin?done=disable', { host: 'laptop.lan:4321', ...headers }));
+
+  it('takes the browser’s word for it', () => {
+    expect(load({ 'sec-fetch-site': 'same-origin' })).toBe(true);
+    for (const site of ['same-site', 'cross-site', 'none', 'nonsense']) {
+      expect(load({ 'sec-fetch-site': site, referer: 'http://laptop.lan:4321/admin' }), site).toBe(false);
+    }
+  });
+
+  it('goes by the Referer when the browser doesn’t say, as over plain http', () => {
+    expect(load({ referer: 'http://laptop.lan:4321/admin' })).toBe(true);
+    for (const referer of ['http://laptop.lan/admin', 'https://evil.example/', 'http://laptop.lan:4321.evil.example/', 'http://laptop.lan:4321@evil.example/', 'nonsense', '']) {
+      expect(load({ referer }), referer).toBe(false);
+    }
+    expect(load({})).toBe(false);
   });
 });
 

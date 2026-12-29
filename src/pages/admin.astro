@@ -1,73 +1,75 @@
 ---
+import AdminUnlock from '../components/AdminUnlock.astro';
 import Avatar from '../components/Avatar.astro';
 import AvatarEditor from '../components/AvatarEditor.svelte';
 import Layout from '../layouts/Layout.astro';
 import { avatarSrc, catAvatarApi } from '../lib/avatars';
 import {
-  type CatSummary,
-  confirmPassword,
-  createPasswordReset,
-  findCat,
-  getUser,
-  isAdmin,
+  ACCOUNTS_SHOWN,
+  type AdminActionName,
+  AdminError,
   listAccounts,
-  listCats,
-} from '../lib/server/auth';
-import { removeAvatar } from '../lib/server/avatars';
-import { publishPlayerChange } from '../lib/server/games';
-import { readForm, siteOrigin } from '../lib/server/http';
+  type RecordName,
+  pauseSignups,
+  recentActions,
+  setCatPhoto,
+} from '../lib/server/admin';
+import { type CatSummary, confirmPassword, findCat, isAdmin, listCats, proveSession, provenUntil, signupCodeRequired, unproveSession } from '../lib/server/auth';
+import { cameFromHere, readForm } from '../lib/server/http';
 import { makeBackup, siteStatus } from '../lib/server/site-status';
 
 const user = Astro.locals.user!;
+const { session } = Astro.locals;
 if (!isAdmin(user)) return Astro.rewrite('/404');
 
-let error = '';
-let notice = '';
+let unlockError = '';
+let signupError = '';
 let backupError = '';
 let catError = '';
 let catNotice = '';
-let made: { link: string; name: string; expires: Date } | null = null;
 /** The cat whose photo is being changed, picked from the list. Only one editor ever loads. */
 let editing: CatSummary | null = null;
 if (Astro.request.method === 'POST') {
   const form = await readForm(Astro.request);
-  if (form.intent === 'reset') {
-    const res = createPasswordReset(Number(form.userId), user.id);
-    if (!res) error = 'That account doesn’t exist.';
-    else made = { link: `${siteOrigin(Astro.request)}/reset/${res.token}`, name: res.user.displayName, expires: res.expires };
+  // Each one that works answers with a redirect, so reloading the page never does it twice.
+  if (form.intent === 'unlock') {
+    unlockError = (await proveSession(session ?? '', user.id, form.password ?? '')) ?? '';
+    if (!unlockError) return Astro.redirect('/admin#unlock', 303);
+  } else if (form.intent === 'lock') {
+    unproveSession(session ?? '');
+    return Astro.redirect('/admin#unlock', 303);
+  } else if (form.intent === 'signups') {
+    try {
+      pauseSignups(session, form.paused === 'yes');
+      return Astro.redirect('/admin#signups', 303);
+    } catch (err) {
+      if (!(err instanceof AdminError)) throw err;
+      signupError = err.message;
+    }
   } else if (form.intent === 'backup') {
     backupError = (await confirmPassword(user.id, form.password ?? '')) ?? '';
-    if (!backupError) return makeBackup();
-  } else if (form.intent === 'removeAvatar' && form.cat !== undefined) {
-    // Cats go by username and must be is_bot = 1, as in the cat photo routes.
-    const cat = findCat(form.cat);
-    if (!cat) catError = 'There’s no cat by that name.';
-    else if (!removeAvatar(cat.id)) catError = `${cat.displayName} doesn’t have a photo.`;
-    else {
-      // Tables the cat is sitting at swap the photo for 🐱 right away.
-      publishPlayerChange(cat.id);
-      catNotice = `Removed ${cat.displayName}’s photo.`;
-    }
+    if (!backupError) return makeBackup(session);
   } else if (form.intent === 'removeAvatar') {
-    const target = getUser(Number(form.userId));
-    if (!target || target.isBot) error = 'That account doesn’t exist.';
-    else if (!removeAvatar(target.id)) error = `${target.displayName} doesn’t have a photo.`;
-    else {
-      // Tables they're seated at swap the photo for their initials right away.
-      publishPlayerChange(target.id);
-      notice = `Removed ${target.displayName}’s photo.`;
+    try {
+      setCatPhoto(session, form.cat ?? '', null);
+      return Astro.redirect(`/admin?cat=${encodeURIComponent(form.cat)}&photo=removed#cats`, 303);
+    } catch (err) {
+      if (!(err instanceof AdminError)) throw err;
+      catError = err.message;
     }
   }
-  if (error || catError || backupError) Astro.response.status = 400;
+  Astro.response.status = 400;
 } else {
-  // ?cat=bot-3 opens the photo editor for that cat. The editor comes back with &photo=saved or removed.
+  // ?cat=bot-3 opens the photo editor for that cat. The editor comes back with &photo=saved or removed, and
+  // so does Remove photo. Only believed from here: somebody else's link can't say a thing was done.
   const picked = findCat(Astro.url.searchParams.get('cat') ?? '');
-  const photo = Astro.url.searchParams.get('photo');
+  const photo = cameFromHere(Astro.request) ? Astro.url.searchParams.get('photo') : null;
   if (picked && photo === 'saved') catNotice = `${picked.displayName}’s photo updated.`;
   else if (picked && photo === 'removed') catNotice = `${picked.displayName}’s photo removed.`;
   else editing = picked;
 }
 Astro.response.headers.set('Cache-Control', 'no-store');
+const until = provenUntil(session);
 const status = siteStatus();
 const MINUTE = 60_000;
 /** "4 min ago", or a date once it's over a day old. */
@@ -78,11 +80,32 @@ const ago = (t: number | null, never: string) => {
   if (min < 60) return `${min} min ago`;
   return min < 24 * 60 ? `${Math.floor(min / 60)} hr ago` : when(t);
 };
-/** The bigger of the two is what matters before a release: a restart interrupts a game or a chat. */
+/** Whichever came last is what matters before a release: a restart interrupts a game or a chat. */
 const lastActive = Math.max(status.lastMoveAt ?? 0, status.lastChatAt ?? 0);
 const quiet = Date.now() - lastActive >= 20 * MINUTE;
-const accounts = listAccounts();
+const search = (Astro.url.searchParams.get('q') ?? '').slice(0, 64);
+const { accounts, total } = listAccounts(search);
 const cats = listCats();
+const before = Astro.url.searchParams.get('before');
+const { actions, older } = recentActions(before);
+/** Username first: a name can be anything, someone else's username included. */
+const named = (p: RecordName) => (p.username === null ? p.name : `@${p.username} (${p.name})`);
+const DID: Record<AdminActionName, string> = {
+  resetLink: 'made a reset link for',
+  rename: 'renamed',
+  removePhoto: 'removed the photo of',
+  signOut: 'signed out',
+  disable: 'switched off',
+  enable: 'switched back on',
+  giveAdmin: 'gave the admin role to',
+  takeAdmin: 'took the admin role from',
+  delete: 'deleted the account of',
+  makeHost: 'made a new host:',
+  pauseSignups: 'paused new accounts',
+  openSignups: 'opened new accounts',
+  catPhoto: 'changed the photo of',
+  backup: 'downloaded a backup',
+};
 const when = (t: number) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username)}#cats`;
 ---
@@ -93,35 +116,22 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
       <div class="stack" style="--gap: 6px">
         <span class="eyebrow">Site admin</span>
         <h1 class="display">Running the site</h1>
-        <p class="muted">How it’s doing, a backup to keep, everyone’s accounts, and the cats.</p>
+        <p class="muted">How it’s doing, everyone’s accounts, the cats, and a backup to keep.</p>
       </div>
     </div>
 
     <div class="stack" style="--gap: 20px">
-      {error && <p class="alert" role="alert">{error}</p>}
-      {notice && <p class="alert ok" role="status">{notice}</p>}
-      {
-        made && (
-          <section class="panel panel-pad stack made" style="--gap: 10px">
-            <strong>Reset link for {made.name}</strong>
-            <input class="input mono" readonly value={made.link} onclick="this.select()" aria-label="Reset link" />
-            <p class="muted small">
-              It works once and expires {made.expires.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}. Anyone
-              with the link can set this account’s password, so only send it to them. Using it signs the account out on every device.
-            </p>
-          </section>
-        )
-      }
-
       <section class="panel panel-pad stack" style="--gap: 14px" aria-labelledby="now-title">
         <h2 class="panel-title" id="now-title">Right now</h2>
         <dl class="facts">
           <div>
             <dt>Playing</dt>
             <dd>
-              {status.people === 0
-                ? 'Nobody has a game open'
-                : `${status.people} ${status.people === 1 ? 'person' : 'people'} at ${status.tables} ${status.tables === 1 ? 'table' : 'tables'}`}
+              {
+                status.people === 0
+                  ? 'Nobody has a game open'
+                  : `${status.people} ${status.people === 1 ? 'person' : 'people'} at ${status.tables} ${status.tables === 1 ? 'table' : 'tables'}`
+              }
             </dd>
           </div>
           <div>
@@ -157,75 +167,81 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
         </dl>
       </section>
 
-      <div class="stack" style="--gap: 6px">
-        <h2 class="display section-title">Accounts</h2>
-        <p class="muted">Forgot a password? Make a reset link here and send it to them by text or email.</p>
-      </div>
-      <section class="panel accounts-wrap">
-        <table class="accounts">
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th>Joined</th>
-              <th class="num">Devices</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody>
+      <AdminUnlock until={until} error={unlockError} username={user.username} />
+
+      <form method="post" action="/admin#signups" class="panel panel-pad signups" id="signups">
+        <input type="hidden" name="intent" value="signups" />
+        <input type="hidden" name="paused" value={status.signupsPaused ? 'no' : 'yes'} />
+        <div class="stack" style="--gap: 2px">
+          <h2 class="panel-title">New accounts are {status.signupsPaused ? 'paused' : 'open'}</h2>
+          <p class="muted small">
+            {
+              status.signupsPaused
+                ? 'Nobody new can sign up. Everyone who has an account can still sign in and play.'
+                : `Anyone ${signupCodeRequired() ? 'with the family invite code ' : ''}can sign up, 30 a day at most. They still need a join code to sit at a table.`
+            }
+          </p>
+        </div>
+        <button class="btn" type="submit" disabled={until === null}>{status.signupsPaused ? 'Open them again' : 'Pause new accounts'}</button>
+        {signupError && <p class="alert" role="alert">{signupError}</p>}
+      </form>
+
+      <section class="stack section" id="accounts" style="--gap: 14px" aria-labelledby="accounts-title">
+        <div class="stack" style="--gap: 6px">
+          <h2 class="display section-title" id="accounts-title">Accounts</h2>
+          <p class="muted">Newest first. Open one to make a reset link, change it, or switch it off.</p>
+        </div>
+        <form method="get" action="/admin#accounts" class="search" role="search">
+          <input class="input" type="search" name="q" value={search} maxlength="64" placeholder="Name or username" aria-label="Find an account" />
+          <button class="btn" type="submit">Find</button>
+        </form>
+        <div class="panel">
+          <ul class="list">
             {
               accounts.map((a) => (
-                <tr>
-                  <td class="who-cell">
-                    <span class="who">
-                      <Avatar name={a.displayName} seed={a.username} src={avatarSrc(a.avatarId)} size={28} />
-                      <span class="who-text">
-                        <strong title={a.displayName}>{a.displayName}</strong>
-                        <span class="faint small">@{a.username}</span>
+                <li>
+                  <a class="line account" href={`/admin/accounts/${a.id}`}>
+                    <Avatar name={a.name} seed={a.username} src={avatarSrc(a.avatarId)} size={32} />
+                    <span class="who-text">
+                      <strong title={a.name}>{a.name}</strong>
+                      <span class="faint small">
+                        @{a.username} · joined {when(a.createdAt)}
                       </span>
                     </span>
-                  </td>
-                  <td class="faint small joined">
-                    <span class="m-only">Joined </span>
-                    {when(a.createdAt)}
-                  </td>
-                  <td class="num devices">
-                    {a.sessions}
-                    <span class="m-only faint small">{a.sessions === 1 ? ' device' : ' devices'} signed in</span>
-                  </td>
-                  <td class="right">
-                    <div class="actions">
-                      {a.avatarId && (
-                        <form method="post" action="/admin">
-                          <input type="hidden" name="intent" value="removeAvatar" />
-                          <input type="hidden" name="userId" value={a.id} />
-                          <button class="btn btn-ghost btn-sm" type="submit">Remove photo</button>
-                        </form>
-                      )}
-                      <form method="post" action="/admin">
-                        <input type="hidden" name="intent" value="reset" />
-                        <input type="hidden" name="userId" value={a.id} />
-                        <button class="btn btn-sm" type="submit" title={a.resetUntil ? 'A link is already out; making a new one cancels it' : ''}>
-                          {a.resetUntil ? 'New reset link' : 'Make reset link'}
-                        </button>
-                      </form>
-                    </div>
-                  </td>
-                </tr>
+                    <span class="badges">
+                      {a.isAdmin && <span class="badge gold">Admin</span>}
+                      {a.disabled && <span class="badge heart">Off</span>}
+                      {a.resetUntil && <span class="badge sky">Link out</span>}
+                    </span>
+                  </a>
+                </li>
               ))
             }
-          </tbody>
-        </table>
+            {accounts.length === 0 && <li class="line muted">Nobody by that name.</li>}
+          </ul>
+        </div>
+        <p class="faint small">
+          {
+            search
+              ? `${accounts.length === ACCOUNTS_SHOWN ? `The first ${ACCOUNTS_SHOWN}` : accounts.length} found, of ${total} accounts.`
+              : total > accounts.length
+                ? `The newest ${accounts.length} of ${total} accounts. Search for the others.`
+                : `${total} ${total === 1 ? 'account' : 'accounts'}.`
+          }
+          {search && <a href="/admin#accounts">Show everyone</a>}
+        </p>
       </section>
 
-      <section class="stack cats-section" id="cats" style="--gap: 14px" aria-labelledby="cats-title">
+      <section class="stack section" id="cats" style="--gap: 14px" aria-labelledby="cats-title">
         <div class="stack" style="--gap: 6px">
           <h2 class="display section-title" id="cats-title">Cats</h2>
           <p class="muted">The computer players. A cat without a photo shows 🐱.</p>
         </div>
         {catError && <p class="alert" role="alert">{catError}</p>}
         {catNotice && <p class="alert ok" role="status">{catNotice}</p>}
+        {editing && until === null && <p class="alert">Enter your password above first, then pick {editing.displayName} again.</p>}
         {
-          editing && (
+          editing && until !== null && (
             <div class="stack" style="--gap: 8px">
               <AvatarEditor
                 client:load
@@ -243,10 +259,10 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
           )
         }
         <div class="panel">
-          <ul class="cats">
+          <ul class="list">
             {
               cats.map((c) => (
-                <li class="cat">
+                <li class="line cat">
                   <span class="who">
                     <Avatar name={c.displayName} seed={c.username} isBot src={avatarSrc(c.avatarId)} size={40} />
                     <span class="who-text">
@@ -259,7 +275,9 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
                       <form method="post" action="/admin#cats">
                         <input type="hidden" name="intent" value="removeAvatar" />
                         <input type="hidden" name="cat" value={c.username} />
-                        <button class="btn btn-ghost btn-sm" type="submit">Remove photo</button>
+                        <button class="btn btn-ghost btn-sm" type="submit" disabled={until === null}>
+                          Remove photo
+                        </button>
                       </form>
                     )}
                     <a class="btn btn-sm" href={pickHref(c.username)} aria-current={editing?.id === c.id ? 'true' : undefined}>
@@ -273,12 +291,12 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
         </div>
       </section>
 
-      <form method="post" action="/admin#backup" class="panel panel-pad stack" id="backup" style="--gap: 12px">
+      <form method="post" action="/admin#backup" class="panel panel-pad stack section" id="backup" style="--gap: 12px">
         <input type="hidden" name="intent" value="backup" />
         <h2 class="panel-title">Download a backup</h2>
         <p class="muted small">
           Everything the site knows, in one file: accounts, password hashes, photos, chat and every hand. Do this on a computer,
-          not a phone, keep the file somewhere private, and delete it within 30 days.
+          not a phone, keep the file somewhere private, and delete it within 30 days. It asks for your password every time.
         </p>
         {backupError && <p class="alert" role="alert">{backupError}</p>}
         <input type="text" name="username" value={user.username} autocomplete="username" hidden />
@@ -291,7 +309,36 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
         </div>
       </form>
 
-      <p class="faint small">Admins are the usernames listed in the <code>ADMIN_USERNAMES</code> setting on the server.</p>
+      <section class="stack section" id="done" style="--gap: 10px" aria-labelledby="done-title">
+        <h2 class="panel-title" id="done-title">What admins have done</h2>
+        {
+          actions.length === 0 ? (
+            <p class="muted small">{before === null ? 'Nothing yet. Anything done here is listed for a year, so you’d notice if it wasn’t you.' : 'Nothing older than that.'}</p>
+          ) : (
+            <ul class="record small">
+              {actions.map((r) => (
+                <li>
+                  <span class="faint">{ago(r.at, '')}</span>
+                  <span>
+                    {named(r.admin)} {DID[r.action] ?? r.action}{' '}
+                    {r.person &&
+                      (r.person.username !== null && !r.person.isBot ? <a href={`/admin/accounts/${r.person.id}`}>{named(r.person)}</a> : named(r.person))}
+                    {r.game && (r.game.name === null ? ' in a game since deleted' : ` in “${r.game.name}”`)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+        {
+          (older !== null || before !== null) && (
+            <p class="small row" style="--gap: 16px">
+              {before !== null && <a href="/admin#done">Newest</a>}
+              {older !== null && <a href={`/admin?before=${older}#done`}>Older</a>}
+            </p>
+          )
+        }
+      </section>
     </div>
   </div>
 </Layout>
@@ -307,8 +354,18 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
 </script>
 
 <style>
-  #backup {
+  /* Clear of the sticky header when a form comes back to its own section. */
+  .section,
+  .signups {
     scroll-margin-top: calc(76px + env(safe-area-inset-top, 0px));
+  }
+
+  .section-title {
+    font-size: 24px;
+  }
+
+  .small {
+    font-size: 13px;
   }
 
   .facts {
@@ -329,6 +386,95 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
     margin: 2px 0 0;
   }
 
+  .signups,
+  .search {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 18px;
+  }
+
+  .signups {
+    flex-wrap: wrap;
+  }
+
+  .signups .stack {
+    flex: 1 1 18em;
+  }
+
+  .signups .alert {
+    flex-basis: 100%;
+  }
+
+  .search .input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .list li + li {
+    border-top: 1px solid rgb(var(--hi) / 0.06);
+  }
+
+  .line {
+    display: flex;
+    align-items: center;
+    gap: 10px 12px;
+    padding: 12px 18px;
+    color: inherit;
+    text-decoration: none;
+  }
+
+  a.line:hover {
+    background: rgb(var(--hi) / 0.03);
+  }
+
+  .who {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1 1 10em;
+    min-width: 0;
+  }
+
+  .who-text {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* A long name is cut short with "…" rather than widening the row. */
+  .who-text > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .badges {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  /* Name on the left, buttons on the right; on a narrow phone the buttons drop below the name. */
+  .cat {
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
   .backup-row {
     display: flex;
     flex-wrap: wrap;
@@ -341,181 +487,32 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
     max-width: 320px;
   }
 
-  .accounts {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 15px;
-  }
-
-  .accounts th {
-    text-align: left;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--muted);
-    padding: 12px 18px;
-  }
-
-  .accounts td {
-    padding: 10px 18px;
-    border-top: 1px solid rgb(var(--hi) / 0.06);
-    vertical-align: middle;
-  }
-
-  .accounts-wrap {
-    overflow-x: auto;
-  }
-
-  /* Let a long name or username wrap so the table fits the panel. */
-  .who-cell {
-    min-width: 11em;
-    overflow-wrap: anywhere;
-  }
-
-  .who {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-
-  .who-text {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-
-  .num {
-    text-align: right;
-  }
-
-  .right {
-    text-align: right;
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 6px;
-  }
-
-  .small {
-    font-size: 13px;
-  }
-
-  /* No smaller than .input's 16px, or an iPhone zooms the page in when the box is tapped. */
-  .mono {
-    font-family: var(--font-mono, monospace);
-    font-size: 16px;
-  }
-
-  .made {
-    border-color: rgb(242 196 109 / 0.35);
-    overflow-wrap: anywhere;
-  }
-
-  .m-only {
-    display: none;
-  }
-
-  /* Clear of the sticky header when the editor comes back to #cats. */
-  .cats-section {
-    scroll-margin-top: calc(76px + env(safe-area-inset-top, 0px));
-  }
-
-  .section-title {
-    font-size: 24px;
-  }
-
-  .cats {
+  .record {
     list-style: none;
     margin: 0;
     padding: 0;
+    display: grid;
+    gap: 6px;
+    overflow-wrap: anywhere;
   }
 
-  /* Name on the left, buttons on the right; on a narrow phone the buttons drop below the name. */
-  .cat {
+  .record li {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px 16px;
-    padding: 12px 18px;
+    gap: 10px;
   }
 
-  .cat + .cat {
-    border-top: 1px solid rgb(var(--hi) / 0.06);
+  .record .faint {
+    flex: none;
+    width: 7em;
   }
 
-  .cat .who {
-    flex: 1 1 10em;
-    min-width: 0;
-  }
-
-  /* A long name is cut short with "…" rather than widening the row. */
-  .cat .who-text > * {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  /* Phones: each account becomes a little card, name on top, details and buttons beneath. */
   @media (max-width: 560px) {
     .facts {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .accounts,
-    .accounts tbody {
-      display: block;
-    }
-
-    .accounts thead {
-      display: none;
-    }
-
-    .accounts tr {
-      display: grid;
-      grid-template-columns: auto minmax(0, 1fr);
-      align-items: baseline;
-      gap: 4px 12px;
-      padding: 14px 16px;
-    }
-
-    .accounts tr + tr {
-      border-top: 1px solid rgb(var(--hi) / 0.06);
-    }
-
-    .accounts td {
-      display: block;
-      padding: 0;
-      border: 0;
-    }
-
-    .who-cell,
-    .accounts td.right {
-      grid-column: 1 / -1;
-      min-width: 0;
-    }
-
-    .who-cell {
-      margin-bottom: 4px;
-    }
-
-    .accounts td.devices {
-      text-align: left;
-      font-size: 13px;
-    }
-
-    .accounts td.right {
-      margin-top: 8px;
-    }
-
-    .actions {
-      justify-content: flex-start;
-    }
-
-    .m-only {
-      display: inline;
+    .signups .btn {
+      width: 100%;
     }
   }
 </style>

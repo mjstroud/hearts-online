@@ -17,6 +17,7 @@
     "check:types": "astro check",
     "check:svelte": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "check:budgets": "node scripts/check-budgets.mjs",
+    "check:security": "node scripts/security-check.mjs",
     "astro": "astro"
   },
   "allowScripts": {
