@@ -7,6 +7,7 @@ import { DISPLAY_NAME_MAX_UNITS } from '../../../lib/names';
 import { type AccountChange, AdminError, changeAccount, getAccount, linksMadeBy, makeHostAsAdmin, unfinishedGames } from '../../../lib/server/admin';
 import { accountId } from '../../../lib/server/admin-api';
 import { isAdmin, proveSession, provenUntil, unproveSession } from '../../../lib/server/auth';
+import { emailOn } from '../../../lib/server/mail';
 import { cameFromHere, readForm, siteOrigin } from '../../../lib/server/http';
 
 const user = Astro.locals.user!;
@@ -25,6 +26,7 @@ const here = `/admin/accounts/${id}`;
 const DONE: Record<string, string> = {
   rename: 'Name changed.',
   removePhoto: 'Photo removed.',
+  removeEmail: 'Email address removed. They can sign in with their username and password.',
   signOut: 'Signed out everywhere. Any reset link is cancelled too.',
   disable: 'Account switched off, and signed out everywhere.',
   enable: 'Account switched back on. They can sign in with the password they had.',
@@ -84,6 +86,7 @@ const hosting = games.filter((g) => g.hostId === id);
           <div class="head-text">
             <h1 class="display name" title={account.name}>{account.name}</h1>
             <span class="faint small">@{account.username} · joined {when(account.createdAt)}</span>
+            {(account.email || emailOn()) && <span class="faint small" title={account.email ?? undefined}>{account.email ?? 'No email yet'}</span>}
           </div>
         </div>
         <div class="row" style="--gap: 6px">
@@ -149,6 +152,20 @@ const hosting = games.filter((g) => g.hostId === id);
                 Save name
               </button>
             </form>
+
+            {account.email && !isMe && (
+              <form method="post" action={here} class="panel panel-pad stack do">
+                <input type="hidden" name="action" value="removeEmail" />
+                <h2 class="panel-title">Email</h2>
+                <p class="muted small">
+                  <strong>{account.email}</strong> is theirs: they typed a code sent to it. Take it off if it’s the wrong one or somebody else
+                  needs it. They go back to signing in with @{account.username} and their password, and can add another.
+                </p>
+                <button class="btn" type="submit">
+                  Remove their email
+                </button>
+              </form>
+            )}
 
             {account.avatarId && (
               <form method="post" action={here} class="panel panel-pad stack do">
@@ -274,7 +291,7 @@ const hosting = games.filter((g) => g.hostId === id);
                   <input type="hidden" name="action" value="delete" />
                   <h2 class="panel-title">Delete this account</h2>
                   <p class="muted small">
-                    Wipes their name, username, password, photo, colours and chat for good. Other people’s scores and stats stay as
+                    Wipes their name, username, email, password, photo, colours and chat for good. Other people’s scores and stats stay as
                     they are, and finished hands show “Former player”. This can’t be undone.
                   </p>
                   <p class="muted small">

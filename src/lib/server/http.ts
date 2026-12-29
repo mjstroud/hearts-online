@@ -113,6 +113,12 @@ export async function readForm(request: Request): Promise<Record<string, string>
   return out;
 }
 
+/** The JSON body as an object, or an empty one for anything else: a field that isn't there is refused like a wrong one. */
+export async function readJsonObject(request: Request): Promise<Record<string, unknown>> {
+  const body: unknown = await request.json().catch(() => null);
+  return body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+}
+
 export function jsonError(message: string, status = 400): Response {
   return Response.json({ error: message }, { status });
 }

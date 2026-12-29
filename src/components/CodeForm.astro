@@ -1,0 +1,57 @@
+---
+/**
+ * The box for a 6-digit code from an email, for signing in and for adding an address. It posts back to the
+ * page it's on: intent=verify with `code`, or intent=again for another email. It works without scripts, and
+ * the page that shows it comes back to it for as long as the code lasts, because an iPhone may reload the
+ * app after a trip to Mail.
+ */
+interface Props {
+  /** What the code was asked for with: an address, or a username. */
+  typed: string;
+  next?: string;
+  error?: string;
+  button: string;
+}
+const { typed, next, error, button } = Astro.props;
+---
+
+<form method="post" class="stack">
+  <input type="hidden" name="intent" value="verify" />
+  {next && <input type="hidden" name="next" value={next} />}
+  {error && <p class="alert" role="alert">{error}</p>}
+  <p class="muted sent"><slot name="sent">We’ve sent a code to <strong>{typed}</strong>.</slot> It works for 10 minutes, here in this app or browser.</p>
+  <label class="field">
+    <span>The 6-digit code</span>
+    <input class="input code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required autofocus />
+  </label>
+  <button class="btn btn-primary btn-lg btn-block" type="submit">{button}</button>
+</form>
+<div class="stack help" style="--gap: 10px">
+  <p class="muted"><strong>Nothing after a minute?</strong> Check your spam folder. <slot name="help" /></p>
+  <div class="row" style="--gap: 8px">
+    <form method="post">
+      <input type="hidden" name="intent" value="again" />
+      {next && <input type="hidden" name="next" value={next} />}
+      <button class="btn btn-sm" type="submit">Send it again</button>
+    </form>
+    <slot name="other" />
+  </div>
+</div>
+
+<style>
+  /* An address can be one long word. */
+  .sent {
+    overflow-wrap: anywhere;
+  }
+
+  /* No smaller than 16px, or an iPhone zooms the page in. */
+  .code {
+    font-size: 24px;
+    letter-spacing: 0.3em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .help {
+    font-size: 14px;
+  }
+</style>

@@ -84,7 +84,7 @@ const ago = (t: number | null, never: string) => {
 const lastActive = Math.max(status.lastMoveAt ?? 0, status.lastChatAt ?? 0);
 const quiet = Date.now() - lastActive >= 20 * MINUTE;
 const search = (Astro.url.searchParams.get('q') ?? '').slice(0, 64);
-const { accounts, total } = listAccounts(search);
+const { accounts, total, withEmail } = listAccounts(search);
 const cats = listCats();
 const before = Astro.url.searchParams.get('before');
 const { actions, older } = recentActions(before);
@@ -105,6 +105,7 @@ const DID: Record<AdminActionName, string> = {
   openSignups: 'opened new accounts',
   catPhoto: 'changed the photo of',
   backup: 'downloaded a backup',
+  removeEmail: 'removed the email of',
 };
 const when = (t: number) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username)}#cats`;
@@ -164,6 +165,18 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
             <dt>Last backup download</dt>
             <dd>{ago(status.lastDownloadAt, 'Never')}</dd>
           </div>
+          <div>
+            <dt>Email, last 24 hours</dt>
+            <dd>
+              {status.email ? `${status.email.sent} of ${status.email.limit} sent${status.email.failed ? `, ${status.email.failed} failed` : ''}` : 'Not set up'}
+            </dd>
+          </div>
+          <div>
+            <dt>Accounts with an email</dt>
+            <dd>
+              {withEmail} of {total}
+            </dd>
+          </div>
         </dl>
       </section>
 
@@ -192,7 +205,7 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
           <p class="muted">Newest first. Open one to make a reset link, change it, or switch it off.</p>
         </div>
         <form method="get" action="/admin#accounts" class="search" role="search">
-          <input class="input" type="search" name="q" value={search} maxlength="64" placeholder="Name or username" aria-label="Find an account" />
+          <input class="input" type="search" name="q" value={search} maxlength="64" placeholder="Name, username or email" aria-label="Find an account" />
           <button class="btn" type="submit">Find</button>
         </form>
         <div class="panel">
@@ -212,6 +225,7 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
                       {a.isAdmin && <span class="badge gold">Admin</span>}
                       {a.disabled && <span class="badge heart">Off</span>}
                       {a.resetUntil && <span class="badge sky">Link out</span>}
+                      {!a.email && status.email && <span class="badge">No email</span>}
                     </span>
                   </a>
                 </li>

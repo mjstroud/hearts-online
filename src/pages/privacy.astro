@@ -22,7 +22,8 @@ const mailto = contactHref();
       <section class="panel panel-pad">
         <h2>The short version</h2>
         <ul>
-          <li>We never ask for your email address, real name, phone number or payment details.</li>
+          <li>An email address is up to you, and only for getting into your account. We never send newsletters or ads.</li>
+          <li>We never ask for your real name, phone number or payment details.</li>
           <li>No ads, no analytics, no tracking cookies.</li>
           <li>We don’t sell or rent your data, or share it with anyone beyond what it takes to run the site.</li>
         </ul>
@@ -39,12 +40,27 @@ const mailto = contactHref();
             We also keep whether you’re a site admin, and whether your account has been switched off and when.
           </dd>
 
+          <dt>Your email address, if you add one</dt>
+          <dd>
+            The address, and when you showed it’s yours by typing a code we sent to it. We use it to send you codes for signing
+            in, and to tell you when your password or address is changed. That’s all. You can change it or take it off on the
+            <a href="/account">Account</a> page.
+          </dd>
+
+          <dt>Codes and emails</dt>
+          <dd>
+            When you ask for a code, we keep the address or username you typed and a hash of the code for the 10 minutes it
+            works. It’s deleted once it’s used, or soon after it runs out. For 30 days we also keep a note of each email we send: what
+            kind it was, whose account it was for, when, and whether it went. The code and the address aren’t in it.
+          </dd>
+
           <dt>Your sign-ins</dt>
           <dd>
             Signing in puts a random token in a cookie in your browser. We keep only a SHA-256 hash of that token, which
             account it belongs to, and when it expires. A sign-in lasts 60 days and is extended while you keep using the site.
             Signing out deletes it, and changing your password signs out your other devices. We don’t record your device or
-            location with it. For a site admin, it also holds when they last typed their password on it.
+            location with it. If you came in with an emailed code or a reset link, it holds when, because you can choose a new
+            password for the next 10 minutes. For a site admin, it also holds when they last typed their password on it.
           </dd>
 
           <dt>Your games</dt>
@@ -95,9 +111,10 @@ const mailto = contactHref();
       <section class="panel panel-pad">
         <h2>IP addresses</h2>
         <p>
-          To slow down password guessing, the server counts sign-in, sign-up and password-reset attempts by IP address, and
-          sign-in attempts by username. It also counts how many accounts were made from one address in a day. Those counts are
-          held only in the server’s memory. They stop counting after 15 minutes (a day for new accounts) and are cleared
+          To slow down guessing, the server counts sign-in, sign-up, password-reset and emailed-code attempts by IP address,
+          and some of them by account, or by a scrambled form of the email address typed. It also counts how many accounts were made
+          from one IP address in a day. Those counts are
+          held only in the server’s memory. They stop counting after 15 minutes (a day for new accounts and codes) and are cleared
           soon after, or whenever the server restarts. They’re never written to the database. The site doesn’t keep a log of visitors’ IP addresses.
         </p>
       </section>
@@ -123,10 +140,10 @@ const mailto = contactHref();
             unguessable address. Photos are never shown to people who aren’t signed in.
           </li>
           <li>
-            <strong>Site admins</strong> can see the list of accounts (usernames, display names, photos, sign-up dates, how many
+            <strong>Site admins</strong> can see the list of accounts (usernames, display names, email addresses, photos, sign-up dates, how many
             devices are signed in, who is an admin or switched off, and whether a reset link is waiting) and, for each account, its
             unfinished games: what they’re called, who hosts them and who’s sitting there, but not the cards, scores or chat. They
-            can see what site admins have done. They can make a reset link, change a display name, remove a photo, sign an account
+            can see what site admins have done. They can make a reset link, change a display name, remove a photo or an email address, sign an account
             out, switch it off or on, make it an admin, or delete it, give a game a new host, and add the cats’ photos. They can also
             see how many people have a game open and when the last move and chat message were, and can download a backup of the whole
             database, chat included.
@@ -141,10 +158,14 @@ const mailto = contactHref();
 
       <section class="panel panel-pad">
         <h2>Cookies and your browser</h2>
-        <p>The site sets two cookies, both its own:</p>
+        <p>The site sets four cookies at most, all its own:</p>
         <dl>
           <dt><code>hearts_session</code></dt>
           <dd>Keeps you signed in, for up to 60 days. The page’s scripts can’t read it.</dd>
+          <dt><code>hearts_code</code></dt>
+          <dd>Only while you’re waiting for an emailed code: it ties the code to this browser. It goes after 10 minutes.</dd>
+          <dt><code>hearts_email_later</code></dt>
+          <dd>Only if you tap “Not now” when asked to add your email, so you aren’t asked again for 30 days.</dd>
           <dt><code>hearts_deck</code></dt>
           <dd>Remembers whether you picked the two-color or four-color deck, for a year.</dd>
         </dl>
@@ -164,6 +185,12 @@ const mailto = contactHref();
             The site and its database run on Fly.io, on servers in the United States. Every visit passes through Fly.io’s
             network, so Fly.io sees your IP address, and its own privacy policy covers that.
           </dd>
+          <dt>Resend (sending email)</dt>
+          <dd>
+            Only if you add an email address, or ask for a code with one that’s on an account. Resend, in the United States,
+            gets the address and the message, and keeps both for about 30 days, and up to a week more in its backups. We don’t
+            use its tracking: it isn’t told whether you opened an email.
+          </dd>
         </dl>
         <p class="muted">That’s the full list. No ad networks, analytics, social buttons or trackers.</p>
       </section>
@@ -182,12 +209,12 @@ const mailto = contactHref();
         <h2>Your choices</h2>
         <ul>
           <li>
-            Change your display name and password, add or remove your photo, or change your colours or reset them to Color
+            Change your display name and password, add, change or remove your email address, add or remove your photo, or change your colours or reset them to Color
             Block, on the <a href="/account">Account</a> page.
           </li>
           <li>
             To delete your account, or to ask for a copy of what we hold about you, get in touch (see Contact below). A site
-            admin then deletes it, which wipes your username, display name, password, photo, colours, chat and sign-ins. Games
+            admin then deletes it, which wipes your username, display name, email address, password, photo, colours, chat and sign-ins. Games
             belong to everyone who played in them, so their cards and scores are kept, with “Former player” in place of your
             name. All that’s left of the account is an empty entry with the date it was deleted. A game also keeps the name it was given, which may have yours in it: ask if you’d like it changed first.
           </li>

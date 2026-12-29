@@ -2,16 +2,23 @@
 import AuthCard from '../components/AuthCard.astro';
 import Layout from '../layouts/Layout.astro';
 import { createSession, setSessionCookie, signIn } from '../lib/server/auth';
+import { CODE_COOKIE, waitingCode } from '../lib/server/email';
 import { clientIp, isSecure, readForm, safeNext } from '../lib/server/http';
+import { emailOn } from '../lib/server/mail';
 
 const next = safeNext(Astro.url.searchParams.get('next'));
 if (Astro.locals.user) return Astro.redirect(next);
+const byCode = emailOn();
+// Waiting for a code: the app may have been reloaded on the way back from their email, so carry on where they were.
+if (byCode && Astro.request.method === 'GET' && !Astro.url.searchParams.has('password') && waitingCode(Astro.cookies.get(CODE_COOKIE)?.value, 'signin')) {
+  return Astro.redirect(`/login/code${next === '/games' ? '' : `?next=${encodeURIComponent(next)}`}`);
+}
 
 let error = '';
 let username = '';
 if (Astro.request.method === 'POST') {
   const form = await readForm(Astro.request);
-  username = (form.username ?? '').slice(0, 64);
+  username = (form.username ?? '').slice(0, 254);
   let addr = 'unknown';
   try {
     addr = Astro.clientAddress;
@@ -33,15 +40,28 @@ if (Astro.request.method === 'POST') {
       <input type="hidden" name="next" value={next} />
       {error && <p class="alert" role="alert">{error}</p>}
       <label class="field">
-        <span>Username</span>
-        <input class="input" name="username" autocomplete="username" required value={username} autofocus />
+        <span>Email or username</span>
+        <input class="input" name="username" type="text" inputmode="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" required value={username} autofocus />
       </label>
       <label class="field">
         <span>Password</span>
         <input class="input" name="password" type="password" autocomplete="current-password" required />
       </label>
       <button class="btn btn-primary btn-lg btn-block" type="submit">Sign in</button>
-      <p class="faint forgot">Forgot your password? Ask whoever runs the site to send you a reset link.</p>
+      {
+        byCode && (
+          <button class="btn btn-block" type="submit" formaction="/login/code" formnovalidate>
+            Email me a code instead
+          </button>
+        )
+      }
+      <p class="faint forgot">
+        {
+          byCode
+            ? 'Forgot your password? A code gets you in too, if you’ve added an email to your account. If not, ask whoever runs the site for a reset link.'
+            : 'Forgot your password? Ask whoever runs the site to send you a reset link.'
+        }
+      </p>
     </form>
     <p slot="below">New here? <a href={`/signup${next !== '/games' ? `?next=${encodeURIComponent(next)}` : ''}`}>Create an account</a></p>
   </AuthCard>

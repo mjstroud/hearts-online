@@ -4,10 +4,12 @@ import DeckToggle from '../components/DeckToggle.svelte';
 import PlayingCard from '../components/PlayingCard.svelte';
 import Layout from '../layouts/Layout.astro';
 import { avatarSrc } from '../lib/avatars';
-import { SESSION_COOKIE, changePassword, deleteOtherSessions, mayTryPassword, updateDisplayName } from '../lib/server/auth';
+import { SESSION_COOKIE, changePassword, choosePassword, codeFresh, deleteOtherSessions, mayTryPassword, updateDisplayName } from '../lib/server/auth';
 import { DISPLAY_NAME_MAX, DISPLAY_NAME_MAX_UNITS, displayNameLength } from '../lib/names';
+import { emailOf } from '../lib/server/email';
 import { publishPlayerChange } from '../lib/server/games';
-import { readForm } from '../lib/server/http';
+import { cameFromHere, readForm } from '../lib/server/http';
+import { emailOn } from '../lib/server/mail';
 
 const user = Astro.locals.user!;
 let error = '';
@@ -29,7 +31,11 @@ if (Astro.request.method === 'POST') {
     if (form.newPassword !== form.confirmPassword) error = 'The new passwords don’t match.';
     else if (!mayTryPassword(user.id)) error = 'Too many attempts. Please wait a few minutes.';
     else {
-      error = (await changePassword(user.id, form.currentPassword ?? '', form.newPassword ?? '')) ?? '';
+      // Just in with an emailed code, there's no old one to type: that's how a forgotten password is replaced.
+      const byCode = form.currentPassword === undefined;
+      error = (byCode
+        ? await choosePassword(Astro.locals.session, user.id, form.newPassword ?? '')
+        : await changePassword(user.id, form.currentPassword, form.newPassword ?? '')) ?? '';
       if (!error) {
         deleteOtherSessions(user.id, Astro.cookies.get(SESSION_COOKIE)?.value);
         saved = 'Password changed. Any other devices have been signed out.';
@@ -42,7 +48,12 @@ if (Astro.request.method === 'POST') {
   const photo = Astro.url.searchParams.get('photo');
   if (photo === 'saved') saved = 'Photo updated.';
   else if (photo === 'removed') saved = 'Photo removed.';
+  const email = cameFromHere(Astro.request) ? Astro.url.searchParams.get('email') : null;
+  if (email === 'saved') saved = 'Your email is saved. You can sign in with it or with your username, and your password is the same as before.';
+  else if (email === 'removed') saved = 'Your email has been taken off your account.';
 }
+const address = emailOf(user.id);
+const byCode = codeFresh(Astro.locals.session);
 ---
 
 <Layout title="Account">
@@ -78,6 +89,28 @@ if (Astro.request.method === 'POST') {
         <div><button class="btn" type="submit">Save name</button></div>
       </form>
 
+      {
+        (address || emailOn()) && (
+          <section class="panel panel-pad stack" id="email">
+            <h2 class="panel-title">Email</h2>
+            <p class="muted small address">
+              {address ? (
+                <>
+                  <strong>{address}</strong> is on your account, so we can email you a code if you ever forget your password.
+                </>
+              ) : (
+                'Add one and a forgotten password can’t lock you out: we’ll email you a code instead. You don’t have to.'
+              )}
+            </p>
+            <div>
+              <a class="btn" href="/account/email">
+                {address ? 'Change or remove it' : 'Add your email'}
+              </a>
+            </div>
+          </section>
+        )
+      }
+
       <section class="panel panel-pad stack">
         <h2 class="panel-title">Cards</h2>
         <p class="muted small">A four-color deck makes diamonds blue and clubs green, so suits are easier to tell apart at a glance.</p>
@@ -101,10 +134,16 @@ if (Astro.request.method === 'POST') {
         <input type="hidden" name="intent" value="password" />
         <h2 class="panel-title">Change password</h2>
         <input type="text" name="username" value={user.username} autocomplete="username" hidden />
-        <label class="field">
-          <span>Current password</span>
-          <input class="input" name="currentPassword" type="password" autocomplete="current-password" required />
-        </label>
+        {
+          byCode ? (
+            <p class="muted small">You’ve just signed in with a code, so you don’t need your old password. This lasts 10 minutes.</p>
+          ) : (
+            <label class="field">
+              <span>Current password</span>
+              <input class="input" name="currentPassword" type="password" autocomplete="current-password" required />
+            </label>
+          )
+        }
         <label class="field">
           <span>New password</span>
           <input class="input" name="newPassword" type="password" autocomplete="new-password" minlength="8" required />
@@ -122,10 +161,11 @@ if (Astro.request.method === 'POST') {
 <script>
   import '../lib/name-field';
 
-  // Drop ?photo=… once it's been shown, so a reload doesn't say "Photo updated." again.
+  // Drop ?photo=… and ?email=… once they've been shown, so a reload doesn't say "Photo updated." again.
   const url = new URL(location.href);
-  if (url.searchParams.has('photo')) {
+  if (url.searchParams.has('photo') || url.searchParams.has('email')) {
     url.searchParams.delete('photo');
+    url.searchParams.delete('email');
     history.replaceState(history.state, '', url);
   }
 </script>
@@ -137,6 +177,10 @@ if (Astro.request.method === 'POST') {
 
   .warn {
     color: var(--gold);
+  }
+
+  .address {
+    overflow-wrap: anywhere;
   }
 
   .preview {

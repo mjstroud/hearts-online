@@ -1,6 +1,8 @@
 ---
 import Layout from '../../layouts/Layout.astro';
+import { LATER_COOKIE, emailOf } from '../../lib/server/email';
 import { listGamesForUser } from '../../lib/server/games';
+import { emailOn } from '../../lib/server/mail';
 import type { GameListItem } from '../../lib/types';
 import { SITE_NAME, timeAgo } from '../../lib/ui';
 
@@ -12,7 +14,10 @@ const notices: Record<string, string> = {
   left: 'You left the game.',
   missing: 'We couldn’t find that game.',
   'password-reset': 'Your new password is saved, and you’re signed in.',
+  code: 'You’re signed in. If you’ve forgotten your password, you can choose a new one on your Account page in the next 10 minutes.',
 };
+/** Only here, never on the way to a table, and "Not now" puts it away for a month. Nobody has to. */
+const askForEmail = emailOn() && !emailOf(user.id) && !Astro.cookies.has(LATER_COOKIE);
 const notice = notices[Astro.url.searchParams.get('notice') ?? ''];
 
 const real = games.filter((g) => g.mode === 'normal');
@@ -44,7 +49,28 @@ const groups: { title: string; items: GameListItem[] }[] = [
 
     {notice && <p class="alert" style="margin-bottom: 20px">{notice}</p>}
 
-    <aside id="app-nudge" class="panel panel-pad spread app-nudge" aria-label="Get the app" hidden>
+    {
+      askForEmail && (
+        <aside class="panel panel-pad spread nudge" aria-label="Add your email">
+          <div class="stack" style="--gap: 2px">
+            <strong>Add your email</strong>
+            <span class="muted small">Then a forgotten password can’t lock you out. Your account and games stay just as they are.</span>
+          </div>
+          <div class="row" style="--gap: 8px">
+            <a class="btn btn-primary btn-sm" href="/account/email">
+              Add it
+            </a>
+            <form method="post" action="/account/email">
+              <input type="hidden" name="intent" value="later" />
+              <button class="btn btn-ghost btn-sm" type="submit">
+                Not now
+              </button>
+            </form>
+          </div>
+        </aside>
+      )
+    }
+    <aside id="app-nudge" class="panel panel-pad spread nudge" aria-label="Get the app" hidden data-wait={askForEmail || undefined}>
       <div class="stack" style="--gap: 2px">
         <strong>Play from your home screen</strong>
         <span class="muted small">Add {SITE_NAME} as an app, with its own icon and the whole screen for the table.</span>
@@ -62,6 +88,8 @@ const groups: { title: string; items: GameListItem[] }[] = [
         try {
           seen = localStorage.getItem('hearts:app-nudge');
         } catch {}
+        // One thing at a time: it waits until the email question has been answered.
+        if (nudge.hasAttribute('data-wait')) return;
         // Phones and tablets only, never inside the app, and never again once dismissed or installed.
         if (seen || document.documentElement.hasAttribute('data-app') || !matchMedia('(pointer: coarse)').matches) return;
         nudge.hidden = false;
@@ -257,13 +285,8 @@ const groups: { title: string; items: GameListItem[] }[] = [
     font-size: 14px;
   }
 
-  .app-nudge {
+  .nudge {
     margin-bottom: 24px;
-  }
-
-  /* .spread would otherwise show it before the script decides. */
-  .app-nudge[hidden] {
-    display: none;
   }
 
   .mono {

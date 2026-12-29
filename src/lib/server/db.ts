@@ -159,6 +159,35 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX admin_actions_at ON admin_actions(at);
   `,
+  // v12: signing in with email (email.ts). An address is saved once its code has been typed; email_key is what
+  // it's matched by. code_at is when a sign-in came from a code or a reset link. A code is kept as hashes, for the
+  // 10 minutes it works. email_log is what was sent, for whom and when, never the address or the code.
+  `
+  ALTER TABLE users ADD COLUMN email TEXT;
+  ALTER TABLE users ADD COLUMN email_key TEXT;
+  ALTER TABLE users ADD COLUMN email_at INTEGER;
+  CREATE UNIQUE INDEX users_email ON users(email_key) WHERE email_key IS NOT NULL;
+  ALTER TABLE sessions ADD COLUMN code_at INTEGER;
+  CREATE TABLE email_codes (
+    id         TEXT PRIMARY KEY, -- sha256 of the token in the cookie of the browser that asked
+    purpose    TEXT NOT NULL, -- signin, or add
+    typed      TEXT NOT NULL, -- the address (or username) it was asked for with
+    user_id    INTEGER REFERENCES users(id), -- NULL when that's nobody's, so nothing was sent
+    code_hash  TEXT NOT NULL,
+    tries      INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
+  CREATE INDEX email_codes_user ON email_codes(user_id);
+  CREATE TABLE email_log (
+    id      INTEGER PRIMARY KEY,
+    at      INTEGER NOT NULL,
+    kind    TEXT NOT NULL,
+    user_id INTEGER REFERENCES users(id),
+    error   TEXT -- NULL once it's been handed over
+  );
+  CREATE INDEX email_log_at ON email_log(at);
+  `,
 ];
 
 export const databaseFile = () => process.env.DATABASE_PATH || path.resolve('data', 'hearts.db');
@@ -199,10 +228,11 @@ function ready(): DatabaseSync {
 export const db: DatabaseSync = ready();
 const statements: Map<string, StatementSync> = (g.__heartsStmts ??= new Map());
 
-const YEAR = 365 * 24 * 60 * 60 * 1000;
+const DAY = 24 * 60 * 60 * 1000;
 /**
  * What the privacy page says is deleted after a while goes on time, even if the server doesn't restart for
- * months and no admin does anything: old copies, and what admins did over a year ago.
+ * months and nobody does anything: old copies, what admins did over a year ago, what was emailed over 30 days
+ * ago, and codes that have run out.
  */
 function prune() {
   try {
@@ -211,14 +241,18 @@ function prune() {
     console.error('Failed to delete old database copies', err);
   }
   try {
-    sql('DELETE FROM admin_actions WHERE at < ?').run(Date.now() - YEAR);
+    sql('DELETE FROM admin_actions WHERE at < ?').run(Date.now() - 365 * DAY);
+    sql('DELETE FROM email_log WHERE at < ?').run(Date.now() - 30 * DAY);
+    sql('DELETE FROM email_codes WHERE expires_at < ?').run(Date.now());
+    // Only after a rollback: a release from before v12 deletes an account without knowing about its address.
+    sql('UPDATE users SET email = NULL, email_key = NULL, email_at = NULL WHERE deleted_at IS NOT NULL AND email IS NOT NULL').run();
   } catch (err) {
-    console.error('Failed to delete old entries from the record of what admins did', err);
+    console.error('Failed to delete old records', err);
   }
 }
 if (!g.__heartsPrune) {
   prune();
-  g.__heartsPrune = setInterval(prune, 24 * 60 * 60 * 1000);
+  g.__heartsPrune = setInterval(prune, DAY);
   g.__heartsPrune.unref();
 }
 

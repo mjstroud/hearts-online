@@ -6,7 +6,7 @@ Built with [Astro](https://astro.build) (server-rendered), [Svelte](https://svel
 
 ## Features
 
-- **Accounts and private games.** Username and password sign-in. Each game has a 6-character join code and invite link, and only seated players can see it. On a phone, Share invite in the waiting room opens the share sheet with the link. Leave and come back from any device. The host can hand a game to someone else at the table. Site admins run the site from `/admin`: see [Site admins](#site-admins).
+- **Accounts and private games.** Sign in with a password and a username or, once you've added one, an email. A 6-digit code by email works instead of the password, so a forgotten one can't lock you out. Each game has a 6-character join code and invite link, and only seated players can see it. On a phone, Share invite in the waiting room opens the share sheet with the link. Leave and come back from any device. The host can hand a game to someone else at the table. Site admins run the site from `/admin`: see [Site admins](#site-admins).
 - **Profile photos.** Upload one from the Account page and it replaces your initials wherever players are shown. The browser crops it to a 256px square before uploading. It's stored in the SQLite file with camera and location metadata stripped. The cats get theirs from a site admin on `/admin` (`POST` or `DELETE /api/admin/cats/:username/avatar`, and `GET /api/admin/cats` lists them), so photos of the real cats stay out of this public repo; a cat without one shows 🐱.
 - **Live or at your own pace.** Moves sync instantly over Server-Sent Events. A game can also sit idle for days and resume where it left off. Optional browser alerts tell you when it's your turn, through a small service worker so they work on Android too. A tab left open across a deploy shows a "New version, tap to refresh" pill.
 - **Phone-first.** Built for phones: no zooming on text boxes or quick taps, notch-safe padding, an action bar that doesn't move the hand, and full reduced-motion support. Turned sideways, the table fills the screen with your cards along its bottom edge, and the page opens scrolled past the header to it. Add it to your home screen for an app-style icon and full-screen window. The Get the app page (`/app`, linked from the account menu, the footer and a dismissible card on /games on phones) shows a one-tap Install button when the browser offers one, and step-by-step instructions for iPhone, Android and computers when it doesn't.
@@ -119,6 +119,8 @@ Set these as environment variables, or in a `.env` file (see `.env.example`):
 | `SIGNUP_CODE`   | _(unset)_           | If set, new accounts must enter this code. Keeps sign-ups family-only.  |
 | `ADMIN_USERNAMES` | _(unset)_         | Comma-separated usernames, used only while nobody has the admin role: a new database, or one from before v11. After that the role is in the database and this gives it to nobody. Nobody can sign up with one of these names, except as the first account on a new database. |
 | `SITE_URL`      | _(unset)_           | The one public address (`https://shootthesun.com`). Other hosts redirect there, and reset links use it. |
+| `RESEND_API_KEY`, `EMAIL_FROM` | _(unset)_ | For sending email: a send-only key, and who it's from. See [Email](#email). Without both, email is off. |
+| `EMAIL_ALLOW`   | _(unset)_           | The dev site only: comma-separated addresses it may write to. |
 | `SITE_ENV`      | _(unset)_           | `dev` only on the dev site: DEV badge, "Dev ·" titles, noindex, and the `/dev` tools. Leave unset everywhere else. |
 | `HOST` / `PORT` | `localhost` / `4321`| Address the production server listens on.                               |
 
@@ -165,12 +167,29 @@ An admin is an account with the admin role, which is kept in the database. The f
 `/admin` shows how the site is doing, everyone's accounts, the cats, and everything admins have done in the last year, backups included. Looking needs only the role. **Changing anything needs your password again,** which lasts 10 minutes on that device. (Signing in counts, and a backup asks every time.) From there an admin can:
 
 - pause new accounts, and open them again;
-- on one person's page: make a reset link, rename them, remove their photo, sign them out everywhere, switch the account off and on, give or take the admin role, and delete it;
+- on one person's page: see and remove their email address, make a reset link, rename them, remove their photo, sign them out everywhere, switch the account off and on, give or take the admin role, and delete it;
 - give an unfinished game a new host, for when the old one has gone quiet. Only who hosts changes. Admins never see cards or chat.
 
 Some things are never possible: switching off or deleting an admin (take the role away first), and changing your own role, so there's always an admin. Taking the role away cancels every reset link that admin had made and nobody had used. If you took it away because you don't trust them, their account page lists everyone they made a link for: sign each of those out everywhere and send its owner a new link, in case they used one themselves. A backup they downloaded holds everything it held. Deleting an account wipes everything about the person, down to an empty row with the date it was deleted, but never touches a game, so scores and stats stay as they were, under "Former player". A game's own name stays too, so if it has theirs in it, have the host rename it first. The database file is rewritten to leave no trace, which holds everyone up for a moment once it's over about 20 MB, so delete accounts between play sessions, as for a release. Someone switched off or deleted keeps any seat they have until the host gives it to a cat.
 
 **Locked out of the only admin account?** Put a backup back from before you were, or change the account's row in a downloaded backup and restore that. There's no other way in, on purpose.
+
+### Email
+
+People can add an email address to their account. Then a 6-digit code sent to it gets them in when they've forgotten their password. Nobody has to: a username and password always work, and so does an admin's reset link. Everyone without one sees **Add your email** on the games page, and "Not now" puts it away for 30 days on that device. `/admin` counts who has added one and marks who hasn't.
+
+It goes through [Resend](https://resend.com), from one file (`src/lib/server/mail.ts`), so changing service means rewriting one function. The free plan allows 100 emails a day, shared by the real site and the dev site. The site stops itself at 90: 40 codes for signing in, 40 for adding an address and 10 notices that something was changed.
+
+**To set it up** for one site:
+
+1. In Resend, turn on two-step sign-in (anyone in the account can read the codes), then add a domain of its own for sending: `mail.shootthesun.com` for the real site, `mail.dev.shootthesun.com` for the dev site. Add the DNS records it shows, to Cloudflare, as **DNS only**. Leave open and click tracking off.
+2. Once, for both: a TXT record `_dmarc` with `v=DMARC1; p=none;`. Some mail services refuse a domain without one.
+3. Make an API key with **Sending access**, for that one domain.
+4. In the Fly dashboard, set the app's secrets `RESEND_API_KEY` and `EMAIL_FROM` (`Shoot the Sun <hello@mail.shootthesun.com>`). The dev site needs `EMAIL_ALLOW` too. Never put a key in this repo.
+
+**"It never came."** Look at the account on `/admin`: is the address right? Then find it in Resend's list of sent emails. **Delivered** means it's in their spam folder. **Bounced** means the address is wrong, and Resend won't write to it again until you take it off its blocked list. In the meantime, a reset link gets them in.
+
+Whoever can read somebody's email can get into their account, as on most sites. For an admin that means everything on `/admin`, so an admin's mailbox needs two-step sign-in.
 
 ### Backups
 
@@ -282,7 +301,8 @@ src/
 
 - Passwords are hashed with scrypt. Sessions use random tokens, stored only as SHA-256 hashes, in `HttpOnly`, `SameSite=Lax` cookies.
 - State-changing requests must come from the same origin. The check works behind a TLS proxy.
-- Sign-in and sign-up attempts are rate-limited. Wrong passwords count against a username from one address at a time (an IPv6 /64 counts as one), so one person can't easily lock someone else out from elsewhere. A name also has a higher limit of its own, over all addresses. Changing your password signs out your other devices and cancels any reset link.
+- Sign-in and sign-up attempts are rate-limited. Wrong passwords count against a username from one address at a time (an IPv6 /64 counts as one), so one person can't easily lock someone else out from elsewhere. A name also has a higher limit of its own, over all addresses. Changing your password signs out your other devices, cancels any reset link or code, and tells you by email if you've added one.
+- An emailed code is 6 digits, works once, for 10 minutes and 5 tries, and only in the browser that asked for it. Only hashes are stored. One address can ask for 3 in 15 minutes and 10 a day. Someone signed out gets the same answer whether or not an address has an account. An address is saved to an account only once its code has been typed, and adding one takes the password.
 - One person can try 20 wrong join codes in 15 minutes. Once a game has started or is full, its code shows nothing about it.
 - Accounts have limits far above ordinary use (`src/lib/server/limits.ts`): 10 unfinished games started (whoever hosts them now), 5 playtest tables, 20 new tables a day (rematches included) and 20 live streams. There can be 30 new accounts a day, 10 of them from one address.
 - Every page sends a small Content-Security-Policy (no plugins or `<base>`, forms post only to this site, and no other site can frame it), plus HSTS over https.

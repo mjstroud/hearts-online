@@ -6,6 +6,7 @@ import { TERMS_VERSION } from '../terms';
 import { type Theme, checkTheme, parseTheme } from '../themes';
 import { now, sql, transaction } from './db';
 import { closeStreams } from './hub';
+import { sendNotice } from './mail';
 import { clearAttempts, takeAttempt } from './rate-limit';
 
 const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, keylen: number, opts: object) => Promise<Buffer>;
@@ -56,7 +57,7 @@ const toUser = (r: UserRow): User => ({
 });
 
 /** The accounts that can be used: not switched off, not deleted. For a query where users is `u`. */
-const USABLE = 'u.is_bot = 0 AND u.disabled_at IS NULL AND u.deleted_at IS NULL';
+export const USABLE = 'u.is_bot = 0 AND u.disabled_at IS NULL AND u.deleted_at IS NULL';
 /**
  * Goes in front of a switched-off account's password hash. disabled_at is what counts, but an older
  * release doesn't know about that, and after a rollback it refuses a hash it can't read.
@@ -114,10 +115,15 @@ export async function createUser(
 // Dummy hash so failed lookups take as long as real ones.
 const DUMMY_HASH = 'scrypt$AAAAAAAAAAAAAAAAAAAAAA==$' + Buffer.alloc(64).toString('base64');
 
-/** Whoever this username and password belong to, or null. 'off' for the right password to a switched-off account. */
-async function authenticate(username: string, password: string): Promise<User | 'off' | null> {
-  const find = () =>
-    sql('SELECT * FROM users WHERE username = ? AND is_bot = 0 AND deleted_at IS NULL').get(username) as UserRow | undefined;
+/** Whose account an email address or a username is for. An address always has an @, and a username never can. */
+const findAccount = (name: string) =>
+  sql(`SELECT * FROM users WHERE ${name.includes('@') ? 'email_key' : 'username'} = ? AND is_bot = 0 AND deleted_at IS NULL`).get(
+    name.includes('@') ? name.toLowerCase() : name,
+  ) as UserRow | undefined;
+
+/** Whoever this email address (or username) and password belong to, or null. 'off' for the right password to a switched-off account. */
+async function authenticate(name: string, password: string): Promise<User | 'off' | null> {
+  const find = () => findAccount(name);
   const row = find();
   const stored = row?.password_hash;
   const ok = await verifyPassword(password, (stored?.startsWith(OFF_MARK) ? stored.slice(OFF_MARK.length) : stored) ?? DUMMY_HASH);
@@ -135,17 +141,23 @@ export const TOO_MANY_ATTEMPTS = 'Too many attempts. Please wait a few minutes a
  * can't lock someone out of their own account from elsewhere. The name also has a much higher limit of
  * its own, to slow down guessing spread over many addresses.
  */
-export async function signIn(username: string, password: string, ip: string): Promise<{ user: User } | { error: string }> {
-  // Only real-looking usernames get their own counters, so junk can't pile up in memory.
-  const name = USERNAME_RE.test(username) ? username.toLowerCase() : null;
+export async function signIn(typed: string, password: string, ip: string): Promise<{ user: User } | { error: string }> {
+  // One account has one count, whichever of its names is used. Only real-looking usernames get their own, and
+  // addresses are hashed, so neither junk nor somebody's address piles up in memory.
+  const isAddress = /^[!-~]{3,254}$/.test(typed) && typed.includes('@');
+  const name = USERNAME_RE.test(typed)
+    ? typed.toLowerCase()
+    : isAddress
+      ? (findAccount(typed)?.username.toLowerCase() ?? hashToken(typed.toLowerCase()))
+      : null;
   const here = `login:user:${name}:ip:${ip}`;
   const allowed = takeAttempt([
     ...(name ? [{ key: here, limit: 10 }, { key: `login:user:${name}`, limit: 50 }] : []),
     { key: `login:ip:${ip}`, limit: 40 },
   ]);
   if (!allowed) return { error: TOO_MANY_ATTEMPTS };
-  const user = name ? await authenticate(username, password) : null;
-  if (!user) return { error: 'That username and password don’t match.' };
+  const user = name ? await authenticate(typed, password) : null;
+  if (!user) return { error: 'That username (or email) and password don’t match.' };
   // Only someone with the right password is told, so nobody can find out by guessing names.
   if (user === 'off') return { error: SWITCHED_OFF };
   clearAttempts(here);
@@ -218,14 +230,55 @@ export async function changePassword(userId: number, current: string, next: stri
   if (!row?.password_hash || !(await verifyPassword(current, row.password_hash))) return 'Your current password is incorrect.';
   if (next.length < 8 || next.length > 200) return 'Passwords need at least 8 characters.';
   const hash = await hashPassword(next);
-  return transaction(() => {
+  const problem = transaction(() => {
     // Only if it's still the password that was checked: it may have been reset, or the account shut, meanwhile.
     const done = sql('UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?').run(hash, userId, row.password_hash);
     if (!done.changes) return 'Your password was just changed somewhere else. Please sign in again.';
-    // A reset link that's still out there would undo this change.
-    sql('DELETE FROM password_resets WHERE user_id = ?').run(userId);
+    cancelWaysIn(userId);
     return null;
   });
+  if (!problem) tellOwner(userId);
+  return problem;
+}
+
+/** Choose a new password without the old one, just after signing in with an emailed code: that's how a forgotten one is replaced. */
+export async function choosePassword(session: string | null, userId: number, next: string): Promise<string | null> {
+  if (next.length < 8 || next.length > 200) return 'Passwords need at least 8 characters.';
+  const late = 'It’s been over 10 minutes since you signed in with a code. Type your current password, or sign in with a new code.';
+  if (!codeFresh(session)) return late;
+  const hash = await hashPassword(next);
+  const problem = transaction(() => {
+    if (!codeFresh(session)) return late;
+    const done = sql(`UPDATE users AS u SET password_hash = ? WHERE u.id = ? AND ${USABLE} AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = ? AND s.user_id = u.id)`).run(hash, userId, session);
+    if (!done.changes) return 'You’ve been signed out. Please sign in again.';
+    cancelWaysIn(userId);
+    forgetCode(session);
+    return null;
+  });
+  if (!problem) tellOwner(userId);
+  return problem;
+}
+
+/** A reset link or a code that's still out there would undo a change to someone's account, so each change cancels them all. */
+export function cancelWaysIn(userId: number): void {
+  sql('DELETE FROM password_resets WHERE user_id = ?').run(userId);
+  sql('DELETE FROM email_codes WHERE user_id = ?').run(userId);
+}
+
+/** Their password has changed: tell them by email, if they've added one, in case it wasn't them. */
+const tellOwner = (userId: number) =>
+  sendNotice((sql('SELECT email FROM users WHERE id = ?').get(userId) as { email: string | null }).email, userId, 'password');
+
+/** How long after signing in with a code (or a reset link) somebody can set a password or an address without the old password. */
+const CODE_FRESH_MS = 10 * 60 * 1000;
+export function codeFresh(session: string | null): boolean {
+  const row = sql('SELECT code_at FROM sessions WHERE id = ?').get(session ?? '') as { code_at: number | null } | undefined;
+  const age = now() - (row?.code_at ?? 0);
+  return age >= 0 && age < CODE_FRESH_MS;
+}
+/** Once is enough. */
+export function forgetCode(session: string | null): void {
+  sql('UPDATE sessions SET code_at = NULL WHERE id = ?').run(session ?? '');
 }
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -233,19 +286,20 @@ const hashToken = (token: string) => createHash('sha256').update(token).digest('
 /**
  * Sign someone in. Every way in ends here, so this is where a switched-off or deleted account is
  * refused, whatever route forgot to ask. `proved`: they typed their password just now, which is only
- * kept for an admin. Nobody else has a use for it.
+ * kept for an admin. Nobody else has a use for it. `code`: they used an emailed code or a reset link instead.
  */
-export function createSession(userId: number, { proved = false } = {}): { token: string; expires: Date } {
+export function createSession(userId: number, { proved = false, code = false } = {}): { token: string; expires: Date } {
   const token = randomBytes(32).toString('base64url');
   const t = now();
   const expires = t + SESSION_DAYS * DAY;
   const made = sql(
-    `INSERT INTO sessions (id, user_id, expires_at, auth_at)
-       SELECT ?, u.id, ?, CASE WHEN u.is_admin = 1 THEN ? END FROM users u WHERE u.id = ? AND ${USABLE}`,
+    `INSERT INTO sessions (id, user_id, expires_at, auth_at, code_at)
+       SELECT ?, u.id, ?, CASE WHEN u.is_admin = 1 THEN ? END, ? FROM users u WHERE u.id = ? AND ${USABLE}`,
   ).run(
     hashToken(token),
     expires,
     proved ? t : null,
+    code ? t : null,
     userId,
   );
   if (!made.changes) throw new Error('That account can’t be signed in to.');
@@ -475,11 +529,14 @@ export async function redeemPasswordReset(token: string, password: string): Prom
     const user = findPasswordReset(token);
     if (!user) return 'This reset link has expired or was already used. Ask for a new one.';
     sql('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, user.id);
-    sql('DELETE FROM password_resets WHERE user_id = ?').run(user.id);
+    cancelWaysIn(user.id);
     sql('DELETE FROM sessions WHERE user_id = ?').run(user.id);
     return user;
   });
   // Any game tabs still open on the old sign-ins.
-  if (typeof result !== 'string') endSessions(result.id);
+  if (typeof result !== 'string') {
+    endSessions(result.id);
+    tellOwner(result.id);
+  }
   return result;
 }
