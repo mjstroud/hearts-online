@@ -1,8 +1,8 @@
 import type { APIContext } from 'astro';
 import { avatarSrc } from '../../../../../lib/avatars';
-import { AdminError, provenAdmin, setCatPhoto } from '../../../../../lib/server/admin';
+import { AdminError, setCatPhoto } from '../../../../../lib/server/admin';
 import { adminRoute } from '../../../../../lib/server/admin-api';
-import { type CatSummary, type User, findCat } from '../../../../../lib/server/auth';
+import { type CatSummary, type User, findCat, provenUntil } from '../../../../../lib/server/auth';
 import { readAvatarUpload } from '../../../../../lib/server/avatars';
 import { takeAttempt } from '../../../../../lib/server/rate-limit';
 
@@ -16,7 +16,10 @@ const CHANGE_LIMIT = 30;
 
 /** Before anything's read: their password lately, the rate limit, then the cat. setCatPhoto checks again. */
 function catFor({ locals, params }: APIContext, admin: User): CatSummary {
-  provenAdmin(locals.session);
+  // The photo editor shows this on a page drawn while changes were still unlocked, so it says where to go.
+  if (provenUntil(locals.session) === null) {
+    throw new AdminError('Your 10 minutes are up. Reload this page, enter your password at the top, then pick the photo again.', 403, true);
+  }
   // Removals count too: each change republishes every live table the cat sits at.
   if (!takeAttempt([{ key: `avatar:admin:${admin.id}`, limit: CHANGE_LIMIT }])) {
     throw new AdminError('That’s a lot of new photos. Please wait a few minutes and try again.', 429);

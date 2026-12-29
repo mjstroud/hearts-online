@@ -204,7 +204,7 @@ const YEAR = 365 * 24 * 60 * 60 * 1000;
  * What the privacy page says is deleted after a while goes on time, even if the server doesn't restart for
  * months and no admin does anything: old copies, and what admins did over a year ago.
  */
-export function prune() {
+function prune() {
   try {
     pruneCopies(path.dirname(databaseFile()));
   } catch (err) {

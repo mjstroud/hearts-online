@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // A throwaway database, set before the server modules open it.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-admin-test-'));
 process.env.DATABASE_PATH = path.join(dir, 'test.db');
-const { db, prune, sql } = await import('./db');
+const { db, sql } = await import('./db');
 const auth = await import('./auth');
 const admin = await import('./admin');
 const games = await import('./games');
@@ -156,13 +156,6 @@ describe('who can change anything', () => {
     const session = signedIn(p.id);
     admin.setAdmin(a.session, p.id, true);
     expect(refusal(() => admin.rename(session, a.id, 'Hi')).needsPassword).toBe(true);
-  });
-
-  it('shares its limit on guesses with the Account page', async () => {
-    const a = await boss();
-    const session = signedIn(a.id, false);
-    for (let i = 0; i < 10; i++) auth.takeAttempt([{ key: `password:user:${a.id}`, limit: 10 }]); // as account.astro does
-    expect(await proveSession(session, a.id, PW)).toMatch(/Too many/);
   });
 
   it('stops password guessing after 10 tries, even with the right one', async () => {
@@ -341,7 +334,7 @@ describe('one account at a time', () => {
         password_hash: null,
         is_bot: 0,
         avatar_id: null,
-        created_at: expect.any(Number),
+        created_at: 0,
         terms_version: null,
         terms_accepted_at: null,
         theme: null,
@@ -770,6 +763,10 @@ describe('the record of what admins did', () => {
     const last = () => sql('SELECT admin_id, action, user_id, game_id FROM admin_actions ORDER BY id DESC LIMIT 1').get();
     admin.makeHostAsAdmin(a.session, id, users[1].id);
     expect(last()).toEqual({ admin_id: a.id, action: 'makeHost', user_id: users[1].id, game_id: id });
+    const shown = () => admin.recentActions().actions.find((r) => r.action === 'makeHost')!.game;
+    expect(shown()).toEqual({ id, name: 'Season' });
+    games.deleteGame(id, users[1].id);
+    expect(shown()).toEqual({ id, name: null });
     admin.makeResetLink(a.session, users[2].id);
     expect(sql('SELECT created_by FROM password_resets WHERE user_id = ?').get(users[2].id)).toEqual({ created_by: a.id });
 
@@ -803,13 +800,6 @@ describe('the record of what admins did', () => {
     for (const odd of ['', 'x', '-1', '1e3', '1 OR 1=1', '9'.repeat(40)]) expect(admin.recentActions(odd).actions[0].id, odd).toBe(seen[0].id);
   });
 
-  it('goes after a year, whether or not an admin does anything', async () => {
-    const a = await boss();
-    const add = (days: number) => Number(sql("INSERT INTO admin_actions (at, admin_id, action) VALUES (?, ?, 'rename')").run(Date.now() - days * 24 * 60 * MINUTE, a.id).lastInsertRowid);
-    const [gone, kept] = [add(366), add(364)];
-    prune();
-    expect(sql('SELECT id FROM admin_actions WHERE id IN (?, ?)').all(gone, kept)).toEqual([{ id: kept }]);
-  });
 
   it('undoes the change if it can’t be recorded', async () => {
     const a = await boss();

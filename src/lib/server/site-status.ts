@@ -75,12 +75,20 @@ export async function makeBackup(session: string | null): Promise<Response> {
   try {
     const copy = path.join(dir, 'backup.db');
     copyDatabase(db, copy);
-    record(who, 'backup');
+    // A full disk can't save anything, and that's when a backup matters most. So the log has to do.
+    const noted = (write: () => void) => {
+      try {
+        write();
+      } catch (err) {
+        console.error(`Account ${who} downloaded a backup, and it couldn’t be written down`, err);
+      }
+    };
+    noted(() => record(who, 'backup'));
     // By way of the disk, so the whole database is never in memory at once.
     const zipped = `${copy}.gz`;
     await pipeline(fs.createReadStream(copy), createGzip(), fs.createWriteStream(zipped));
     const body = fs.readFileSync(zipped);
-    fs.writeFileSync(downloadMark(), new Date(t).toISOString());
+    noted(() => fs.writeFileSync(downloadMark(), new Date(t).toISOString()));
     return new Response(new Uint8Array(body), {
       headers: {
         'Content-Type': 'application/gzip',

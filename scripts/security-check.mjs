@@ -11,6 +11,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
+// "localhost" can be two addresses, and the server only answers on one. Node gives up on the first after a
+// quarter of a second, so on a busy machine it could try the wrong one and stop a deploy for nothing.
+net.setDefaultAutoSelectFamilyAttemptTimeout(10_000);
 const PW = 'long-enough-pw';
 const SITE = 'https://cards.example';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-security-'));
@@ -342,6 +345,8 @@ try {
     // One of the ten went on the empty password for a backup, just above.
     ok('25 guesses at once: ten in all are looked at, the rest refused', guesses.filter((g) => g.status === 403).length === 9 && guesses.filter((g) => g.status === 429).length === 16, guesses.map((g) => g.status));
     ok('after that the right password is refused too', (await ask('/api/admin/unlock', { as: phone, json: { password: PW } })).status === 429);
+    const change = await ask('/account', { as: phone, form: { intent: 'password', currentPassword: PW, newPassword: 'stolen-phone-pw', confirmPassword: 'stolen-phone-pw' } });
+    ok('and the Account page gives no more tries', change.status === 400 && change.text.includes('Too many attempts'), change.status);
     ok('and so is a backup, which shares the limit', (await ask('/api/admin/backup', { as: phone, json: { password: PW } })).status === 429);
     ok('none of it changed anything', world() === before);
   }
@@ -373,6 +378,8 @@ try {
       const from = async (site) => (await ask(p, { as: desk, headers: { 'sec-fetch-site': site } })).text.includes('role="status"');
       ok(`${p} says nothing when it came from elsewhere`, !(await from('cross-site')) && !(await from('same-site')) && !(await from('none')) && !(await from(undefined)));
       ok(`${p} works from here`, await from('same-origin'));
+      const referred = async (referer) => (await ask(p, { as: desk, headers: { referer } })).text.includes('role="status"');
+      ok(`${p} goes by the Referer when that’s all there is`, (await referred(`${base}/admin`)) && !(await referred('https://evil.example/admin')) && !(await referred(`http://evil.example/?${base}`)));
     }
     ok('an admin still can’t open somebody’s game', (await ask(`/games/${gameId}`, { as: desk })).status === 302);
     ok('or its cards, chat or stream', (await Promise.all(['state', 'chat', 'events', 'hands/1'].map((w) => ask(`/api/games/${gameId}/${w}`, { as: desk })))).every((r) => r.status === 404));
@@ -483,6 +490,9 @@ try {
     ok('a host’s name is text on another player’s page', hosted.text.includes('hosts it') && !planted(hosted.text).length, planted(hosted.text));
     ok('and then has no say in it', (await move(ann, annId)).status === 403 && (await ask(`/games/${gameId}/settings`, { as: ann })).status === 302);
     ok('an admin can move it back', (await ask(`/api/admin/games/${gameId}/host`, { as: desk, json: { userId: annId } })).status === 200 && game() === annId);
+    const record = await ask('/admin', { as: desk });
+    ok('the record says which game', record.text.replace(/\s+/g, ' ').includes('made a new host:') && JSON.parse((await ask('/api/admin/actions', { as: desk })).text).actions[0].game.id === gameId);
+    ok('and writes its name as text', record.text.includes('in “') && !planted(record.text).length, planted(record.text));
   }
 
   // --- The role itself ------------------------------------------------------------------------------------------------
@@ -546,7 +556,8 @@ try {
       const res = await ask('/signup', { form: { username: 'zed', displayName: 'Zed', password: PW, confirmPassword: PW, agreeTerms: 'on', paused: 'no' } });
       return !res.cookie && res.text.includes('paused') && !look("SELECT 1 FROM users WHERE username = 'zed'").length;
     })());
-    ok('and the page says so', (await ask('/signup')).text.includes('New accounts are paused'));
+    const shut = (await ask('/signup')).text;
+    ok('and the page says so, with no form to fill in', shut.includes('New accounts are paused') && !shut.includes('name="confirmPassword"'));
     // A reset link on an admin's own account lets them in, and nothing more until the new password is typed.
     const made = await ask(account(admin.username), { as, form: { action: 'resetLink' } });
     const fresh = await ask(`/reset/${made.text.match(/\/reset\/([\w-]+)"/)[1]}`, { form: { password: 'another-password', confirmPassword: 'another-password' } });

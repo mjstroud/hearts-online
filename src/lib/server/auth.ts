@@ -152,9 +152,12 @@ export async function signIn(username: string, password: string, ip: string): Pr
   return { user };
 }
 
+/** Ten guesses in 15 minutes at a signed-in person's password, wherever on the site it's asked for. */
+export const mayTryPassword = (userId: number): boolean => takeAttempt([{ key: `password:user:${userId}`, limit: 10 }]);
+
 /** Ask someone who's already signed in for their password again. Returns why not, or null if it's right. */
 export async function confirmPassword(userId: number, password: string): Promise<string | null> {
-  if (!takeAttempt([{ key: `password:user:${userId}`, limit: 10 }])) return TOO_MANY_ATTEMPTS;
+  if (!mayTryPassword(userId)) return TOO_MANY_ATTEMPTS;
   const row = sql('SELECT password_hash FROM users WHERE id = ?').get(userId) as { password_hash: string | null } | undefined;
   return row?.password_hash && (await verifyPassword(password, row.password_hash)) ? null : 'That password isn’t right.';
 }

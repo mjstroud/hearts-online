@@ -14,7 +14,7 @@ import {
   recentActions,
   setCatPhoto,
 } from '../lib/server/admin';
-import { type CatSummary, confirmPassword, findCat, isAdmin, listCats, proveSession, provenUntil, unproveSession } from '../lib/server/auth';
+import { type CatSummary, confirmPassword, findCat, isAdmin, listCats, proveSession, provenUntil, signupCodeRequired, unproveSession } from '../lib/server/auth';
 import { cameFromHere, readForm } from '../lib/server/http';
 import { makeBackup, siteStatus } from '../lib/server/site-status';
 
@@ -178,7 +178,7 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
             {
               status.signupsPaused
                 ? 'Nobody new can sign up. Everyone who has an account can still sign in and play.'
-                : 'Anyone can sign up, 30 a day at most. They still need a join code to sit at a table.'
+                : `Anyone ${signupCodeRequired() ? 'with the family invite code ' : ''}can sign up, 30 a day at most. They still need a join code to sit at a table.`
             }
           </p>
         </div>
@@ -323,6 +323,7 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
                     {named(r.admin)} {DID[r.action] ?? r.action}{' '}
                     {r.person &&
                       (r.person.username !== null && !r.person.isBot ? <a href={`/admin/accounts/${r.person.id}`}>{named(r.person)}</a> : named(r.person))}
+                    {r.game && (r.game.name === null ? 'in a game since deleted' : `in “${r.game.name}”`)}
                   </span>
                 </li>
               ))}

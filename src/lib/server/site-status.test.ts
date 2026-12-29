@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 // A throwaway database, set before the server modules open it.
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-test-'));
@@ -97,6 +97,20 @@ describe('downloading a backup', () => {
     expect(siteStatus().lastDownloadAt).toBeGreaterThan(Date.now() - 60_000);
     // It's the most an admin can take, so it's in the record with everything else.
     expect(sql("SELECT admin_id, user_id FROM admin_actions WHERE action = 'backup'").all()).toEqual([{ admin_id: boss.id, user_id: null }]);
+  });
+
+  it('still works when nothing can be saved, which is when it’s needed most', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    sql("CREATE TRIGGER disk_full BEFORE INSERT ON admin_actions BEGIN SELECT RAISE(ABORT, 'disk is full'); END").run();
+    try {
+      const res = await makeBackup(sessionOf(boss));
+      expect(res.status).toBe(200);
+      expect(gunzipSync(Buffer.from(await res.arrayBuffer())).subarray(0, 15).toString()).toBe('SQLite format 3');
+      expect(log).toHaveBeenCalledWith(expect.stringContaining(`Account ${boss.id} downloaded a backup`), expect.anything());
+    } finally {
+      sql('DROP TRIGGER disk_full').run();
+      log.mockRestore();
+    }
   });
 
   it('stops after too many wrong passwords', async () => {

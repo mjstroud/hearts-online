@@ -205,7 +205,7 @@ export function setAdmin(session: string | null, userId: number, on: boolean): v
  * Delete an account: everything about the person goes, and the empty row stays because games point at it.
  * It never writes to games, seats or hands, so everybody else's scores and stats are untouched, and a seat
  * they still have reads "Former player" until the host gives it to a cat. A game's own name stays too, even
- * one with their name in it. `confirm` is their username, typed.
+ * one with their name in it, and so does the date of the deletion. `confirm` is their username, typed.
  */
 export function deleteAccount(session: string | null, userId: number, confirm: string): void {
   act(session, 'delete', { userId }, () => {
@@ -215,7 +215,7 @@ export function deleteAccount(session: string | null, userId: number, confirm: s
     for (const table of ['sessions', 'password_resets', 'avatars', 'chat_messages']) sql(`DELETE FROM ${table} WHERE user_id = ?`).run(p.id);
     // The ':' keeps the new username out of reach of sign-up and sign-in. The old one is free again.
     sql(
-      `UPDATE users SET username = 'deleted:' || id, display_name = 'Former player', password_hash = NULL, avatar_id = NULL,
+      `UPDATE users SET username = 'deleted:' || id, display_name = 'Former player', password_hash = NULL, avatar_id = NULL, created_at = 0,
          theme = NULL, terms_version = NULL, terms_accepted_at = NULL, disabled_at = NULL, deleted_at = ? WHERE id = ?`,
     ).run(now(), p.id);
   });
@@ -383,6 +383,8 @@ export interface AdminActionRecord {
   action: AdminActionName;
   /** The account it was done to, if any. */
   person: RecordName | null;
+  /** The game it was done to, if any. Its name is null once it's been deleted. */
+  game: { id: string; name: string | null } | null;
 }
 
 /** How much of the record one page shows. */
@@ -397,8 +399,9 @@ export function recentActions(before: string | null = null): { actions: AdminAct
   const rows = sql(
     `SELECT a.id, a.at, a.action,
        w.id AS w_id, w.display_name AS w_name, w.username AS w_username, w.is_bot AS w_bot, w.deleted_at AS w_deleted,
-       u.id AS u_id, u.display_name AS u_name, u.username AS u_username, u.is_bot AS u_bot, u.deleted_at AS u_deleted
-     FROM admin_actions a JOIN users w ON w.id = a.admin_id LEFT JOIN users u ON u.id = a.user_id
+       u.id AS u_id, u.display_name AS u_name, u.username AS u_username, u.is_bot AS u_bot, u.deleted_at AS u_deleted,
+       a.game_id, g.name AS game_name
+     FROM admin_actions a JOIN users w ON w.id = a.admin_id LEFT JOIN users u ON u.id = a.user_id LEFT JOIN games g ON g.id = a.game_id
      WHERE a.id < ? ORDER BY a.id DESC LIMIT ?`,
   ).all(/^\d{1,15}$/.test(before ?? '') ? Number(before) : Number.MAX_SAFE_INTEGER, ACTIONS_SHOWN + 1) as Record<string, never>[];
   const who = (r: Record<string, never>, as: 'w' | 'u'): RecordName => ({
@@ -413,6 +416,7 @@ export function recentActions(before: string | null = null): { actions: AdminAct
     admin: who(r, 'w'),
     action: r.action as AdminActionName,
     person: r.u_id === null ? null : who(r, 'u'),
+    game: r.game_id === null ? null : { id: r.game_id, name: r.game_name },
   }));
   return { actions, older: rows.length > ACTIONS_SHOWN ? actions[ACTIONS_SHOWN - 1].id : null };
 }

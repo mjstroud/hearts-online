@@ -162,6 +162,15 @@ export function jsonTooSoon(message: string, retryAfterMs: number): Response {
 
 /**
  * Whether the browser says this page load came from this site: a link, a form, or the redirect after one.
- * False for an address typed in or opened from somewhere else, and for a browser too old to say.
+ * False for an address typed in or opened from somewhere else. Over plain http, and in older browsers, only
+ * the Referer says, and it's kept for this site's own pages (Referrer-Policy in the middleware).
  */
-export const cameFromHere = (request: Request): boolean => request.headers.get('sec-fetch-site') === 'same-origin';
+export function cameFromHere(request: Request): boolean {
+  const site = request.headers.get('sec-fetch-site');
+  if (site) return site === 'same-origin';
+  try {
+    return new URL(request.headers.get('referer') ?? '').host === requestHost(request);
+  } catch {
+    return false;
+  }
+}

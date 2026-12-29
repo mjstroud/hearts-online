@@ -263,7 +263,7 @@ const hosting = games.filter((g) => g.hostId === id);
                   <p class="muted small">
                     {account.disabled
                       ? 'They can’t sign in. Their seats, scores and photo are as they left them.'
-                      : `Signs them out everywhere at once, and they can’t sign in until you switch it back on. Their seats and scores stay${games.length ? ', so the tables above will wait for them until the host takes them out' : ''}.`}
+                      : `Signs them out everywhere at once, and they can’t sign in until you switch it back on. Their seats and scores stay${games.length ? '. The tables above will wait for them until the host takes them out, or a cat plays for them if there’s a move timer' : ''}.`}
                   </p>
                   <button class={account.disabled ? 'btn' : 'btn btn-danger'} type="submit">
                     {account.disabled ? 'Switch it back on' : 'Switch it off'}
@@ -278,8 +278,9 @@ const hosting = games.filter((g) => g.hostId === id);
                     they are, and finished hands show “Former player”. This can’t be undone.
                   </p>
                   <p class="muted small">
-                    A game keeps the name it was given. If one has their name in it, have the host rename it first; a finished game
-                    can’t be renamed.
+                    A game keeps the name it was given, which is often its host’s (“Ann’s Hearts”). If theirs should go too, have the
+                    host rename it first, in its settings. (For a finished game: Keep playing, rename it, end it again.) Afterwards
+                    nobody can rename a game they hosted, unless it’s still going and gets a new host.
                   </p>
                   {hosting.length > 0 && (
                     <p class="alert small">
