@@ -82,6 +82,15 @@ const style = themeStyle(theme) || undefined;
       try {
         if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) document.documentElement.dataset.app = '';
       } catch {}
+      // A second tap on the same button would send the form twice, and the browser only shows the second answer: "that
+      // code has run out", when the first tap had used it and signed them in. Not for ever, in case the first got lost.
+      let sent = null;
+      let sentAt = 0;
+      addEventListener('submit', (e) => {
+        if (e.defaultPrevented) return;
+        if (e.target === sent && Date.now() - sentAt < 3000) e.preventDefault();
+        else [sent, sentAt] = [e.target, Date.now()];
+      });
       addEventListener('load', () => {
         try {
           navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});

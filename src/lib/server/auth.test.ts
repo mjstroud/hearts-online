@@ -45,7 +45,7 @@ describe('rate limiter', () => {
 });
 
 describe('signing in', () => {
-  const wrong = { error: 'That username and password don’t match.' };
+  const wrong = { error: 'That username (or email) and password don’t match.' };
   const blocked = { error: expect.stringMatching(/Too many attempts/) };
 
   it('doesn’t let a stranger lock someone out from another address', async () => {

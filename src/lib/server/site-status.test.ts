@@ -120,3 +120,18 @@ describe('downloading a backup', () => {
     expect((await askBackup(boss, { password: 'boss-password' })).status).toBe(429);
   });
 });
+
+it('says how much email has gone, and nothing when there’s none to send', () => {
+  vi.stubEnv('DEV', false);
+  try {
+    expect(siteStatus().email).toBeNull();
+    Object.assign(process.env, { RESEND_API_KEY: 'x', EMAIL_FROM: 'x' });
+    const add = sql("INSERT INTO email_log (at, kind, error) VALUES (?, ?, ?)");
+    for (const [kind, error] of [['signin', null], ['add', null], ['notice', 'sending'], ['add', 'http_500'], ['add', 'unreachable']]) add.run(Date.now(), kind, error);
+    expect(siteStatus().email).toEqual({ sent: 3, limit: 90, failed: 2 });
+  } finally {
+    delete process.env.RESEND_API_KEY;
+    delete process.env.EMAIL_FROM;
+    vi.unstubAllEnvs();
+  }
+});

@@ -5,7 +5,7 @@
  * signed in is then asked once, on their next page load.
  */
 
-export const TERMS_VERSION = 1;
+export const TERMS_VERSION = 2;
 
 /** When either page last changed, shown at the top of both. Small changes only move this date. */
 export const TERMS_UPDATED = 'December 29, 2026';
