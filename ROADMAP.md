@@ -448,7 +448,7 @@ This is everything a stranger needs before they can sit down.
 
 - **Safety net (no migration): live 2026-12-28** as `release-2026-12-28.1` (main 980e658). Backups that can be put back, a **Right now** card on `/admin`, limits on what one account can pile up, and small security gaps closed. Astro and its adapters were updated first, alone. README → Backups and Security notes describe it.
   - **Checked:** 708 tests, the type check, the build and the budgets (game page JS 53.0 of 55 KB). End to end on a local production build. On the dev app, CI's snapshot, then a restore both ways: from a copy on its disk, and from a zipped file like the one `/admin` downloads. Two rounds of review, and everything they confirmed was fixed. **Not checked:** the signed-in pages on the dev and real sites, a real phone, and restoring from a Fly snapshot.
-- **Next: admin controls** (migration v11): the admin role, disabling, signing out and deleting accounts, changing a game's host, and a switch to pause sign-ups.
+- **Admin controls** (migration v11): the admin role in the database, a page per account (reset link, rename, sign out, switch off and on, delete), changing a game's host, a switch to pause new accounts, and a record of what admins did. README → Site admins describes it.
 
 - **M–L: sign in with email** (a migration). Email replaces usernames for signing in.
   - New accounts sign up with an email and verify it. Anyone can reset their own password by email.
