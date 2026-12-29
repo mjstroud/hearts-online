@@ -605,6 +605,18 @@ describe('deleting an account', () => {
     for (const mark of marks) expect(onDisk().includes(mark), `${mark} after`).toBe(false);
   });
 
+  it('isn’t the only thing wiped from the file: a chat message that’s deleted is too', async () => {
+    const { id, users } = await table();
+    sendChat(id, users[0].id, 'an unforgettable marmalade');
+    const inFile = () => {
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      return fs.readFileSync(process.env.DATABASE_PATH!, 'latin1').includes('an unforgettable marmalade');
+    };
+    expect(inFile()).toBe(true);
+    sql('DELETE FROM chat_messages WHERE user_id = ?').run(users[0].id);
+    expect(inFile()).toBe(false);
+  });
+
   it('writes the database file out afresh, because wiping a row can leave an old copy of it in a page that was split', async () => {
     const a = await boss();
     const p = await person();
