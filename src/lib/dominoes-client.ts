@@ -47,6 +47,14 @@ const paid = (view: GameView, seat: number, points: number) =>
     ? view.players.map((p) => (p.seat === seat || view.teams?.some((t) => t.includes(p.seat) && t.includes(seat)) ? { ...p, score: p.score + points } : p))
     : view.players;
 
+/** Everyone's total as a hand ended. The ends score as they're made, so a later look has to leave out the hand in play. */
+export function totalsAfter(view: GameView, hand: number): number[] {
+  const board = dominoBoard(view);
+  const now = board && board.handNumber > hand ? board.points : [];
+  const mates = (seat: number) => view.teams?.find((t) => t.includes(seat)) ?? [seat];
+  return view.players.map((p) => p.score - mates(p.seat).reduce((sum, seat) => sum + (now[seat] ?? 0), 0));
+}
+
 /** Your own tile, shown the moment it's tapped. A draw can't be guessed: only the server knows the tiles. */
 export function predictDominoes(view: GameView, input: unknown): GameView | null {
   const board = dominoBoard(view);

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { totalsAfter } from '../../lib/dominoes-client';
   import type { DominoRules, DominoSummary } from '../../lib/engine/dominoes/types';
   import type { GameView } from '../../lib/types';
   import { signed } from '../../lib/ui';
@@ -10,6 +11,7 @@
   const s = $derived(round as DominoSummary);
   const rules = $derived(view.rules as DominoRules);
   const me = $derived(view.me.seat);
+  const totals = $derived(totalsAfter(view, s.number));
   const best = $derived(Math.max(...s.scores));
   const who = (seat: number) => (seat === me ? 'You' : names[seat]);
   const bonusLine = $derived.by(() => {
@@ -54,7 +56,7 @@
             {:else}·{/if}
           </td>
           <td><strong>{signed(s.scores[p.seat])}</strong></td>
-          <td><strong>{p.score}</strong></td>
+          <td><strong>{totals[p.seat]}</strong></td>
         </tr>
       {/each}
     </tbody>

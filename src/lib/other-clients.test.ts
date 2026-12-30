@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dominoBoard, dominoLines, finishDominoes, predictDominoes } from './dominoes-client';
+import { dominoBoard, dominoLines, finishDominoes, predictDominoes, totalsAfter } from './dominoes-client';
 import type { Rng } from './engine/cards';
 import { dominoes } from './engine/dominoes/engine';
 import { DEFAULT_DOMINO_RULES, type DominoRules } from './engine/dominoes/types';
@@ -103,6 +103,19 @@ describe('a domino table in the browser', () => {
     }
     expect(plays).toBeGreaterThan(100);
     expect(hands).toBeGreaterThan(5);
+  });
+
+  it.each(DOMINO_TABLES)('keeps the last hand’s totals still while the next is played (%i players, %o)', (players, some) => {
+    let last: number[] | null = null;
+    let moved = 0;
+    playOut(D, players, { ...DEFAULT_DOMINO_RULES, ...some }, 3, 200, ({ after, ended }) => {
+      const [view] = after;
+      if (ended) last = view.players.map((p) => p.score);
+      if (!last) return;
+      expect(totalsAfter(view, view.round!.number)).toEqual(last);
+      if (view.players.some((p, i) => p.score !== last![i])) moved++;
+    });
+    expect(moved).toBeGreaterThan(3);
   });
 
   it('says what each move did, once', () => {
