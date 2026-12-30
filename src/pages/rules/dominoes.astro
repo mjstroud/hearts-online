@@ -34,8 +34,8 @@ const { limit } = KINDS.dominoes;
   <section id="play" class="panel panel-pad">
     <h2>Playing a tile</h2>
     <p>
-      Someone picked at random leads the first hand with any tile. After that, whoever won the last hand leads the next. On your
-      turn, play a tile that matches one of the open ends.
+      Someone picked at random leads the first hand with any tile. After that, whoever won the last hand leads the next (after a
+      tie, it’s picked at random again). On your turn, play a tile that matches one of the open ends.
     </p>
     <p>
       If nothing fits, you draw until something does, and then play it. With nothing left to draw, you pass. The table does the
@@ -95,15 +95,18 @@ const { limit } = KINDS.dominoes;
       <li><strong>Every double opens up</strong>, not just the first, or none of them do.</li>
       <li><strong>Pass</strong> instead of drawing when nothing fits.</li>
       <li><strong>Partners</strong> with four players: two pairs sitting opposite, sharing a score.</li>
-      <li>Five, six or seven tiles each.</li>
+      <li>Five, six or seven tiles each. Five players get five at most.</li>
+      <li><strong>No points for going out</strong>: it ends the hand, and the pips left over score nothing.</li>
+      <li>A different score to play to, or no limit at all.</li>
     </ul>
   </section>
 
   <section id="online" class="panel panel-pad">
     <h2>Playing online</h2>
     <p>
-      The table adds up the ends for you and shows what a tile would score before you play it. Tap a tile to pick it, then tap one of
-      the lit spots. If it only goes in one place, tap the tile again.
+      The table adds up the ends for you. On a phone, tap a tile to pick it and see what it would score, then tap it again to play it.
+      With a mouse, one click plays it, so rest the pointer on a tile first to see its score. A tile that fits in more than one place
+      lights up each spot, with what it would score there, and you choose one.
     </p>
     <p>Tiles you’ve just drawn have a green edge. The number beside each player is how many tiles they have left.</p>
   </section>

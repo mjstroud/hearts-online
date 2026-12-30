@@ -104,6 +104,7 @@ export function dominoLines(prev: DominoBoard | null, next: DominoBoard, nameOf:
     if (next.counts[act.seat] === 1) lines.push({ name, post: ` ${you ? 'have' : 'has'} one tile left` });
     return lines;
   }
-  if (act.type === 'draw') return [{ name, post: ` ${you ? 'draw' : 'draws'} ${act.count}` }];
+  // The line above your hand tells you about your own.
+  if (act.type === 'draw') return you ? [] : [{ name, post: ` draws ${act.count}` }];
   return [{ name, post: ' can’t go' }];
 }

@@ -25,7 +25,7 @@
   const isOwner = $derived(view.me.isOwner);
   const count = $derived(view.players.length);
   const canStart = $derived(count >= info.min && count <= info.max);
-  const rules = $derived(view.rules ? houseRules(kind, view.rules, view.settings, Math.min(Math.max(count, info.min === 2 ? 2 : info.min), info.max)) : []);
+  const rules = $derived(view.rules ? houseRules(kind, view.rules, view.settings, count) : []);
   /** The seat across from this one, once four are here and it's played in pairs. */
   const partner = (seat: number) => (view.teams && count === 4 ? view.players[(seat + 2) % 4] : null);
 

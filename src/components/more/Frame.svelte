@@ -6,6 +6,7 @@
 <script lang="ts">
   import { type Snippet, onMount, untrack } from 'svelte';
   import { finalHandChip } from '../../lib/diner';
+  import { KINDS } from '../../lib/kinds';
   import { scale } from '../../lib/motion';
   import { SIDEWAYS } from '../../lib/phones';
   import type { Line } from '../../lib/say.svelte';
@@ -303,6 +304,7 @@
         <a href={`/games/${view.id}/scoreboard`}>Scoreboard</a>
         {#if view.me.isOwner}<a href={`/games/${view.id}/settings`}>Settings</a>{/if}
         {#if view.round}<button onclick={ui.onShowResult}>Last hand</button>{/if}
+        {#if view.kind}<a href={KINDS[view.kind].rules}>How to play</a>{/if}
       </div>
     </section>
 

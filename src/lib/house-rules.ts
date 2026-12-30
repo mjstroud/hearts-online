@@ -6,7 +6,7 @@ import { moveTimerLabel } from './engine/rules';
 import { tilesEach } from './engine/dominoes/line';
 import type { DominoRules } from './engine/dominoes/types';
 import type { EuchreRules } from './engine/euchre/types';
-import type { OtherKind } from './kinds';
+import { KINDS, type OtherKind } from './kinds';
 
 /** The game types a host can pick for Dominoes, by what the open ends pay. */
 export const DOMINO_TYPES: Readonly<Record<DominoRules['scoring'], { name: string; pays: string }>> = {
@@ -26,17 +26,26 @@ const inPairs = (r: DominoRules, players: number): boolean => r.teams && players
 
 function dominoLines(r: DominoRules, players: number): string[] {
   const pairs = inPairs(r, players);
+  const each = tilesEach(r, players);
   return [
     `${DOMINO_TYPES[r.scoring].name}. ${DOMINO_TYPES[r.scoring].pays}`,
     SPINNER_WORDS[r.spinner],
-    `Double-six tiles, ${tilesEach(r, players)} each with ${players} players.`,
-    r.draw ? 'Can’t go? You draw until you can play.' : 'Can’t go? You pass.',
+    `Double-six tiles, ${each} each with ${players} players.`,
+    !r.draw
+      ? 'Can’t go? You pass.'
+      : each * players >= 28
+        ? 'Can’t go? You pass, as every tile is dealt.'
+        : 'Can’t go? You draw until you can play, or pass once there’s nothing left to draw.',
     !r.leftovers
       ? 'Going out ends the hand but scores nothing itself.'
       : pairs
         ? 'Go out and your pair scores the other pair’s pips, less any your partner still holds. If nobody can go, the pair with the fewest scores the difference.'
         : 'Go out and you score the pips left in everyone else’s hands. If nobody can go, the lowest hand scores the difference.',
-    ...(pairs ? ['Two pairs. Partners sit opposite and share a score.'] : []),
+    ...(pairs
+      ? ['Two pairs. Partners sit opposite and share a score.']
+      : r.teams
+        ? ['Partners if four of you play. With any other number, everyone plays for themselves.']
+        : []),
   ];
 }
 
@@ -50,7 +59,9 @@ function euchreLines(r: EuchreRules): string[] {
   ];
 }
 
-export function houseRules(kind: OtherKind, rules: DominoRules | EuchreRules, settings: { scoreLimit: number | null; moveTimer: number | null }, players: number): string[] {
+export function houseRules(kind: OtherKind, rules: DominoRules | EuchreRules, settings: { scoreLimit: number | null; moveTimer: number | null }, seated: number): string[] {
+  // Before enough have sat down, as it would be with the fewest who can play.
+  const players = Math.min(Math.max(seated, KINDS[kind].min), KINDS[kind].max);
   const own = kind === 'dominoes' ? dominoLines(rules as DominoRules, players) : euchreLines(rules as EuchreRules);
   const pairs = kind === 'euchre' || inPairs(rules as DominoRules, players);
   return [

@@ -5,7 +5,8 @@ import ScoreChart from '../../../components/charts/ScoreChart.svelte';
 import { SERIES_COLORS } from '../../../components/charts/chart';
 import Layout from '../../../layouts/Layout.astro';
 import { avatarSrc } from '../../../lib/avatars';
-import { isOtherKind } from '../../../lib/kinds';
+import { houseRules } from '../../../lib/house-rules';
+import { KINDS, isOtherKind } from '../../../lib/kinds';
 import { keptPlayingLabel, sheetRows } from '../../../lib/scoresheet';
 import { getPlayers, isMember, loadGame, savedGame, wasRemoved } from '../../../lib/server/games';
 import { roundSheet } from '../../../lib/server/rounds';
@@ -175,19 +176,36 @@ const last = hands.at(-1);
         </section>
       )
     }
+
+    {/* The waiting room has gone by now, and only the host has the settings. */}
+    <section class="panel panel-pad stack block">
+      <div class="spread">
+        <h2 class="panel-title">House rules</h2>
+        <a class="small" href={KINDS[game.kind].rules}>How to play</a>
+      </div>
+      <ul class="house">{houseRules(game.kind, game.rules as Parameters<typeof houseRules>[1], game.settings, people.length).map((line) => <li>{line}</li>)}</ul>
+    </section>
   </div>
 </Layout>
 
 <style>
   .top {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 20px;
     align-items: start;
   }
 
   .small {
     font-size: 13px;
+  }
+
+  .house {
+    padding-left: 18px;
+    display: grid;
+    gap: 6px;
+    font-size: 14px;
+    color: var(--muted);
   }
 
   .who {

@@ -36,11 +36,11 @@ export interface RoundSheet {
 
 const count = (records: readonly unknown[], test: (r: any) => boolean) => records.filter(test).length;
 
-function noteFor(kind: OtherKind, record: unknown, name: (seat: number) => string): string {
+function noteFor(kind: OtherKind, record: unknown, name: (seat: number) => string, pairs: boolean): string {
   if (kind === 'dominoes') {
     const r = record as DominoRecord;
     if (r.how === 'out') return `${name(r.winner!)} went out`;
-    return r.winner === null ? 'Blocked, a tie' : `Blocked, ${name(r.winner)} won it`;
+    return r.winner === null ? 'Blocked, a tie' : `Blocked, ${name(r.winner)}${pairs ? '’s pair' : ''} won it`;
   }
   const r = record as EuchreRecord;
   const words = { made: 'made it', march: 'took all five', alone: 'took all five alone', euchred: 'was euchred' }[r.result];
@@ -73,7 +73,7 @@ export function roundSheet(game: GameRecord): RoundSheet {
   const hands = records.map((r) => ({
     number: r.number,
     scores: sides.map((s) => r.scores[s.seats[0]]),
-    note: noteFor(kind, r, (seat) => occupant(r, seat)?.displayName ?? ''),
+    note: noteFor(kind, r, (seat) => occupant(r, seat)?.displayName ?? '', teams.some((t) => t.length > 1)),
   }));
 
   /** The hands this person really played in this seat: a cat's start fresh when they take over. */
@@ -89,7 +89,8 @@ export function roundSheet(game: GameRecord): RoundSheet {
               seat: p.seat,
               name: p.displayName,
               values: [
-                count(mine, (r) => r.winner === p.seat),
+                // Partners win a hand together.
+                count(mine, (r) => teams.some((t) => t.includes(p.seat) && t.includes(r.winner))),
                 mine.reduce((sum, r) => sum + r.played[p.seat], 0),
                 Math.max(0, ...plays.map((a) => (a.type === 'play' ? a.points : 0))),
               ],

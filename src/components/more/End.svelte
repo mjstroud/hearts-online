@@ -40,7 +40,7 @@
       <div class="crown" aria-hidden="true">♛</div>
       <p class="winner">
         {winners.map((w) => w.name).join(' & ')}
-        {oneWinner ? (winners.length > 1 ? 'win' : 'wins') : 'share the win'} with {winners[0].score} points
+        {oneWinner ? (winners.length > 1 ? 'win' : 'wins') : 'share the win'} with {winners[0].score} {winners[0].score === 1 ? 'point' : 'points'}
       </p>
     {:else}
       <p class="muted">This game ended before any hands were finished.</p>

@@ -10,18 +10,21 @@ export interface Line {
   post: string;
 }
 
-/** Each line stays up this long. */
-export const SAY_MS = 1700;
-const MAX_WAITING = 3;
+/** How long a line stays up, and how long when another is waiting: the cats move faster than people read. */
+const SAY_MS = 1700;
+const BRIEF_MS = 800;
+const MAX_WAITING = 2;
 
-/** Shows lines one after another. Call `stop` when the table goes. */
+/** Shows lines one after another. Call `hush` when the table goes. */
 export function createSayer() {
   let now = $state.raw<Line | null>(null);
   let waiting: Line[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let since = 0;
   const next = () => {
     now = waiting.shift() ?? null;
-    timer = now ? setTimeout(next, SAY_MS) : undefined;
+    since = Date.now();
+    timer = now ? setTimeout(next, waiting.length ? BRIEF_MS : SAY_MS) : undefined;
   };
   return {
     get now() {
@@ -31,7 +34,9 @@ export function createSayer() {
     say(...lines: Line[]) {
       if (!lines.length) return;
       waiting = [...waiting, ...lines].slice(-MAX_WAITING);
-      if (!timer) next();
+      if (!timer) return next();
+      clearTimeout(timer);
+      timer = setTimeout(next, Math.max(0, since + BRIEF_MS - Date.now()));
     },
     hush() {
       clearTimeout(timer);

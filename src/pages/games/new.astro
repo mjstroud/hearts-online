@@ -78,7 +78,7 @@ if (Astro.request.method === 'POST') {
           </label>
         )
       }
-      <MoveTimerField value={settings.moveTimer} />
+      <MoveTimerField value={settings.moveTimer} few={kind === 'dominoes' ? 'turns' : undefined} />
       {kind === 'hearts' ? <RuleSettings settings={settings} /> : <KindSettings kind={kind} rules={rules} settings={settings} />}
       <div class="row" style="justify-content: flex-end">
         <a class="btn btn-ghost" href="/games">Cancel</a>

@@ -29,7 +29,10 @@ const e = kind === 'euchre' ? (Astro.props.rules as EuchreRules) : null;
               <input type="radio" name="scoring" value={value} checked={d.scoring === value} />
               <span>
                 <strong>{t.name}</strong>
-                <small>{t.pays}</small>
+                <small>
+                  {t.pays}
+                  {value === 'none' && ' It’s slow going, so 100 is plenty to play to.'}
+                </small>
               </span>
             </label>
           ))}
@@ -62,6 +65,7 @@ const e = kind === 'euchre' ? (Astro.props.rules as EuchreRules) : null;
                 </option>
               ))}
             </select>
+            <small class="hint">Five players get 5 at most. Four with 7 have the whole set, so there’s nothing to draw.</small>
           </label>
         </div>
         <label class="toggle">

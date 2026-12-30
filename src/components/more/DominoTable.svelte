@@ -35,8 +35,9 @@
     const next = b;
     untrack(() => {
       if (next === prev) return;
-      if (prev.handNumber !== next.handNumber) sayer.hush();
-      else if (live) sayer.say(...dominoLines(prev, next, nameOf, me));
+      // What ended the hand is said at once, over anything still waiting.
+      if (prev.handNumber !== next.handNumber || ui.ended) sayer.hush();
+      if (prev.handNumber === next.handNumber && live) sayer.say(...dominoLines(prev, next, nameOf, me));
       prev = next;
     });
   });
@@ -161,14 +162,18 @@
 {#snippet hand()}
   <div class="hand tiles" style={`--per: ${perRow}; --all: ${Math.max(1, b.myHand.length)}`}>
     {#each b.myHand as tile (tile)}
-      {@const can = placesOf(tile).length > 0}
+      {@const to = placesOf(tile)}
+      {@const can = to.length > 0}
+      <!-- With more than one place to go, each spot on the table says what it's worth. -->
+      {@const points = to.length === 1 ? pays(tile, to[0]) : 0}
       <button
         class="mine"
         class:picked={picked === tile}
         class:dimmed={myTurn && !b.stuck && !can}
         class:fresh={b.drew.includes(tile)}
         aria-pressed={picked === tile}
-        aria-label={tileName(tile)}
+        aria-label={`${tileName(tile)}${points ? `, for ${points}` : ''}`}
+        title={points ? `Scores ${points}` : undefined}
         disabled={ui.busy || !can}
         onclick={() => tap(tile)}
         in:scale={{ start: 0.6, duration: live ? 200 : 0 }}

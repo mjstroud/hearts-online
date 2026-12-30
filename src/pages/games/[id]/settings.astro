@@ -131,7 +131,7 @@ const nextHosts = possibleHosts(game.id);
               </small>
             </label>
           )}
-          <MoveTimerField value={game.settings.moveTimer} />
+          <MoveTimerField value={game.settings.moveTimer} few={game.kind === 'dominoes' ? 'turns' : undefined} />
           {other ? (
             <KindSettings kind={other} rules={game.rules} settings={game.settings} locked={locked} />
           ) : (
