@@ -10,7 +10,7 @@ import { clientIp, isSecure, readForm, safeNext } from '../lib/server/http';
 import { MIN_AGE } from '../lib/terms';
 
 /**
- * Join with an email: the address, then its code, then a name, all on this page and all without scripts. Opened
+ * Join with an email: the address, then its code, then a name (and a password, if they like), all on this page and all without scripts. Opened
  * again, it comes back to the step they'd reached, because an iPhone may reload it after a trip to Mail.
  */
 let next = safeNext(Astro.url.searchParams.get('next'));
@@ -32,14 +32,17 @@ let values = { username: '', displayName: '', email: '' };
 let agreed = false;
 /** That code has run out: back to the address, whatever this browser is still holding. */
 let startOver = false;
+/** A password is never sent back in the page. Without a word, they'd think they still had the one they typed. */
+let retype = false;
 if (Astro.request.method === 'POST') {
   const form = await readForm(Astro.request);
   next = safeNext(form.next ?? next);
   values = { username: form.username ?? '', displayName: form.displayName ?? '', email: form.email ?? '' };
   // The browser insists on the box too, but the server is what counts.
   agreed = form.agreeTerms === 'on';
-  const come = (userId: number, notice: string) => {
-    const { token: session, expires } = createSession(userId, { code: !byName });
+  // `code`: they may set a password without the old one for 10 minutes. Not once they've just chosen one.
+  const come = (userId: number, notice: string, code: boolean) => {
+    const { token: session, expires } = createSession(userId, { code });
     setSessionCookie(Astro.cookies, session, expires, secure);
     Astro.cookies.delete(CODE_COOKIE, { path: '/' });
     return Astro.redirect(next === '/games' && notice ? `/games?notice=${notice}` : next, 303);
@@ -50,15 +53,17 @@ if (Astro.request.method === 'POST') {
       { ...values, password: form.password ?? '', confirmPassword: form.confirmPassword ?? '', signupCode: form.signupCode ?? '', agreedToTerms: agreed },
       ip,
     );
-    if ('user' in result) return come(result.user.id, '');
+    if ('user' in result) return come(result.user.id, '', false);
     error = result.error;
   } else if (form.intent === 'create') {
-    const result = finishJoining(token, values.displayName, agreed, ip);
-    if ('user' in result) return come(result.user.id, 'welcome');
+    const password = form.password ?? '';
+    const result = await finishJoining(token, values.displayName, agreed, ip, password);
+    if ('user' in result) return come(result.user.id, 'welcome', !password);
     error = result.error;
+    retype = !!password;
   } else if (form.intent === 'carryOn') {
     const result = joinAsHolder(token);
-    if ('user' in result) return come(result.user.id, 'code');
+    if ('user' in result) return come(result.user.id, 'code', true);
     error = result.error;
   } else if (form.intent === 'restart') {
     dropJoin(token);
@@ -112,13 +117,20 @@ const closed = step || byName ? '' : (joinProblem(ip) ?? '');
           <input type="hidden" name="next" value={next} />
           {error && (
             <p class="alert" role="alert">
-              {error}
+              {error} {retype && 'Please type your password again, if you want one.'}
             </p>
           )}
           <label class="field">
             <span>Your name</span>
             <input class="input" name="displayName" maxlength={DISPLAY_NAME_MAX_UNITS} required value={values.displayName} placeholder="Grandma Jo" autocomplete="nickname" autofocus />
             <small class="hint">What everyone sees at the table. Up to {DISPLAY_NAME_MAX} characters.</small>
+          </label>
+          {/* For a password manager: what it goes with. */}
+          <input type="text" name="username" value={step.email} autocomplete="username" hidden />
+          <label class="field">
+            <span>Password (optional)</span>
+            <input class="input" name="password" type="password" autocomplete="new-password" minlength="8" />
+            <small class="hint">At least 8 characters. Leave it empty and we’ll email you a code whenever you sign in.</small>
           </label>
           <label class="agree">
             <input type="checkbox" name="agreeTerms" required checked={agreed} />
@@ -194,7 +206,7 @@ const closed = step || byName ? '' : (joinProblem(ip) ?? '');
             <label class="field">
               <span>Your email</span>
               <input class="input" name="email" type="email" autocomplete="email" autocapitalize="none" maxlength="254" required value={values.email} autofocus />
-              <small class="hint">We’ll send six digits to type here. No password needed.</small>
+              <small class="hint">We’ll send six digits to type here. A password is optional.</small>
             </label>
             {needCode && (
               <label class="field">
