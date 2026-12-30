@@ -205,6 +205,11 @@
 
   function clickCard(card: Card) {
     if (busy) return;
+    if (onlyCard) {
+      // It's going down anyway; on your turn a tap just saves the wait.
+      if (myTurn && card === onlyCard) play(card);
+      return;
+    }
     if (needPass) {
       if (selected.includes(card)) selected = selected.filter((c) => c !== card);
       else if (selected.length < t.passCount) selected = [...selected, card];
@@ -569,21 +574,28 @@
   const lastAuto = $derived(
     t.phase === 'playing' && t.trickNumber === t.totalTricks && !!view.settings.autoPlayLast && !manualBots && me !== null && !onAutopilot,
   );
-  /** The message slot: a queued moment, else who took the trick on the felt (and "your lead" when it's yours to lead). */
-  const slot = $derived(queued ?? restingMessage(finished && settled ? shown : null, who(), myTurn && leading && !finalTrick && !lastAuto));
-
   // ----- Queuing a card to play the moment your turn arrives: once the lead suit is known (trick 1's
   // is always clubs), and never in the last trick, which plays itself. Only cards you could play
   // against that suit can be queued.
   const qSuit = $derived(t.phase === 'playing' && me !== null ? queueSuit(t.current, t.trickNumber === 1, me, t.turn) : null);
   const canQueue = $derived(qSuit !== null && !myTurn && !onAutopilot && !lastAuto && !finalTrick);
   const queueable = $derived(canQueue && qSuit ? followPlays(t.myHand, qSuit, t.trickNumber === 1, view.settings) : []);
+  /** The one card you could play: the server plays it for you, so it's marked as queued with no way to cancel. */
+  const onlyCard = $derived.by(() => {
+    if (!view.settings.autoPlayLast || manualBots || onAutopilot || lastAuto || finalTrick) return null;
+    const choices = myTurn ? t.legal : queueable;
+    return choices.length === 1 ? choices[0] : null;
+  });
   /** Your queued card, while it waits for your turn. */
-  const queuedCard = $derived(canQueue && view.premove && t.myHand.includes(view.premove) ? view.premove : null);
+  const queuedCard = $derived(onlyCard ?? (canQueue && view.premove && t.myHand.includes(view.premove) ? view.premove : null));
+  /** The message slot: a queued moment, else who took the trick on the felt (and "your lead" when it's yours to lead). */
+  const slot = $derived(queued ?? restingMessage(finished && settled ? shown : null, who(), myTurn && leading && !finalTrick && !lastAuto && !onlyCard));
+
   /** "{Name} is up. Tap a card…": the name is cut short rather than wrapping the hint. */
   const queueHint = $derived(canQueue && !queuedCard && !manualBots && t.turn !== null);
 
-  const fresh = (card: Card) => t.received.includes(card) && t.myHand.length === t.totalTricks;
+  // For all of trick 1, not just until you play: a forced card can go down before you've looked.
+  const fresh = (card: Card) => t.received.includes(card) && t.trickNumber === 1;
 
   const hint = $derived.by(() => {
     if (me === null) return 'You are watching this game.';
@@ -602,6 +614,7 @@
     }
     // A tap on your last card still plays it, but there's no need.
     if (lastAuto) return iPlayed ? 'Last trick · the cards play themselves' : 'Last trick · your card plays itself';
+    if (onlyCard) return `${cardLabel(onlyCard)} is your only play, so it plays itself`;
     if (myTurn) {
       if (leading) {
         if (t.trickNumber === 1) return `Lead the ${cardLabel(t.legal[0])} to open the hand.`;
@@ -878,7 +891,7 @@
     <div class="hand-zone">
       <!-- A hint and one slot in a fixed-height row: it never wraps, so the hand stays put between the select and confirm taps. -->
       <div class="action-bar">
-        <p class="hint" class:mine={(myTurn || needPass || onAutopilot) && !lastAuto} aria-live="polite">
+        <p class="hint" class:mine={(myTurn || needPass || onAutopilot) && !lastAuto && !onlyCard} aria-live="polite">
           {#if queueHint}<span class="hint-nm">{nameOf(t.turn)}</span> is up. Tap a card to play it when it’s your turn.{:else}{hint}{/if}
         </p>
         {#if onAutopilot}
@@ -895,7 +908,7 @@
           <button class="btn act" disabled={busy} onclick={() => queueCard(selected[0])}>
             Queue {cardLabel(selected[0])}{queuedCard ? ' instead' : ''}
           </button>
-        {:else if queuedCard}
+        {:else if queuedCard && !onlyCard}
           <button class="btn btn-ghost act" disabled={busy} onclick={cancelQueue}>Cancel</button>
         {:else if me !== null && timed(me) && secondsLeft !== null}
           <!-- While a button holds the slot, your plaque's clock tag still counts down. -->
@@ -916,7 +929,7 @@
               fresh={fresh(card)}
               jackScored={view.settings.jackOfDiamonds}
               onclick={needPass || myTurn || canQueue ? () => clickCard(card) : undefined}
-              disabled={busy || !(needPass || canPick || card === queuedCard)}
+              disabled={busy || !(needPass || (onlyCard ? myTurn && card === onlyCard : canPick || card === queuedCard))}
             />
           </div>
         {/each}

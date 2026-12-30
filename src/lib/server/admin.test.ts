@@ -459,6 +459,8 @@ describe('switching an account off', () => {
 describe('a game someone shut out was playing', () => {
   it.each(['disable', 'delete'])('never plays a card they’d queued before the %s', async (action) => {
     const { id, users } = await table();
+    // Random hands: a forced card is played for whoever's turn it is, queued or not.
+    games.performAction(id, users[0].id, { type: 'settings', settings: { autoPlayLast: false } });
     const a = await boss();
     const act = (seat: number, move: object) => games.performAction(id, users[seat].id, move as never);
     const hand = () => games.loadGame(id)!.state!.hand!;

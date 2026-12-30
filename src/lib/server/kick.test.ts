@@ -48,9 +48,9 @@ const state = (id: string) => loadGame(id)!.state!;
 const premoveMap = () => (globalThis as { __heartsPremoves?: Map<string, Map<number, unknown>> }).__heartsPremoves!;
 
 /** Four people and no cats, dealt and waiting on the first pass. `users` is in seat order. */
-function startTable() {
+function startTable(autoPlayLast = true) {
   const users = [addUser(), addUser(), addUser(), addUser()];
-  const id = createGame(users[0], 'Kick', normalizeSettings({}));
+  const id = createGame(users[0], 'Kick', normalizeSettings({ autoPlayLast }));
   for (const user of users.slice(1)) joinGame(id, user);
   performAction(id, users[0], { type: 'start' });
   return { id, users, host: users[0] };
@@ -102,7 +102,8 @@ describe('removing a player', () => {
   });
 
   it('mid-game, gives the seat to a cat for good, and the hands they finished stay theirs', async () => {
-    const { id, users, host } = startTable();
+    // Random hands, so no forced cards: one could go down for the seat about to be removed.
+    const { id, users, host } = startTable(false);
     playTo(id, 1);
     // Hand 2 under way, with a lead card down so a follower can queue.
     for (let i = 0; state(id).hand!.phase !== 'playing' || state(id).hand!.current!.plays.length === 0; i++) {
