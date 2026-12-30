@@ -393,7 +393,7 @@ export function createPlaytest(
 ): string {
   const { min, max } = KINDS[kind];
   const count = Number.isInteger(playerCount) && playerCount >= min && playerCount <= max ? playerCount : Math.min(4, max);
-  return transaction(() => {
+  const id = transaction(() => {
     const id = insertGame(ownerId, name, settings, 'playtest', kind, rules);
     availableCats([])
       .slice(0, count - 1)
@@ -403,6 +403,9 @@ export function createPlaytest(
     saveGame(game);
     return id;
   });
+  // Hearts starts with your own pass, which wakes the cats. Any other game can start with one of theirs.
+  if (kind !== 'hearts') scheduleBots(id);
+  return id;
 }
 
 export function findGameIdByCode(code: string): string | null {
@@ -578,12 +581,13 @@ function otherView(game: GameRecord, players: SeatedPlayer[], seat: number | nul
   const engine = engineFor(game.kind);
   if (!engine) return { kind: null };
   const play = game.status === 'lobby' ? null : game.play;
+  const board = play && game.status === 'active' ? engine.board(play, seat, game.rules) : null;
   const last = play?.lastHand ? (engine.summary(play.lastHand) as NonNullable<GameView['round']>) : null;
   return {
     kind: game.kind,
     rules: game.rules as GameView['rules'],
     teams: teamsOf(game, players),
-    board: play && game.status === 'active' ? (engine.board(play, seat, game.rules) as GameView['board']) : null,
+    board: (board && engine.pack ? engine.pack(board) : board) as GameView['board'],
     round: last && lastNames ? { ...last, names: lastNames } : last,
     // Everyone's hand only ever goes to the owner of a solo playtest table.
     tools: game.mode === 'playtest' && isOwner && play ? { ...game.dev, hands: engine.reveal(play), canUndo: canUndo(game.id) } : null,
@@ -1092,7 +1096,7 @@ const SHARED_SETTINGS: readonly (keyof GameSettings)[] = ['scoreLimit', 'moveTim
  * A settings change sent as JSON, checked strictly. normalizeSettings quietly turns anything odd
  * into the default, which would switch an option off (or the limit away) on a typo.
  */
-function validSettings(input: unknown, kind: GameKind | null): input is Partial<GameSettings> {
+export function validSettings(input: unknown, kind: GameKind | null): input is Partial<GameSettings> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return false;
   return Object.entries(input).every(([key, value]) => {
     // The rest are Hearts' own rules. Another game's are sent apart, as `rules`.
@@ -1204,6 +1208,15 @@ export function performAction(gameId: string, userId: number, action: GameAction
         break;
       }
       case 'move': {
+        // Down already, as with a late tap at a Hearts table (above).
+        if (game.play && engineFor(game.kind)?.isDown(game.play, me.seat, action.move)) {
+          if (game.status !== 'active' || !game.play.autopilot?.[me.seat]) {
+            changed = false;
+            return;
+          }
+          resume(game, me.seat);
+          break;
+        }
         const play = otherInProgress();
         const result = otherMove(game, me.seat, action.move, players);
         undoable();

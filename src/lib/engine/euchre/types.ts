@@ -7,7 +7,7 @@ export interface EuchreRules {
   stickDealer: boolean;
 }
 
-export const DEFAULT_EUCHRE_RULES: EuchreRules = { stickDealer: false };
+export const DEFAULT_EUCHRE_RULES: EuchreRules = { stickDealer: true };
 
 export type EuchreMove =
   /** First round: the turned-up card's suit is trump and the dealer picks it up (the dealer too). */

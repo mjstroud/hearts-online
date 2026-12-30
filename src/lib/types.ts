@@ -1,5 +1,6 @@
 import type { Card } from './engine/cards';
-import type { DominoBoard, DominoRules, DominoSummary } from './engine/dominoes/types';
+import type { DominoRules, DominoSummary } from './engine/dominoes/types';
+import type { DominoWire } from './engine/dominoes/wire';
 import type { EuchreBoard, EuchreRules, EuchreSummary } from './engine/euchre/types';
 import type { PresetId } from './engine/presets';
 import type { GameSettings } from './engine/rules';
@@ -89,7 +90,7 @@ export interface GameView {
   /** Seats that share a score, or null when it's everyone for themselves. */
   teams?: number[][] | null;
   /** What your seat may see of the hand in progress. */
-  board?: DominoBoard | EuchreBoard | null;
+  board?: DominoWire | EuchreBoard | null;
   /** The last finished hand. `names` is by seat, only when somebody who played it has since been removed. */
   round?: ((DominoSummary | EuchreSummary) & { names?: string[] }) | null;
   tools?: ToolsView | null;

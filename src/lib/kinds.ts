@@ -39,7 +39,7 @@ export const KINDS: Readonly<Record<GameKind, KindInfo>> = {
     rules: '/rules/dominoes',
     open: 'dev',
   },
-  euchre: { kind: 'euchre', name: 'Euchre', min: 4, max: 4, wins: 'high', limit: 10, limits: [5, 7, 10, 15, 21], rules: '/rules/euchre', open: 'dev' },
+  euchre: { kind: 'euchre', name: 'Euchre', min: 4, max: 4, wins: 'high', limit: 10, limits: [5, 7, 10, 11, 15], rules: '/rules/euchre', open: 'dev' },
 };
 
 export const OTHER_KINDS: readonly OtherKind[] = ['dominoes', 'euchre'];

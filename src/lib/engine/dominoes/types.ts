@@ -12,7 +12,7 @@ export interface DominoRules {
   spinner: 'first' | 'every' | 'none';
   /** Stuck: draw until you can play (true), or just pass. */
   draw: boolean;
-  /** Tiles each at the start, or `auto`: 7 for two players, 5 for more. */
+  /** Tiles each at the start, or `auto`: 7 for two players, 5 for more. Fewer if 28 tiles don't stretch to it. */
   tiles: 'auto' | 5 | 6 | 7;
   /** The hand's winner scores the pips left in everyone else's hands. */
   leftovers: boolean;
@@ -36,7 +36,7 @@ export const DEFAULT_DOMINO_RULES: DominoRules = {
  * Ways out of a tile: for an ordinary tile, 0 is its smaller half and 1 its larger. For a double, 0 and 1
  * are its two long sides, and 2 and 3 its two tips (only a spinner's tips can be played on).
  * `entry` is the way in on this tile, in the same numbering, so that way is used up. A double is always
- * entered by side 0.
+ * entered by side 0. The opening tile has no way in: -1.
  */
 export interface Placed {
   tile: Tile;
@@ -65,7 +65,8 @@ export type DominoMove =
 
 /** What somebody did, in words the whole table may know: a draw says how many, never which. */
 export type DominoAct =
-  | { type: 'play'; seat: number; tile: Tile; points: number; total: number }
+  /** `on` and `exit` say where it went, as in Placed. */
+  | { type: 'play'; seat: number; tile: Tile; on: number; exit: number; points: number; total: number }
   | { type: 'draw'; seat: number; count: number }
   | { type: 'pass'; seat: number };
 
@@ -143,6 +144,6 @@ export interface DominoSummary {
   left: Tile[][];
   /** Pips left in each hand. */
   pips: number[];
-  /** The hand's last tile and who played it, or null if somebody passed last. */
-  last: { seat: number; tile: Tile; points: number; total: number } | null;
+  /** The hand's last tile: who played it, and where. null if the hand ended on a draw. */
+  last: { seat: number; tile: Tile; on: number; exit: number; points: number; total: number } | null;
 }

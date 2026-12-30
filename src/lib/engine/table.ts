@@ -97,10 +97,14 @@ export interface Engine<
    * decide and making it gives nothing away. null most of the time.
    */
   forced(state: S, rules: Rules): M | null;
+  /** Whether this seat's card or tile is down already: a tap that landed just after it played itself, or a cat played it. */
+  isDown(state: S, seat: number, move: unknown): boolean;
   /** A cat's move, worked out from nothing but what its own seat may see. */
   botMove(board: B, rules: Rules, rng: Rng): M;
   /** What one seat may see (null: somebody without a seat). null between games. */
   board(state: S, seat: number | null, rules: Rules): B | null;
+  /** The same board as a browser is sent it, when it's worth packing smaller. */
+  pack?(board: B): unknown;
   /** Each seat's total as the table sees it now, points made in the hand in progress included. */
   totals(state: S): number[];
   /** The public result of a finished hand. */
