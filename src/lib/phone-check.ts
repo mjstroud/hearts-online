@@ -198,7 +198,9 @@ export function checkFrame(frame: HTMLIFrameElement, sideways: boolean, query: s
   const hand = doc.querySelector('.hand');
   if (!hand) missing('hand', '.hand');
   else if (!hand.children.length) note('Your hand is empty, so it wasn’t checked.');
-  else if (!hand.querySelector('.pc')) missing('cards in your hand', '.hand .pc');
+  else if (hand.classList.contains('tiles')) {
+    if (!hand.querySelector('.mine')) missing('tiles in your hand', '.hand .mine');
+  } else if (!hand.querySelector('.pc')) missing('cards in your hand', '.hand .pc');
   else if (!hand.querySelector('.pc .index > *')) missing('rank corners in your hand', '.hand .pc .index > *');
 
   // Solid pieces on each other.
@@ -213,7 +215,7 @@ export function checkFrame(frame: HTMLIFrameElement, sideways: boolean, query: s
   }
 
   // Solid pieces on your hand.
-  const handCards = [...doc.querySelectorAll('.hand .pc')].filter((c) => visible(c, win));
+  const handCards = [...doc.querySelectorAll('.hand .pc, .hand .mine')].filter((c) => visible(c, win));
   for (const p of pieces) {
     if (p.el.closest('.action-bar')) continue;
     const hit = handCards.find((c) => overlaps(p.rect, c.getBoundingClientRect()));
@@ -231,7 +233,8 @@ export function checkFrame(frame: HTMLIFrameElement, sideways: boolean, query: s
 
   // Rank corners: the middle of each rank (and in your hand, each suit) must show the card itself. Trick
   // cards overlap by design, so the suit under a rank may be partly covered; each card is its suit's colour.
-  const corners = (card: Element) => [...card.querySelectorAll('.index > *')];
+  // A domino has no corners: all of it has to show.
+  const corners = (card: Element) => (card.classList.contains('mine') ? [card] : [...card.querySelectorAll('.index > *')]);
   let handOff = 0;
   seeingOverlays(doc, () => {
     for (const card of trickCards) {

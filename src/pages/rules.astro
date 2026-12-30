@@ -1,6 +1,10 @@
 ---
 import PlayingCard from '../components/PlayingCard.svelte';
 import Layout from '../layouts/Layout.astro';
+import { KINDS } from '../lib/kinds';
+import { isOpen } from '../lib/server/new-game';
+
+const others = [KINDS.dominoes, KINDS.euchre].filter((k) => isOpen(k.kind));
 
 const sections = [
   { id: 'goal', title: 'The goal' },
@@ -24,6 +28,7 @@ const sections = [
         <p class="muted lede">
           Classic Hearts with a few family twists: a −10 Jack, a secret crib, and the rare, glorious Shooting the Sun.
         </p>
+        {others.length > 0 && <p class="muted small">Playing something else? {others.map((k, i) => <>{i > 0 && ' · '}<a href={k.rules}>{k.name}</a></>)}</p>}
       </div>
     </div>
 

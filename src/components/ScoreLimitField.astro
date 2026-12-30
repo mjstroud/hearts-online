@@ -1,0 +1,21 @@
+---
+import { type OtherKind, KINDS } from '../lib/kinds';
+
+/** What a game other than Hearts is played to. */
+interface Props {
+  kind: OtherKind;
+  value: number | null;
+}
+const { kind, value } = Astro.props;
+const { limit, limits } = KINDS[kind];
+---
+
+<label class="field">
+  <span>Play to</span>
+  <input class="input" name="scoreLimit" type="number" min="1" inputmode="numeric" placeholder="No limit" value={value ?? ''} list="limits" style="max-width: 220px" />
+  <datalist id="limits">{limits.map((n) => <option value={n} />)}</datalist>
+  <small class="hint">
+    Usually {limit}. The hand is always finished first, and then the highest score wins. Leave it blank for an open-ended game that
+    you end yourself.
+  </small>
+</label>

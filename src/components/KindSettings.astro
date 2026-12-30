@@ -1,0 +1,155 @@
+---
+import type { DominoRules } from '../lib/engine/dominoes/types';
+import type { EuchreRules } from '../lib/engine/euchre/types';
+import type { GameSettings } from '../lib/engine/rules';
+import { DOMINO_TYPES, SPINNER_WORDS } from '../lib/house-rules';
+import type { OtherKind } from '../lib/kinds';
+
+/** The settings form for every game but Hearts (RuleSettings.astro): its house rules, then how the table looks. */
+interface Props {
+  kind: OtherKind;
+  rules: unknown;
+  settings: GameSettings;
+  /** House rules are locked once the game has started. */
+  locked?: boolean;
+}
+const { kind, settings, locked = false } = Astro.props;
+const d = kind === 'dominoes' ? (Astro.props.rules as DominoRules) : null;
+const e = kind === 'euchre' ? (Astro.props.rules as EuchreRules) : null;
+---
+
+<fieldset class="stack rules" disabled={locked}>
+  <legend class="label">House rules {locked && <span class="faint">· locked once the game has started</span>}</legend>
+  {
+    d && (
+      <>
+        <div class="stack" style="--gap: 8px" role="radiogroup" aria-label="Type of game">
+          {Object.entries(DOMINO_TYPES).map(([value, t]) => (
+            <label class="toggle">
+              <input type="radio" name="scoring" value={value} checked={d.scoring === value} />
+              <span>
+                <strong>{t.name}</strong>
+                <small>
+                  {t.pays}
+                  {value === 'none' && ' It’s slow going, so 100 is plenty to play to.'}
+                </small>
+              </span>
+            </label>
+          ))}
+        </div>
+        <label class="field">
+          <span>Doubles</span>
+          <select class="input" name="spinner">
+            {Object.entries(SPINNER_WORDS).map(([value, words]) => (
+              <option value={value} selected={d.spinner === value}>
+                {words}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div class="pair">
+          <label class="field">
+            <span>When you can’t go</span>
+            <select class="input" name="draw">
+              <option value="on" selected={d.draw}>Draw until you can</option>
+              <option value="off" selected={!d.draw}>Pass</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Tiles each</span>
+            <select class="input" name="tiles">
+              <option value="auto" selected={d.tiles === 'auto'}>7 for two players, 5 for more</option>
+              {[5, 6, 7].map((n) => (
+                <option value={n} selected={d.tiles === n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+            <small class="hint">Five players get 5 at most. Four with 7 have the whole set, so there’s nothing to draw.</small>
+          </label>
+        </div>
+        <label class="toggle">
+          <input type="checkbox" name="leftovers" checked={d.leftovers} />
+          <span>
+            <strong>Points for going out</strong>
+            <small>Whoever wins the hand scores the pips left in everyone else’s hands. Always on for Straight Dominoes, which scores nothing else.</small>
+          </span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" name="teams" checked={d.teams} />
+          <span>
+            <strong>Partners</strong>
+            <small>With four players, two pairs sitting opposite and sharing a score. Leftover pips count for the pair. Any other number plays solo.</small>
+          </span>
+        </label>
+      </>
+    )
+  }
+  {
+    e && (
+      <label class="toggle">
+        <input type="checkbox" name="stickDealer" checked={e.stickDealer} />
+        <span>
+          <strong>Stick the dealer</strong>
+          <small>If everyone passes twice, the dealer has to name trump. Off, the hand is thrown in and the next dealer deals.</small>
+        </span>
+      </label>
+    )
+  }
+  {/* Inside, so locked rules aren't sent at all. */}
+  <input type="hidden" name="kindRules" value={kind} />
+</fieldset>
+
+{/* Outside the locked fieldset, with its own marker, because it can change mid-game (as in RuleSettings.astro). */}
+<label class="toggle">
+  <input type="checkbox" name="restaurant" checked={settings.restaurant} />
+  <span>
+    <strong>Restaurant mode</strong>
+    <small>Everyone at this table sees the diner’s colours. You can change this during the game.</small>
+  </span>
+</label>
+<input type="hidden" name="lookForm" value="1" />
+
+<style>
+  fieldset {
+    border: 0;
+    padding: 0;
+    margin: 0;
+    min-width: 0;
+    --gap: 14px;
+  }
+
+  legend {
+    padding: 0;
+    margin-bottom: 10px;
+  }
+
+  fieldset:disabled .toggle {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  /* One of several, so a dot rather than a switch. */
+  .toggle input[type='radio'] {
+    width: 22px;
+  }
+
+  .toggle input[type='radio']::after {
+    transform: scale(0);
+  }
+
+  .toggle input[type='radio']:checked::after {
+    transform: scale(0.55);
+  }
+
+  .pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+    gap: 14px;
+  }
+
+  select {
+    max-width: 100%;
+    text-overflow: ellipsis;
+  }
+</style>

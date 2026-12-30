@@ -5,6 +5,8 @@ import { getGameView, wasRemoved } from '../../../lib/server/games';
 
 const view = getGameView(Astro.params.id!, Astro.locals.user!.id);
 if (!view) return Astro.redirect(wasRemoved(Astro.params.id!, Astro.locals.user!.id) ? '/games?notice=removed' : '/games?notice=missing');
+// Every other game has a page of its own, so Hearts' loads none of it. The address stays this one.
+if (view.kind !== undefined) return Astro.rewrite(`/games/${view.id}/${view.kind ?? 'dominoes'}`);
 Astro.response.headers.set('Cache-Control', 'no-store');
 ---
 

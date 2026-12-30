@@ -18,6 +18,9 @@ if (!game || !isMember(game.id, user.id)) {
   return Astro.redirect(game && wasRemoved(game.id, user.id) ? '/games?notice=removed' : '/games?notice=missing');
 }
 
+// Another game's has a page of its own. The address stays this one.
+if (game.kind !== 'hearts') return Astro.rewrite(`/games/${game.id}/rounds`);
+
 const { series, hands, seated, removed } = gameStats(game.id);
 // A seat that changed hands mid-game says who had it before (someone removed before a hand finished never played one).
 const earlier = (seat: number) => removed.filter((r) => r.seat === seat && r.throughHand > 0);

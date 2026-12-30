@@ -1,0 +1,14 @@
+---
+import Euchre from '../../../components/more/Euchre.svelte';
+import Layout from '../../../layouts/Layout.astro';
+import { getGameView } from '../../../lib/server/games';
+
+// The table itself, shown at /games/[id] (index.astro checks who's asking and what they're told).
+const view = getGameView(Astro.params.id!, Astro.locals.user!.id);
+if (!view || (view.kind !== 'euchre')) return Astro.redirect(`/games/${Astro.params.id}`);
+Astro.response.headers.set('Cache-Control', 'no-store');
+---
+
+<Layout title={view.name} full>
+  <Euchre client:load initial={view} />
+</Layout>

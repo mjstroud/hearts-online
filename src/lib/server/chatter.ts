@@ -44,6 +44,8 @@ const MOMENT_MS: Range = [700, 1500];
 const HIT_MS: Range = [THROW_LANDS_MS + 200, THROW_LANDS_MS + 900];
 /** Added after the hand-end sequence, so every screen has shown the result first. */
 const HAND_END_MARGIN_MS = 1000;
+/** The same wait at any other game, whose hand ends with a short pause and then the result. */
+const OTHER_HAND_END_MS = 3500;
 
 /**
  * Tests switch the chatter off (vitest.setup.ts), or on with dice they script, through this. Nothing
@@ -78,6 +80,8 @@ export interface Choosing {
   cats?: (username: string) => CatPersonality;
   /** A cat still under its 15s cooldown here, so it's passed over rather than taking the game's one slot to say nothing. */
   cooling?: (userId: number) => boolean;
+  /** Seats playing together. Partners share a moment, so a cat stays quiet about its partner's. */
+  teams?: readonly number[][] | null;
 }
 type Lookup = NonNullable<Choosing['cats']>;
 type Cooling = NonNullable<Choosing['cooling']>;
@@ -86,7 +90,7 @@ type Cooling = NonNullable<Choosing['cooling']>;
 const chance = (rng: Rng, oneIn: number) => oneIn <= 1 || rng(oneIn) === 0;
 const pick = <T>(rng: Rng, list: readonly T[]): T => list[list.length > 1 ? rng(list.length) : 0];
 const between = (rng: Rng, [min, max]: Range) => min + rng(max - min + 1);
-const momentOf = (e: TableEvent): Moment => (e.kind === 'sun' || e.kind === 'moon' ? 'shot' : e.kind);
+const momentOf = (e: TableEvent): Moment => (e.kind === 'sun' || e.kind === 'moon' ? 'shot' : e.kind === 'bold' ? 'hearts' : e.kind);
 
 /** One of the list, likelier the bigger its whole-number weight. With only one, there's nothing to roll. */
 function weighted<T extends { weight: number }>(rng: Rng, list: readonly T[]): T {
@@ -113,12 +117,14 @@ export function reactionTo(
   event: TableEvent,
   players: readonly Seat[],
   rng: Rng,
-  { cats = personalityOf, cooling = () => false }: Choosing = {},
+  { cats = personalityOf, cooling = () => false, teams = null }: Choosing = {},
 ): Reaction | null {
   const moment = momentOf(event);
   const subject = players.find((p) => p.seat === event.seat);
-  const first = subject?.isBot ? ownReaction(subject, moment, rng, cats, cooling) : onlookerReaction(moment, players, rng, cats, cooling);
-  return first ?? (subject ? feelingReaction(subject, moment, players, rng, cats, cooling) : null);
+  const pair = teams?.find((t) => t.includes(event.seat)) ?? [];
+  const others = pair.length ? players.filter((p) => p.seat === event.seat || !pair.includes(p.seat)) : players;
+  const first = subject?.isBot ? ownReaction(subject, moment, rng, cats, cooling) : onlookerReaction(moment, others, rng, cats, cooling);
+  return first ?? (subject ? feelingReaction(subject, moment, others, rng, cats, cooling) : null);
 }
 
 /** A cat's own moment: it may say something about it, unless it's cooling down. */
@@ -186,6 +192,7 @@ function watching(gameId: string, players: readonly Seat[]): boolean {
  */
 function handEndDelay(gameId: string): number | null {
   const game = loadGame(gameId);
+  if (game?.status === 'active' && game.play) return OTHER_HAND_END_MS;
   const record = game?.status === 'active' ? game.state?.lastHand : null;
   if (!record) return null;
   const s = summarizeHand(record);
@@ -228,7 +235,7 @@ function say(gameId: string, r: Reaction) {
  * The face-up moments a saved change made (tableEvents): maybe one cat reacts, a moment later. Called
  * after publish() by both places that play cards. Never throws.
  */
-export function catsReact(gameId: string, events: readonly TableEvent[]): void {
+export function catsReact(gameId: string, events: readonly TableEvent[], teams: readonly number[][] | null = null): void {
   try {
     const { off, rng = secureRng, cats = personalityOf } = g.__heartsChatter ?? {};
     // This runs after every move, so the quick ways out come first.
@@ -236,7 +243,7 @@ export function catsReact(gameId: string, events: readonly TableEvent[]): void {
     const event = biggest(events)!;
     const players = getPlayers(gameId);
     if (!watching(gameId, players)) return;
-    const reaction = reactionTo(event, players, rng, { cats, cooling: (cat) => tauntCoolingDown(gameId, cat) });
+    const reaction = reactionTo(event, players, rng, { cats, teams, cooling: (cat) => tauntCoolingDown(gameId, cat) });
     if (!reaction) return;
     const delay = event.handEnd ? handEndDelay(gameId) : between(rng, MOMENT_MS);
     if (delay !== null) later(gameId, reaction, delay);

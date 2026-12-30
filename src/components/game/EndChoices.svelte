@@ -10,12 +10,14 @@
     view: GameView;
     act: (a: GameAction) => Promise<boolean>;
     busy: boolean;
+    /** The usual length of a game that isn't Hearts: Keep playing suggests the next multiple of it, 20 after a Euchre game to 10. */
+    step?: number | null;
   }
-  let { view, act, busy }: Props = $props();
+  let { view, act, busy, step }: Props = $props();
 
   const MAX_LIMIT = 1_000_000;
   const hostName = $derived(view.players.find((p) => p.userId === view.ownerId)?.name ?? 'The host');
-  // Hearts ends on the highest total, so a new limit has to be above it (the server checks the same).
+  // Every game ends on the highest total, so a new limit has to be above it (the server checks the same).
   const top = $derived(Math.max(...view.players.map((p) => p.score)));
   const min = $derived(Math.max(1, top + 1));
 
@@ -25,7 +27,7 @@
   const current = view.settings.scoreLimit;
   let mode = $state<'limit' | 'none'>(current === null ? 'none' : 'limit');
   // svelte-ignore state_referenced_locally
-  let target = $state<number | null>(current === null || top >= current ? Math.ceil((top + 26) / 50) * 50 : current);
+  let target = $state<number | null>(current === null || top >= current ? (step ? Math.ceil((top + 1) / step) * step : Math.ceil((top + 26) / 50) * 50) : current);
   const valid = $derived(mode === 'none' || (Number.isInteger(target) && target! >= min && target! <= MAX_LIMIT));
 
   function keepPlaying() {

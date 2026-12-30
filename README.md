@@ -79,6 +79,9 @@ Built with [Astro](https://astro.build) (server-rendered), [Svelte](https://svel
   - fun superlatives
 - **Computer players.** The host can fill empty seats with simple bots.
 - **How to play** page covering the house rules.
+- **More games, on the way.** A More games tab lists Dominoes and Euchre as under construction, with how each will be played (`/rules/dominoes`, `/rules/euchre`). Where the dev tools are on (the dev site and `npm run dev`) both can be started from it, against each other or the cats, at the same kind of table: chat, taunts, themes, the move timer, invite codes and the scoreboard all carry over. The real site answers no to starting one until the game's `open` in `src/lib/kinds.ts` says `'live'`.
+  - **Dominoes:** 2 to 5 players and a double-six set. The open ends score when they add up to a multiple of three or five, and a multiple of fifteen counts double. The host can choose All Fives, All Threes or no scoring until the hand ends, which doubles can be played on from all four sides, drawing or passing, how many tiles each, and pairs for four.
+  - **Euchre:** four players in two pairs and 24 cards, to 10, with going alone. The host can have the dealer stuck with naming trump or the hand thrown in.
 
 ## Running locally
 
@@ -292,8 +295,9 @@ Deploy from this repo with the Dockerfile. Attach a volume mounted at `/data` an
 ```text
 src/
   lib/engine/      Pure, tested rules engine: dealing, passing, legal plays, scoring, bots, per-player views
+  lib/engine/dominoes/, lib/engine/euchre/   The other games' rules, behind the Engine interface in lib/engine/table.ts
   lib/server/      SQLite storage, auth/sessions, game actions, live-update hub, stats
-  components/      PlayingCard, the live game table (Svelte), charts, shared Astro pieces
+  components/      PlayingCard, the live game table (Svelte, in game/; the other games' in more/), charts, shared Astro pieces
   pages/           Routes: landing, auth, games, scoreboard, stats, rules, JSON/SSE API
   middleware.ts    Sessions, route protection, same-origin checks, security headers
 ```

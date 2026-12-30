@@ -188,6 +188,21 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX email_log_at ON email_log(at);
   `,
+  // v13: games other than Hearts (src/lib/kinds.ts). `kind` is which game; `rules` its house rules and `play` its
+  // saved game, as JSON. A game that isn't Hearts leaves `state` empty and its finished hands go in `rounds`, never
+  // in `hands`: an older release then finds nothing it could deal as Hearts or count in anyone's Hearts stats.
+  `
+  ALTER TABLE games ADD COLUMN kind TEXT NOT NULL DEFAULT 'hearts';
+  ALTER TABLE games ADD COLUMN rules TEXT;
+  ALTER TABLE games ADD COLUMN play TEXT;
+  CREATE TABLE rounds (
+    game_id      TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    number       INTEGER NOT NULL,
+    record       TEXT NOT NULL,
+    completed_at INTEGER NOT NULL,
+    PRIMARY KEY (game_id, number)
+  );
+  `,
 ];
 
 export const databaseFile = () => process.env.DATABASE_PATH || path.resolve('data', 'hearts.db');

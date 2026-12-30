@@ -13,7 +13,9 @@ import { tableTricks } from './scoring';
 
 export type TableEvent =
   | { kind: 'trick' | 'queen' | 'jack' | 'sun' | 'moon'; seat: number; handEnd: boolean }
-  | { kind: 'hearts'; seat: number; card: Card; handEnd: boolean };
+  | { kind: 'hearts'; seat: number; card: Card; handEnd: boolean }
+  /** Something daring in another game (going alone, blocking a hand of dominoes): the cats answer it as they do hearts being broken. */
+  | { kind: 'bold'; seat: number; handEnd: boolean };
 
 /**
  * Counts from before a change, never references: the hand's objects are changed in place, so

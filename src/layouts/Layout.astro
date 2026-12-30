@@ -32,11 +32,12 @@ const signUpHref = ['/signup', ...onward].join('?');
 const devSite = isDevSite();
 const pageTitle = `${devSite ? 'Dev · ' : ''}${title ? `${title} · ${SITE_NAME}` : SITE_NAME}`;
 const pageUrl = previewUrl(Astro.request, Astro.url);
-const nav = user
+const nav: { href: string; label: string; short?: string }[] = user
   ? [
       { href: '/games', label: 'Games' },
       { href: '/stats', label: 'Stats' },
-      { href: '/rules', label: 'How to play' },
+      { href: '/rules', label: 'How to play', short: 'Rules' },
+      { href: '/more-games', label: 'More games', short: 'More' },
     ]
   : [{ href: '/rules', label: 'How to play' }];
 const active = (href: string) => path === href || path.startsWith(href + '/');
@@ -120,7 +121,20 @@ const style = themeStyle(theme) || undefined;
           {devSite && <span class="dev-badge" title="This is the dev site. Games here are for testing.">Dev</span>}
         </a>
         <nav class="nav" aria-label="Main">
-          {nav.map((item) => <a href={item.href} class:list={{ active: active(item.href) }}>{item.label}</a>)}
+          {
+            nav.map((item) => (
+              <a href={item.href} class:list={{ active: active(item.href) }}>
+                {item.short ? (
+                  <>
+                    <span class="long">{item.label}</span>
+                    <span class="short">{item.short}</span>
+                  </>
+                ) : (
+                  item.label
+                )}
+              </a>
+            ))
+          }
         </nav>
         <div class="header-actions">
           {
@@ -265,6 +279,11 @@ const style = themeStyle(theme) || undefined;
       background 0.15s;
   }
 
+  /* Shorter words for upright phones, where four whole ones push the account button off a 360px screen. */
+  .nav .short {
+    display: none;
+  }
+
   .nav a:hover {
     color: var(--text);
     background: rgb(var(--hi) / 0.04);
@@ -381,6 +400,21 @@ const style = themeStyle(theme) || undefined;
       padding: 7px;
       font-size: 13.5px;
       white-space: nowrap;
+    }
+  }
+
+  @media (max-width: 480px) {
+    .nav .long {
+      display: none;
+    }
+
+    .nav .short {
+      display: inline;
+    }
+
+    /* On the dev site the badge is the way home, as there isn't room for the heart as well. */
+    .brand-mark:has(~ .dev-badge) {
+      display: none;
     }
   }
 </style>
