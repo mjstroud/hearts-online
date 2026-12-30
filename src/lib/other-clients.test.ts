@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { dominoBoard, dominoLines, finishDominoes, predictDominoes, totalsAfter } from './dominoes-client';
 import type { Rng } from './engine/cards';
 import { dominoes } from './engine/dominoes/engine';
-import { DEFAULT_DOMINO_RULES, type DominoRules } from './engine/dominoes/types';
+import { DEFAULT_DOMINO_RULES, type DominoRules, type DominoSummary } from './engine/dominoes/types';
 import { packBoard, unpackBoard } from './engine/dominoes/wire';
 import { euchre } from './engine/euchre/engine';
 import { DEFAULT_EUCHRE_RULES, type EuchreRules } from './engine/euchre/types';
@@ -23,12 +23,13 @@ function seeded(seed: number): Rng {
 }
 
 /** One seat's view, with the fields the browser's half reads (as otherView and buildView in games.ts make them). */
-function viewOf(engine: Engine, state: any, seat: number, rules: unknown): GameView {
+function viewOf(engine: Engine, state: any, seat: number, rules: unknown, scoreLimit: number): GameView {
   const board = state.over ? null : engine.board(state, seat, rules);
   const toAct = engine.seatsToAct(state);
   return {
     kind: engine.kind,
     rules,
+    settings: { scoreLimit },
     board: board && engine.kind === 'dominoes' ? packBoard(board as any) : board,
     teams: engine.teams(rules, state.numPlayers),
     players: engine.totals(state).map((score, s) => ({ seat: s, score, name: `P${s}` })),
@@ -47,7 +48,7 @@ function playOut(engine: Engine, players: number, rules: unknown, seed: number, 
   for (let i = 0; !state.over; i++) {
     if (i > 5000) throw new Error('never ended');
     const seat = engine.seatsToAct(state)[0];
-    const views = () => Array.from({ length: players }, (_, s) => viewOf(engine, state, s, rules));
+    const views = () => Array.from({ length: players }, (_, s) => viewOf(engine, state, s, rules, limit));
     const before = views();
     const move = engine.botMove(engine.board(state, seat, rules)!, rules, rng);
     const { completed } = engine.move(state, seat, move, ctx);
@@ -67,9 +68,9 @@ const E = euchre as unknown as Engine;
 
 const DOMINO_TABLES: [number, Partial<DominoRules>][] = [
   [2, {}],
-  [3, { spinner: 'every' }],
-  [4, { teams: true, draw: false, tiles: 7 }],
-  [4, { spinner: 'none', scoring: 'fives' }],
+  [3, { spinner: 'every', draw: true }],
+  [4, { teams: true, tiles: 7 }],
+  [4, { spinner: 'none', scoring: 'fives', draw: true }],
   [5, { spinner: 'every', scoring: 'threes', leftovers: false }],
 ];
 
@@ -78,6 +79,7 @@ describe('a domino table in the browser', () => {
     const rules = { ...DEFAULT_DOMINO_RULES, ...some };
     let plays = 0;
     let hands = 0;
+    const ends = new Set<string>();
     for (let seed = 1; seed <= 6; seed++) {
       playOut(D, players, rules, seed, 150, ({ seat, move, before, after, ended }) => {
         const guess = predictDominoes(before[seat], move);
@@ -89,6 +91,10 @@ describe('a domino table in the browser', () => {
           expect([guess!.toAct, guess!.yourTurn]).toEqual([after[seat].toAct, after[seat].yourTurn]);
           return;
         }
+        // Nobody's waited for, whether the hand is done or the limit was reached in the middle of it.
+        const how = (after[seat].round as unknown as DominoSummary).how;
+        ends.add(how);
+        if (how !== 'blocked') expect(guess!.toAct).toEqual([]);
         // Everyone sees the hand end on the same line, whoever played the last tile.
         hands++;
         const round = after[seat].round!;
@@ -103,12 +109,13 @@ describe('a domino table in the browser', () => {
     }
     expect(plays).toBeGreaterThan(100);
     expect(hands).toBeGreaterThan(5);
+    expect(ends).toContain('limit');
   });
 
   it.each(DOMINO_TABLES)('keeps the last hand’s totals still while the next is played (%i players, %o)', (players, some) => {
     let last: number[] | null = null;
     let moved = 0;
-    playOut(D, players, { ...DEFAULT_DOMINO_RULES, ...some }, 3, 200, ({ after, ended }) => {
+    playOut(D, players, { ...DEFAULT_DOMINO_RULES, ...some }, 3, 500, ({ after, ended }) => {
       const [view] = after;
       if (ended) last = view.players.map((p) => p.score);
       if (!last) return;
@@ -121,7 +128,7 @@ describe('a domino table in the browser', () => {
   it('says what each move did, once', () => {
     const names = (s: number) => (s === 0 ? 'You' : `P${s}`);
     const said = new Set<string>();
-    playOut(D, 3, DEFAULT_DOMINO_RULES, 4, 250, ({ before, after }) => {
+    playOut(D, 3, DEFAULT_DOMINO_RULES, 4, 1000, ({ before, after }) => {
       const [was, now] = [dominoBoard(before[0])!, dominoBoard(after[0])];
       if (!now) return;
       for (const l of dominoLines(was, now, names, 0)) said.add(`${l.name}${l.post}`.replace(/\d+/g, '#'));

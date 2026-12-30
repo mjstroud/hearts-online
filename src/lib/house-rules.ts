@@ -32,15 +32,15 @@ function dominoLines(r: DominoRules, players: number): string[] {
     SPINNER_WORDS[r.spinner],
     `Double-six tiles, ${each} each with ${players} players.`,
     !r.draw
-      ? 'Can’t go? You pass.'
+      ? `Can’t go? You pass.${each * players < 28 ? ' The tiles nobody was dealt stay face down.' : ''}`
       : each * players >= 28
         ? 'Can’t go? You pass, as every tile is dealt.'
         : 'Can’t go? You draw until you can play, or pass once there’s nothing left to draw.',
     !r.leftovers
       ? 'Going out ends the hand but scores nothing itself.'
       : pairs
-        ? 'Go out and your pair scores the other pair’s pips, less any your partner still holds. If nobody can go, the pair with the fewest scores the difference.'
-        : 'Go out and you score the pips left in everyone else’s hands. If nobody can go, the lowest hand scores the difference.',
+        ? 'Go out and your pair scores all the pips the other pair has left. If nobody can go, the pair with the fewest pips scores the other pair’s.'
+        : 'Go out and you score all the pips left in everyone else’s hands. If nobody can go, whoever has the fewest pips scores everyone else’s.',
     ...(pairs
       ? ['Two pairs. Partners sit opposite and share a score.']
       : r.teams
@@ -64,9 +64,11 @@ export function houseRules(kind: OtherKind, rules: DominoRules | EuchreRules, se
   const players = Math.min(Math.max(seated, KINDS[kind].min), KINDS[kind].max);
   const own = kind === 'dominoes' ? dominoLines(rules as DominoRules, players) : euchreLines(rules as EuchreRules);
   const pairs = kind === 'euchre' || inPairs(rules as DominoRules, players);
+  // The open ends score as the tiles go down, so a game can be won in the middle of a hand.
+  const atOnce = kind === 'dominoes' && (rules as DominoRules).scoring !== 'none';
   return [
     ...own,
-    settings.scoreLimit ? `First ${pairs ? 'pair' : 'player'} to ${settings.scoreLimit} wins, once the hand is finished.` : 'No score limit. The host ends the game after a finished hand.',
+    settings.scoreLimit ? `First ${pairs ? 'pair' : 'player'} to ${settings.scoreLimit} wins${atOnce ? ', and the game ends the moment they get there' : ''}.` : 'No score limit. The host ends the game after a finished hand.',
     settings.moveTimer ? `${moveTimerLabel(settings.moveTimer)} per move. Run out of time and a cat sits in for you until you’re back.` : 'No move timer. The table waits for everyone.',
   ];
 }

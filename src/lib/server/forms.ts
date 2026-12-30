@@ -29,7 +29,7 @@ export function rulesFromForm(kind: GameKind, form: Record<string, string>): Rec
     return {
       scoring: form.scoring,
       spinner: form.spinner,
-      draw: form.draw !== 'off',
+      draw: form.draw === 'on',
       tiles: form.tiles === 'auto' ? 'auto' : Number(form.tiles),
       leftovers: form.leftovers === 'on',
       teams: form.teams === 'on',

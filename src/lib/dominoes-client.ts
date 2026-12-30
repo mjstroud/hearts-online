@@ -64,14 +64,17 @@ export function predictDominoes(view: GameView, input: unknown): GameView | null
   const place = board.legal.find((l) => l.tile === move.tile)?.places.find((p) => samePlace(p, move));
   if (!place) return null;
   const next = laid(board, seat, move.tile, place, rulesOf(view));
-  const out = !next.myHand.length;
-  const turn = out ? seat : (seat + 1) % view.players.length;
+  const players = paid(view, seat, next.points[seat] - board.points[seat]);
+  const limit = view.settings.scoreLimit;
+  // Your last tile ends the hand, and reaching the limit ends the game, so nobody is waited for until the
+  // server says what's next.
+  const done = !next.myHand.length || (limit !== null && players.some((p) => p.score >= limit));
+  const turn = done ? seat : (seat + 1) % view.players.length;
   return {
     ...view,
-    players: paid(view, seat, next.recent.at(-1)!.type === 'play' ? next.points[seat] - board.points[seat] : 0),
+    players,
     board: packBoard({ ...next, turn }),
-    // Your last tile ends the hand, so nobody is waited for until the server says what's next.
-    toAct: out ? [] : [turn],
+    toAct: done ? [] : [turn],
     yourTurn: false,
     moveClock: null,
   };

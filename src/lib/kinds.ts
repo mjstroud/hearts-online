@@ -20,8 +20,8 @@ export interface KindInfo {
   /** Its rules page. */
   rules: string;
   /**
-   * `live` everywhere; `dev` only where dev tools are on (the dev site and npm run dev), while the real
-   * site still says "under construction".
+   * `live` can be started everywhere; `dev` only where dev tools are on (the dev site and npm run dev),
+   * while the real site says "under construction".
    */
   open: 'live' | 'dev';
 }
@@ -37,9 +37,9 @@ export const KINDS: Readonly<Record<GameKind, KindInfo>> = {
     limit: 250,
     limits: [100, 150, 200, 250, 500],
     rules: '/rules/dominoes',
-    open: 'dev',
+    open: 'live',
   },
-  euchre: { kind: 'euchre', name: 'Euchre', min: 4, max: 4, wins: 'high', limit: 10, limits: [5, 7, 10, 11, 15], rules: '/rules/euchre', open: 'dev' },
+  euchre: { kind: 'euchre', name: 'Euchre', min: 4, max: 4, wins: 'high', limit: 10, limits: [5, 7, 10, 11, 15], rules: '/rules/euchre', open: 'live' },
 };
 
 export const OTHER_KINDS: readonly OtherKind[] = ['dominoes', 'euchre'];

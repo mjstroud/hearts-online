@@ -134,15 +134,16 @@ function drawTiles(hand: DominoHand, seat: number, rules: DominoRules): void {
   hand.acts.push({ type: 'draw', seat, count });
 }
 
-function makeRecord(hand: DominoHand, how: DominoRecord['how'], out: number | null, rules: DominoRules): DominoRecord {
+/** `ender` is who went out or reached the limit. A blocked hand's winner is worked out here. */
+function makeRecord(hand: DominoHand, how: DominoRecord['how'], ender: number | null, rules: DominoRules): DominoRecord {
   const numPlayers = hand.hands.length;
   const sides = pairsIn(rules, numPlayers) ?? hand.hands.map((_, seat) => [seat]);
   const pips = hand.hands.map(pipsIn);
   const add = (seats: number[], values: number[]) => seats.reduce((sum, s) => sum + values[s], 0);
   const held = sides.map((seats) => add(seats, pips));
 
-  let winner = out;
-  if (winner === null) {
+  let winner = ender;
+  if (how === 'blocked') {
     const lowest = sides.filter((_, i) => held[i] === Math.min(...held));
     if (lowest.length === 1) {
       // Partners level with each other: whoever's turn would have come first.
@@ -151,8 +152,9 @@ function makeRecord(hand: DominoHand, how: DominoRecord['how'], out: number | nu
     }
   }
   const won = sides.findIndex((seats) => winner !== null && seats.includes(winner));
-  // Everyone else's pips, less the winner's own side's. A partner's heavy hand can't make going out cost points.
-  const bonus = won >= 0 && rules.leftovers ? Math.max(0, held.reduce((a, b) => a + b, 0) - 2 * held[won]) : 0;
+  // Everyone else's pips, all of them: nothing comes off for what the winner still holds. Reaching the limit
+  // ends the game where it is, so then nobody's count.
+  const bonus = won >= 0 && rules.leftovers && how !== 'limit' ? add([...held.keys()].filter((i) => i !== won), held) : 0;
   const scores = hand.points.map((_, seat) => {
     const side = sides.findIndex((seats) => seats.includes(seat));
     return add(sides[side], hand.points) + (side === won ? bonus : 0);
@@ -233,13 +235,18 @@ export const dominoes: Engine<DominoState, DominoMove, DominoBoard, DominoRecord
       }
     }
 
-    const out = hand.hands[seat].length === 0;
-    if (!out && !isBlocked(hand, rules)) return { completed: null, gameOver: false, events };
+    const totals = dominoes.totals(state);
+    const top = Math.max(...totals);
+    // The limit first, so a blocked hand's leftover pips can't overtake whoever got to the limit.
+    const how = !hand.hands[seat].length ? 'out' : scoreLimit !== null && top >= scoreLimit ? 'limit' : isBlocked(hand, rules) ? 'blocked' : null;
+    if (!how) return { completed: null, gameOver: false, events };
 
-    const record = makeRecord(hand, out ? 'out' : 'blocked', out ? seat : null, rules);
-    if (out) events.push({ kind: 'sun', seat, handEnd: true });
+    // Almost always whoever just played. A limit the host has lowered can be behind somebody else already.
+    const ahead = totals[seat] === top ? seat : totals.indexOf(top);
+    const record = makeRecord(hand, how, how === 'out' ? seat : how === 'limit' ? ahead : null, rules);
+    if (how !== 'blocked') events.push({ kind: 'sun', seat: record.winner!, handEnd: true });
     else if (move.type === 'play') events.push({ kind: 'bold', seat, handEnd: true });
-    const loser = mostLeft(record, rules);
+    const loser = how === 'limit' ? null : mostLeft(record, rules);
     if (loser !== null) events.push({ kind: 'queen', seat: loser, handEnd: true });
 
     const gameOver = scoreRound(state, record, scoreLimit);

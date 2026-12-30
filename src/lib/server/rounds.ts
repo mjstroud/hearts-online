@@ -40,6 +40,7 @@ function noteFor(kind: OtherKind, record: unknown, name: (seat: number) => strin
   if (kind === 'dominoes') {
     const r = record as DominoRecord;
     if (r.how === 'out') return `${name(r.winner!)} went out`;
+    if (r.how === 'limit') return `${name(r.winner!)} reached the limit`;
     return r.winner === null ? 'Blocked, a tie' : `Blocked, ${name(r.winner)}${pairs ? '’s pair' : ''} won it`;
   }
   const r = record as EuchreRecord;

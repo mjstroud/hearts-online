@@ -51,8 +51,8 @@ const e = kind === 'euchre' ? (Astro.props.rules as EuchreRules) : null;
           <label class="field">
             <span>When you can’t go</span>
             <select class="input" name="draw">
-              <option value="on" selected={d.draw}>Draw until you can</option>
               <option value="off" selected={!d.draw}>Pass</option>
+              <option value="on" selected={d.draw}>Draw until you can</option>
             </select>
           </label>
           <label class="field">
@@ -65,21 +65,21 @@ const e = kind === 'euchre' ? (Astro.props.rules as EuchreRules) : null;
                 </option>
               ))}
             </select>
-            <small class="hint">Five players get 5 at most. Four with 7 have the whole set, so there’s nothing to draw.</small>
+            <small class="hint">Five players get 5 at most. Four with 7 have the whole set.</small>
           </label>
         </div>
         <label class="toggle">
           <input type="checkbox" name="leftovers" checked={d.leftovers} />
           <span>
             <strong>Points for going out</strong>
-            <small>Whoever wins the hand scores the pips left in everyone else’s hands. Always on for Straight Dominoes, which scores nothing else.</small>
+            <small>Whoever goes out scores all the pips left in everyone else’s hands. If nobody can go, whoever has the fewest does. Always on for Straight Dominoes, which scores nothing else.</small>
           </span>
         </label>
         <label class="toggle">
           <input type="checkbox" name="teams" checked={d.teams} />
           <span>
             <strong>Partners</strong>
-            <small>With four players, two pairs sitting opposite and sharing a score. Leftover pips count for the pair. Any other number plays solo.</small>
+            <small>With four players, two pairs sitting opposite and sharing a score. Only the other pair’s leftover pips count. Any other number plays solo.</small>
           </span>
         </label>
       </>

@@ -10,7 +10,7 @@ export interface DominoRules {
   scoring: DominoScoring;
   /** Which doubles can be built on in all four directions. */
   spinner: 'first' | 'every' | 'none';
-  /** Stuck: draw until you can play (true), or just pass. */
+  /** Stuck: just pass, as the family plays, or draw until you can play (true). */
   draw: boolean;
   /** Tiles each at the start, or `auto`: 7 for two players, 5 for more. Fewer if 28 tiles don't stretch to it. */
   tiles: 'auto' | 5 | 6 | 7;
@@ -23,7 +23,7 @@ export interface DominoRules {
 export const DEFAULT_DOMINO_RULES: DominoRules = {
   scoring: 'both',
   spinner: 'first',
-  draw: true,
+  draw: false,
   tiles: 'auto',
   leftovers: true,
   teams: false,
@@ -88,9 +88,9 @@ export interface DominoHand {
 
 export interface DominoRecord extends RoundRecord {
   leader: number;
-  /** Somebody played their last tile, or nobody could go on. */
-  how: 'out' | 'blocked';
-  /** Who won the hand (went out, or had the fewest pips left). null: a tie for fewest. With partners, the seat, not the pair. */
+  /** Somebody played their last tile, nobody could go on, or somebody reached the score limit, which ends the game there. */
+  how: 'out' | 'blocked' | 'limit';
+  /** Who went out, had the fewest pips left, or reached the limit. null: a tie. With partners, the seat, not the pair. */
   winner: number | null;
   /** Points made from the open ends, by the seat that made them (never shared between partners). */
   played: number[];
@@ -137,7 +137,7 @@ export interface DominoBoard {
 export interface DominoSummary {
   number: number;
   scores: number[];
-  how: 'out' | 'blocked';
+  how: 'out' | 'blocked' | 'limit';
   winner: number | null;
   played: number[];
   bonus: number;
