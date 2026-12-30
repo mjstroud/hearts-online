@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { dominoBoard, dominoLines, wouldScore } from '../../lib/dominoes-client';
-  import { layoutLine } from '../../lib/domino-layout';
+  import { layoutLine, spread } from '../../lib/domino-layout';
   import type { DominoRules, Place, Tile as TileId } from '../../lib/engine/dominoes/types';
   import { fly, scale } from '../../lib/motion';
   import { createSayer, createWatcher } from '../../lib/say.svelte';
@@ -68,6 +68,16 @@
   const placesOf = (tile: TileId): Place[] => (myTurn ? (b.legal.find((l) => l.tile === tile)?.places ?? []) : []);
   const places = $derived(picked ? placesOf(picked) : []);
   const pays = (tile: TileId, p: Place) => wouldScore(b, tile, p, rules);
+  /** The places to tap for the picked tile, each with what it would score. */
+  const goals = $derived.by(() => {
+    if (!picked || !layout || places.length < 2) return [];
+    const spots = places.flatMap((place) => {
+      const spot = layout.open.find((o) => o.on === place.on && o.exit === place.exit);
+      const points = pays(picked!, place);
+      return spot ? [{ x: spot.x, y: spot.y, place, points, wide: points ? 30 + 9 * String(points).length : 32 }] : [];
+    });
+    return spread(spots, width, height);
+  });
   const finePointer = typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
   function play(tile: TileId, { on, exit }: Place) {
@@ -113,24 +123,18 @@
           <div class="in" in:fly={{ y: from, duration: live ? 260 : 0 }}><Tile tile={p.tile} /></div>
         </div>
       {/each}
-      {#if picked && places.length > 1}
-        {#each places as p (`${p.on}.${p.exit}`)}
-          {@const spot = layout.open.find((o) => o.on === p.on && o.exit === p.exit)}
-          {#if spot}
-            {@const points = pays(picked, p)}
-            <!-- Only points get a number: a bare pip count would look like a score. -->
-            <button
-              class="goal num"
-              style={at(spot)}
-              aria-label={`On the ${tileName(b.line[p.on].tile)}${points ? `, for ${points}` : ''}`}
-              disabled={ui.busy}
-              onclick={() => play(picked!, p)}
-            >
-              <span in:scale={{ start: 0.7, duration: 140 }}>{points ? `+${points}` : ''}</span>
-            </button>
-          {/if}
-        {/each}
-      {/if}
+      {#each goals as g (`${g.place.on}.${g.place.exit}`)}
+        <!-- Only points get a number: a bare pip count would look like a score. -->
+        <button
+          class="goal num"
+          style={at(g)}
+          aria-label={`On the ${tileName(b.line[g.place.on].tile)}${g.points ? `, for ${g.points}` : ''}`}
+          disabled={ui.busy}
+          onclick={() => play(picked!, g.place)}
+        >
+          <span in:scale={{ start: 0.7, duration: 140 }}>{g.points ? `+${g.points}` : ''}</span>
+        </button>
+      {/each}
     {/if}
     {#if !b.line.length}
       <div class="lead"><strong>{nameOf(b.leader)} {b.leader === me ? 'lead' : 'leads'}</strong><span>Any tile opens the hand</span></div>
