@@ -1,18 +1,23 @@
 ---
 import AuthCard from '../components/AuthCard.astro';
 import Layout from '../layouts/Layout.astro';
-import { createSession, setSessionCookie, signIn } from '../lib/server/auth';
-import { CODE_COOKIE, waitingCode } from '../lib/server/email';
+import { createSession, setSessionCookie, signIn, usernameSignup } from '../lib/server/auth';
+import { CODE_COOKIE, joinStep, waitingCode } from '../lib/server/email';
 import { clientIp, isSecure, readForm, safeNext } from '../lib/server/http';
 import { emailOn } from '../lib/server/mail';
 
 const next = safeNext(Astro.url.searchParams.get('next'));
 if (Astro.locals.user) return Astro.redirect(next);
 const byCode = emailOn();
+const withNext = (path: string) => `${path}${next === '/games' ? '' : `?next=${encodeURIComponent(next)}`}`;
 // Waiting for a code: the app may have been reloaded on the way back from their email, so carry on where they were.
-if (byCode && Astro.request.method === 'GET' && !Astro.url.searchParams.has('password') && waitingCode(Astro.cookies.get(CODE_COOKIE)?.value, 'signin')) {
-  return Astro.redirect(`/login/code${next === '/games' ? '' : `?next=${encodeURIComponent(next)}`}`);
+// ?password is how they say they'd rather not, or the two pages would send them back and forth.
+if (byCode && Astro.request.method === 'GET' && !Astro.url.searchParams.has('password')) {
+  const token = Astro.cookies.get(CODE_COOKIE)?.value;
+  if (waitingCode(token, 'signin')) return Astro.redirect(withNext('/login/code'));
+  if (!usernameSignup() && joinStep(token)) return Astro.redirect(withNext('/signup'));
 }
+const invited = next.startsWith('/join/');
 
 let error = '';
 let username = '';
@@ -35,7 +40,17 @@ if (Astro.request.method === 'POST') {
 ---
 
 <Layout title="Sign in">
-  <AuthCard title="Welcome back" subtitle="Your seat is right where you left it.">
+  <AuthCard title={invited ? 'You’re invited' : 'Welcome back'} subtitle={invited ? 'Somebody’s saving you a seat at a Hearts table.' : 'Your seat is right where you left it.'}>
+    {
+      invited && (
+        <div class="stack new" style="--gap: 10px">
+          <a class="btn btn-primary btn-lg btn-block" href={withNext('/signup')}>
+            I’m new here
+          </a>
+          <p class="muted">Or sign in, if you’ve played here before:</p>
+        </div>
+      )
+    }
     <form method="post" class="stack">
       <input type="hidden" name="next" value={next} />
       {error && <p class="alert" role="alert">{error}</p>}
@@ -47,7 +62,7 @@ if (Astro.request.method === 'POST') {
         <span>Password</span>
         <input class="input" name="password" type="password" autocomplete="current-password" required />
       </label>
-      <button class="btn btn-primary btn-lg btn-block" type="submit">Sign in</button>
+      <button class:list={['btn btn-lg btn-block', { 'btn-primary': !invited }]} type="submit">Sign in</button>
       {
         byCode && (
           <button class="btn btn-block" type="submit" formaction="/login/code" formnovalidate>
@@ -58,18 +73,24 @@ if (Astro.request.method === 'POST') {
       <p class="faint forgot">
         {
           byCode
-            ? 'Forgot your password? A code gets you in too, if you’ve added an email to your account. If not, ask whoever runs the site for a reset link.'
+            ? 'Forgot your password, or never had one? A code gets you in, if there’s an email on your account. If not, ask whoever runs the site for a reset link.'
             : 'Forgot your password? Ask whoever runs the site to send you a reset link.'
         }
       </p>
     </form>
-    <p slot="below">New here? <a href={`/signup${next !== '/games' ? `?next=${encodeURIComponent(next)}` : ''}`}>Create an account</a></p>
+    {!invited && <p slot="below">New here? <a href={withNext('/signup')}>Create an account</a></p>}
   </AuthCard>
 </Layout>
 
 <style>
   .forgot {
     font-size: 13.5px;
+    text-align: center;
+  }
+
+  .new p {
+    margin: 6px 0 0;
+    font-size: 14px;
     text-align: center;
   }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { BY_EMAIL, hasUsername } from '../../lib/usernames';
   import { CRIB_SIZE, MAX_PLAYERS, MIN_PLAYERS, cardsPerPlayer, moveTimerLabel, passCycle, passLabel } from '../../lib/engine/rules';
   import type { ChatControls } from '../../lib/chat-client';
   import type { GameAction, GameView } from '../../lib/types';
@@ -109,7 +110,7 @@
             <span class="who">
               <strong title={p.name}>{p.name}</strong>
               <small class="faint">
-                {#if p.isBot}Computer player 🐾{:else}@{p.username}{/if}
+                {#if p.isBot}Computer player 🐾{:else if hasUsername(p.username)}@{p.username}{:else}{BY_EMAIL}{/if}
                 {#if p.userId === view.ownerId} · Host{/if}
                 {#if p.userId === view.me.userId} · You{/if}
               </small>

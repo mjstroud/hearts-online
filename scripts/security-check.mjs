@@ -52,7 +52,16 @@ function start(more = {}) {
   s.stderr.on('data', (d) => (log += d));
   s.on('exit', (code) => s === server && (stopped = code ?? 0));
 }
-start();
+const NO_MAIL = { RESEND_API_KEY: '', EMAIL_FROM: '' };
+const awake = () => until(async () => (await fetch(`${base}/healthz`).catch(() => null))?.status === 200, 15_000);
+async function restart(more) {
+  server.kill();
+  await until(() => stopped !== null, 10_000);
+  start(more);
+  if (!(await awake())) throw new Error(`The server didn’t start again.\n${log}`);
+}
+// The family's accounts have usernames, from before there was email. A site that can't send any still makes those.
+start(NO_MAIL);
 
 let checks = 0;
 const failures = [];
@@ -168,7 +177,7 @@ async function halfSend(where, as, body, type) {
 }
 
 try {
-  if (!(await until(async () => (await fetch(`${base}/healthz`).catch(() => null))?.status === 200, 15_000))) throw new Error(`The server didn’t start.\n${log}`);
+  if (!(await awake())) throw new Error(`The server didn’t start.\n${log}`);
 
   // The page reader itself: it has to see a planted tag, and not one that's only text inside quotes.
   ok('a planted tag is spotted', planted('<p title="a"><img src=x></p>').length === 1 && planted("<b>hi</b><script>alert('x')</script>").length === 1);
@@ -183,6 +192,12 @@ try {
   const cal = await signUp('cal', XSS[1]);
   const dee = await signUp('dee', XSS[2]);
   const eve = await signUp('eve', 'Eve');
+  // These four are for later.
+  for (const [username, name] of [['fay', 'Fay'], ['gwen', XSS[0]], ['hal', 'Hal'], ['kim', 'Kim']]) await signUp(username, name);
+  const ivy = await signUp('ivy', 'Ivy');
+  ok('a name that’s taken can’t be signed up with again', !(await ask('/signup', { form: { username: 'CAL', displayName: 'Cal', password: PW, confirmPassword: PW, agreeTerms: 'on' } })).cookie);
+  // And from here on, one that can.
+  await restart();
   ok('only the first account, with an admin’s name, runs the site', JSON.stringify(look('SELECT username FROM users WHERE is_admin = 1')) === '[{"username":"owner"}]');
   const made = await ask('/games/new', { as: ann, form: { name: GAME_XSS } });
   const gameId = made.to.split('/').pop();
@@ -285,7 +300,6 @@ try {
 
   // --- Signing out, and a new password, on a shared or lost device --------------------------------------------------
   {
-    await signUp('fay', 'Fay');
     const [here, there] = [(await signIn('fay')).cookie, (await signIn('fay')).cookie];
     const mine = (await ask('/games/new', { as: here, form: { name: 'Mine' } })).to.split('/').pop();
     const [one, two] = [await stream(mine, here), await stream(mine, there)];
@@ -428,7 +442,7 @@ try {
       ok(`${name} writes names as text`, !planted(page.text).length, planted(page.text));
     }
     const { actions } = JSON.parse((await ask('/api/admin/actions', { as: desk })).text);
-    ok('the record says who by username, which can’t be changed', actions[0].action === 'resetLink' && actions[0].person.username === 'dee' && actions[0].admin.username === 'owner');
+    ok('the record says who by username, which can’t be changed', actions[0].action === 'resetLink' && actions[0].person.handle === '@dee' && actions[0].admin.handle === '@owner');
     ok('the page never shows it again', !(await ask(account('dee'), { as: desk })).text.includes(link[2]));
     const open = await stream(gameId, dee);
     const use = (password) => ask(`/reset/${link[2]}`, { form: { password, confirmPassword: password } });
@@ -468,7 +482,6 @@ try {
     const tried = await signIn('cal');
     ok('the right password says it’s switched off', !tried.cookie && tried.text.includes('switched off'));
     ok('a wrong one doesn’t', !(await signIn('cal', 'wrong')).text.includes('switched off'));
-    ok('they can’t sign up again under that name', !(await ask('/signup', { form: { username: 'CAL', displayName: 'Cal', password: PW, confirmPassword: PW, agreeTerms: 'on' } })).cookie);
     ok('none of it changed anything', world() === before);
     watching.close();
     await act('cal', 'enable');
@@ -506,9 +519,9 @@ try {
     ok('or to somebody deleted', (await move(ann, look("SELECT id FROM users WHERE username LIKE 'deleted:%'")[0].id)).status === 400 && game() === annId);
     const settings = await ask(`/games/${gameId}/settings`, { as: ann });
     ok('the settings page writes names as text', settings.status === 200 && !planted(settings.text).length);
-    // Two people can go by one name, so the box starts with a username and with nobody chosen.
+    // Two people can go by one name, so the boxes start with a seat or a username, and with nobody chosen.
     const boxes = [settings, await ask(account('ann'), { as: desk })].map((r) => r.text.match(/<select[^>]*name="userId"[^]*?<\/select>/)?.[0].replace(/\s+/g, ' ') ?? '');
-    ok('choosing a host goes by username', boxes.every((b) => /> ?@bob · /.test(b) && /> ?@dee · /.test(b)), boxes[0]);
+    ok('choosing a host goes by username', /> ?Seat 2 · @bob · /.test(boxes[0]) && /> ?Seat 4 · @dee · /.test(boxes[0]) && /> ?@bob · /.test(boxes[1]) && /> ?@dee · /.test(boxes[1]), boxes[0]);
     ok('and starts with nobody chosen', boxes.every((b) => /<option value(="")? selected( disabled)?/.test(b) && b.match(/ selected/g).length === 1), boxes[0]);
     ok('and needs the box ticked', (await ask(`/games/${gameId}/settings`, { as: ann, form: { intent: 'host', userId: String(bobId) } })).status !== 303 && game() === annId);
     ok('the host can hand it on', (await ask(`/games/${gameId}/settings`, { as: ann, form: { intent: 'host', userId: String(bobId), confirm: 'on' } })).status === 303 && game() === bobId);
@@ -531,8 +544,6 @@ try {
     const jar = (...parts) => parts.filter(Boolean).join('; ');
     const post = (where, form, cookie, headers = {}) => ask(where, { as: cookie, form, headers: { ...from(), ...headers } });
 
-    await signUp('gwen', XSS[0]);
-    await signUp('hal', 'Hal');
     const [gwen, gwenLaptop, hal] = [(await signIn('gwen')).cookie, (await signIn('gwen')).cookie, (await signIn('hal')).cookie];
     ok('the games page asks for an email', (await ask('/games', { as: gwen })).text.includes('Add your email'));
     const later = await post('/account/email', { intent: 'later' }, gwen);
@@ -638,7 +649,7 @@ try {
     }
     const crowd = { 'fly-client-ip': '203.0.113.250' };
     const many = await Promise.all(Array.from({ length: 40 }, (_, i) => ask('/api/auth/code', { json: { email: `m${i}@example.com` }, headers: crowd })));
-    ok('one place can’t ask for code after code', many.filter((r) => r.status === 200).length === 10 && many.filter((r) => r.status === 429).length === 30);
+    ok('one place can’t ask for code after code', many.filter((r) => r.status === 200).length === 15 && many.filter((r) => r.status === 429).length === 25);
 
     {
       // Back from Mail, the app starts again at the sign-in page.
@@ -675,7 +686,6 @@ try {
         await until(() => mails.some(is));
         return codeOf(mails.findLast(is) ?? { subject: '' });
       };
-      await signUp('kim', 'Kim');
       await act('kim', 'giveAdmin');
       const kim = (await signIn('kim')).cookie;
       mails.length = 0;
@@ -706,7 +716,7 @@ try {
     }
     {
       // On the page: changing keeps this device, and removing needs the password.
-      const [ivy, laptop] = [await signUp('ivy', 'Ivy'), (await signIn('ivy')).cookie];
+      const laptop = (await signIn('ivy')).cookie;
       for (const address of ['ivy@example.com', 'ivy2@example.com']) {
         mails.length = 0;
         const a = await post('/account/email', { intent: 'add', email: address, password: PW }, ivy);
@@ -734,14 +744,151 @@ try {
       ok('“Not now” lasts after the app is closed', /Max-Age=\d{7}/i.test(later.cookies[0]), later.cookies[0]);
       // One place, whatever else it says about where it is, and then somewhere else.
       const tries = [];
-      for (let i = 0; i < 12; i++) tries.push((await ask('/login/code', { form: { intent: 'send', username: `page${i}@example.com` }, headers: { 'fly-client-ip': '203.0.113.251', 'x-forwarded-for': `192.0.2.${i}` } })).status);
-      ok('the page has the same limit for one place', tries.filter((s) => s === 303).length === 10, tries);
+      for (let i = 0; i < 17; i++) tries.push((await ask('/login/code', { form: { intent: 'send', username: `page${i}@example.com` }, headers: { 'fly-client-ip': '203.0.113.251', 'x-forwarded-for': `192.0.2.${i}` } })).status);
+      ok('the page has the same limit for one place', tries.filter((s) => s === 303).length === 15, tries);
       ok('and nobody else is stopped by it', (await post('/login/code', { intent: 'send', username: 'page-else@example.com' })).status === 303);
       const guesses = await Promise.all(Array.from({ length: 45 }, () => ask('/api/auth/verify', { json: { code: '000000' }, headers: { 'fly-client-ip': '203.0.113.252' } })));
       ok('45 guesses from one place: 40 looked at', guesses.filter((r) => r.status === 429).length === 5, guesses.map((r) => r.status));
       ok('and nobody else is stopped by it', (await ask('/api/auth/verify', { json: { code: '000000' }, headers: from() })).status === 400);
       ok('a refusal says why', (await post('/account/email', { intent: 'add', email: 'x@example.com', password: 'no' }, hal)).text.includes('role="alert"'));
       ok('an admin’s page has the button to take an address off', (await ask(account('gwen'), { as: desk })).text.includes('value="removeEmail"'));
+    }
+
+    // Joining by email.
+    {
+      const j = (where, json, as) => ask(where, { as, json, headers: from() });
+      const lastTo = async (to) => {
+        await until(() => mails.some((m) => m.to === to));
+        return codeOf(mails.findLast((m) => m.to === to));
+      };
+      const people = () => look('SELECT COUNT(*) AS n FROM users')[0].n;
+      const byEmail = (address) => look('SELECT * FROM users WHERE email_key = ?', address)[0];
+      const start = await ask('/signup');
+      ok('the sign-up page asks for an email, and no password', start.text.includes('name="email"') && !start.text.includes('type="password"') && !start.text.includes('name="username"'));
+      const before = people();
+      const old = await ask('/signup', { form: { username: 'zoe', displayName: 'Zoe', password: PW, confirmPassword: PW, agreeTerms: 'on' }, headers: from() });
+      ok('the old form makes nothing any more', !old.cookie && old.status === 400 && people() === before);
+
+      // By JSON, from the start.
+      mails.length = 0;
+      const api = await j('/api/auth/signup', { email: 'nina@example.com' });
+      const step = await j('/api/auth/verify', { code: await lastTo('nina@example.com') }, api.code);
+      ok('an app can do it all by JSON', api.text === '{"sent":true}' && step.text === '{"new":true}', step.text);
+      ok('but not without agreeing', (await j('/api/auth/create', { name: 'Nina', agree: 'true' }, api.code)).status === 400);
+      const nina = await j('/api/auth/create', { name: 'Nina', agree: true, is_admin: 1 }, api.code);
+      ok('and be signed in', !!nina.cookie && nina.text === '{"ok":true}' && nina.headers.get('cache-control') === 'no-store' && (await ask('/games', { as: nina.cookie })).status === 200);
+
+      // The same to look at, whether or not the address has an account, and an email to both.
+      mails.length = 0;
+      const seen = [];
+      for (const email of ['nina@example.com', 'nobody2@example.com']) {
+        const sent = await post('/signup', { intent: 'send', email });
+        const page = await ask('/signup', { as: sent.code });
+        const miss = await post('/signup', { intent: 'verify', code: wrong(await lastTo(email)) }, sent.code);
+        const viaApi = await j('/api/auth/signup', { email });
+        const apiMiss = await j('/api/auth/verify', { code: wrong(codeOf(mails.at(-1))) }, viaApi.code);
+        seen.push(JSON.stringify([sent.status, sent.to, sent.text, sent.cookies.map((c) => c.replace(/=[^;]+/g, '')), page.status, plain(page.text), miss.status, plain(miss.text), viaApi.status, viaApi.text, apiMiss.status, apiMiss.text]));
+      }
+      ok('signing up tells nobody who has an account', seen[0] === seen[1], [...seen[0]].findIndex((c, i) => c !== seen[1][i]));
+      ok('everybody is sent the same email', mails.length === 4 && new Set(mails.map((m) => `${m.subject} ${m.text} ${m.html}`.replace(/\d{6}/g, 'N'))).size === 1, mails.length);
+      ok('which says the code may sign them in', /signing in if you already have an account/.test(mails[0].text));
+
+      // A new account, on the page, with everything else a thief might send along.
+      mails.length = 0;
+      const sent = await post('/signup', { intent: 'send', email: 'Dave@Example.com', next: `/join/${joinCode}` });
+      ok('the code step keeps the way to the table', sent.to === `/signup?next=${encodeURIComponent(`/join/${joinCode}`)}`, sent.to);
+      const code = await lastTo('Dave@Example.com');
+      ok('no name without the code', (await post('/signup', { intent: 'create', displayName: 'Dave', agreeTerms: 'on' }, sent.code)).status === 400 && !byEmail('dave@example.com'));
+      ok('and not in another browser', (await post('/signup', { intent: 'verify', code })).status === 400 && (await post('/signup', { intent: 'verify', code }, asked.code)).status === 400);
+      ok('or as a sign-in', !(await post('/login/code', { intent: 'verify', code }, sent.code)).cookie);
+      const right = await post('/signup', { intent: 'verify', code }, sent.code);
+      const half = right.cookies.find((c) => c.startsWith('hearts_code=')) ?? '';
+      const until30 = (new Date(half.match(/expires=([^;]+)/i)?.[1]).getTime() - Date.now()) / 60_000;
+      ok('the right one leaves half an hour, in a cookie scripts can’t read', right.status === 303 && !right.cookie && until30 > 28 && until30 < 31 && /HttpOnly/i.test(half) && /SameSite=Lax/i.test(half), half);
+      ok('and makes nothing yet', !byEmail('dave@example.com'));
+      const named = await ask('/signup', { as: sent.code });
+      ok('the name step isn’t cached, and says whose it is', named.text.includes('name="displayName"') && named.text.includes('Dave@Example.com') && named.headers.get('cache-control') === 'no-store');
+      ok('the sign-in page brings them back to it, but not if they’d rather not', (await ask('/login', { as: sent.code })).to === '/signup' && (await ask('/login?password', { as: sent.code })).status === 200);
+      ok('the box has to be ticked', (await post('/signup', { intent: 'create', displayName: 'Dave' }, sent.code)).status === 400 && !byEmail('dave@example.com'));
+      const forged = { intent: 'create', displayName: XSS[0], agreeTerms: 'on', next: 'https://evil.example/', is_admin: '1', isAdmin: '1', username: 'dave', email: 'gwen@example.com', user_id: String(bobId) };
+      const elsewhere = await ask('/signup', { as: sent.code, form: forged, headers: { ...from(), origin: 'https://evil.example' } });
+      ok('another website can’t finish it', elsewhere.status === 403 && !byEmail('dave@example.com'));
+      const count = people();
+      const rush = await Promise.all(Array.from({ length: 10 }, () => post('/signup', forged, sent.code)));
+      ok('ten at once make one account', people() === count + 1 && rush.filter((r) => r.cookie).length === 1, rush.map((r) => r.status));
+      const won = rush.find((r) => r.cookie);
+      const dave = won.cookie;
+      const made = byEmail('dave@example.com');
+      ok('with the address its code went to, and nothing else they sent', made.email === 'Dave@Example.com' && made.is_admin === 0 && made.password_hash === null && /^new:[0-9a-f]{16}$/.test(made.username));
+      ok('and stay on this site', won.to?.startsWith('/games'), won.to);
+      for (const p of ['/', '/games', '/games?notice=welcome', '/games?notice=code', '/account', '/account/email', '/stats', '/games/new', '/join', '/playtest']) {
+        const page = await ask(p, { as: dave });
+        ok(`${p}: their made-up username never shows`, !page.text.replace(/(username|seed)(=|&quot;:\[0,&quot;)"?new:[0-9a-f]{16}/g, '').includes('new:'), page.text.match(/.{60}new:.{30}/)?.[0]);
+        ok(`${p}: their name is only text`, !planted(page.text).length, planted(page.text));
+      }
+      ok('the made-up username signs nobody in', !(await signIn(made.username, '')).cookie && !(await signIn(made.username)).cookie && !(await signIn('dave@example.com')).cookie);
+      ok('/admin isn’t there for them', (await ask('/admin', { as: dave })).status === 404);
+      const kept = await post('/account/email', { intent: 'remove', password: '' }, dave);
+      ok('they can’t take off the address they sign in with', kept.status === 400 && byEmail('dave@example.com')?.id === made.id);
+      ok('and nor can an admin', (await ask(`/admin/accounts/${made.id}`, { as: desk, form: { action: 'removeEmail' } })).status === 400 && byEmail('dave@example.com')?.id === made.id);
+      ok('or give them the role before they have a password', (await ask(`/admin/accounts/${made.id}`, { as: desk, form: { action: 'giveAdmin' } })).status === 400 && byEmail('dave@example.com').is_admin === 0);
+      const theirs = await ask(`/admin/accounts/${made.id}`, { as: desk });
+      ok('an admin sees a number, with the name as text', theirs.text.includes(`#${made.id}`) && !planted(theirs.text).length && (await ask(`/admin?q=%23${made.id}`, { as: desk })).text.includes(`href="/admin/accounts/${made.id}"`), theirs.status);
+
+      // Signing up with an address that has an account: it says whose, and asks first.
+      mails.length = 0;
+      const again = await j('/api/auth/signup', { email: 'dave@example.com' });
+      const answer = await j('/api/auth/verify', { code: await lastTo('dave@example.com') }, again.code);
+      ok('by JSON, it says whose account it is', JSON.stringify({ account: XSS[0] }) === answer.text && !answer.cookie, answer.text);
+      const whose = await ask('/signup', { as: again.code });
+      ok('on the page too, as text', whose.text.includes('Carry on as') && !planted(whose.text).length, planted(whose.text));
+      ok('with a way to the password form, for whoever has a username', /Already play here with a username\? <a href="\/login\?password"/.test(whose.text));
+      ok('it never makes a second one', (await j('/api/auth/create', { name: 'Thief', agree: true }, again.code)).status === 400 && people() === count + 1);
+      const on = await j('/api/auth/create', { carryOn: true }, again.code);
+      ok('carrying on signs in, once', !!on.cookie && on.text === '{"ok":true}' && !(await j('/api/auth/create', { carryOn: true }, again.code)).cookie);
+      ok('and isn’t a password', !(await ask('/account', { as: on.cookie })).text.includes('name="currentPassword"') && (await ask('/account', { as: on.cookie })).text.includes('name="newPassword"'));
+
+      // Signed out everywhere, while somebody else still has a code for the address.
+      const late = await j('/api/auth/signup', { email: 'dave@example.com' });
+      const lateCode = await lastTo('dave@example.com');
+      await ask(`/admin/accounts/${made.id}`, { as: desk, form: { action: 'signOut' } });
+      ok('signing them out everywhere cancels a sign-up code too', (await j('/api/auth/verify', { code: lateCode }, late.code)).status === 400);
+      ok('and their sign-ins', (await ask('/games', { as: dave })).status === 302);
+
+      // A shared tablet: somebody stops half-way, signs in with their password, and signs out.
+      {
+        const left = await j('/api/auth/signup', { email: 'hal@example.com' });
+        await j('/api/auth/verify', { code: await lastTo('hal@example.com') }, left.code);
+        const inn = (await ask('/login', { as: left.code, form: { username: 'hal', password: PW }, headers: from() })).cookie;
+        // The buttons at the top: to the password form, not round in a circle, and keeping the way to the table.
+        const top = async (where, as) => [...(await ask(where, { as })).text.matchAll(/<a class="btn btn-(?:ghost|primary) btn-sm" href="([^"]*)"/g)].map((m) => m[1].replace(/&(#38|amp);/g, '&')).join(' ');
+        const buttons = await top('/signup?next=/join/ABC123', left.code);
+        ok('the buttons at the top lead on from a half-done sign-up', buttons === '/login?password&next=%2Fjoin%2FABC123 /signup?next=%2Fjoin%2FABC123', buttons);
+        for (const bad of ['//evil.example', 'https://evil.example', '/\\evil.example', 'javascript:alert(1)', '"onx=1']) {
+          const got = await top(`/login?next=${encodeURIComponent(bad)}`);
+          ok(`and never to ${bad}`, got === '/login /signup', got);
+        }
+        const out = await ask('/logout', { as: jar(inn, left.code), method: 'POST' });
+        const gone = out.cookies.find((c) => c.startsWith('hearts_code=')) ?? '';
+        ok('signing out takes the code’s cookie away', !!inn && /expires=Thu, 01 Jan 1970/i.test(gone), gone);
+        const after = await ask('/login', { as: left.code });
+        ok('and forgets the half-done sign-up, even for a kept cookie', after.status === 200 && !after.text.includes('hal@example.com'), `${after.status} ${after.to}`);
+        ok('so the next person can’t finish it', (await j('/api/auth/create', { name: 'Sis', agree: true }, left.code)).status === 400 && !byEmail('hal@example.com'));
+      }
+
+      // Guessing.
+      mails.length = 0;
+      const target = await post('/signup', { intent: 'send', email: 'gwen@example.com' });
+      const real = await lastTo('gwen@example.com');
+      const burst = await Promise.all([...Array.from({ length: 30 }, () => post('/signup', { intent: 'verify', code: wrong(real) }, target.code)), post('/signup', { intent: 'verify', code: real }, target.code)]);
+      ok('30 guesses at once and then the right one: too late', burst.every((r) => r.status === 400) && (await post('/signup', { intent: 'carryOn' }, target.code)).status === 400, burst.map((r) => r.status));
+      const crowd = [];
+      for (let i = 0; i < 17; i++) crowd.push((await ask('/signup', { form: { intent: 'send', email: `crowd${i}@example.com` }, headers: { 'fly-client-ip': '203.0.113.253', 'x-forwarded-for': `192.0.2.${i}` } })).status);
+      ok('one place can’t send email to a crowd', crowd.filter((s) => s === 303).length === 15, crowd);
+      for (const nasty of ['a@example.com,b@example.com', 'a@example.com\nBcc: b@example.com', ...XSS]) {
+        const res = await post('/signup', { intent: 'send', email: nasty });
+        ok(`${JSON.stringify(nasty)} is no address, and only text`, res.status === 400 && !planted(res.text).length);
+      }
     }
     ok('an admin can take an address off', (await act('gwen', 'removeEmail')).to?.endsWith('?done=removeEmail') && look("SELECT email FROM users WHERE username = 'gwen'")[0].email === null);
     ok('no address, code or key is in the log', !/example\.com/i.test(log) && !log.includes(code) && !log.includes(MAIL_KEY));
@@ -805,11 +952,13 @@ try {
     ok('none of it changed anything', world() === before);
     ok('paused sign-ups stay shut whatever is sent', await (async () => {
       await ask('/admin', { as, form: { intent: 'signups', paused: 'yes' } });
-      const res = await ask('/signup', { form: { username: 'zed', displayName: 'Zed', password: PW, confirmPassword: PW, agreeTerms: 'on', paused: 'no' } });
-      return !res.cookie && res.text.includes('paused') && !look("SELECT 1 FROM users WHERE username = 'zed'").length;
+      mails.length = 0;
+      const res = await ask('/signup', { form: { intent: 'send', email: 'zed@example.com', paused: 'no' }, headers: { 'fly-client-ip': '203.0.113.254' } });
+      const api = await ask('/api/auth/signup', { json: { email: 'zed@example.com' }, headers: { 'fly-client-ip': '203.0.113.254' } });
+      return !res.code && res.text.includes('paused') && api.status === 400 && !api.code && !mails.length;
     })());
     const shut = (await ask('/signup')).text;
-    ok('and the page says so, with no form to fill in', shut.includes('New accounts are paused') && !shut.includes('name="confirmPassword"'));
+    ok('and the page says so, with no form to fill in', shut.includes('New accounts are paused') && !shut.includes('name="email"'));
     // A reset link on an admin's own account lets them in, and nothing more until the new password is typed.
     const made = await ask(account(admin.username), { as, form: { action: 'resetLink' } });
     const fresh = await ask(`/reset/${made.text.match(/\/reset\/([\w-]+)"/)[1]}`, { form: { password: 'another-password', confirmPassword: 'another-password' } });
@@ -818,16 +967,13 @@ try {
 
   // --- A site that can't send email ------------------------------------------------------------------------------------
   {
-    const before = server;
-    before.kill();
-    await until(() => stopped !== null, 10_000);
-    start({ RESEND_API_KEY: '', EMAIL_FROM: '' });
-    await until(async () => (await fetch(`${base}/healthz`).catch(() => null))?.status === 200, 15_000);
+    await restart(NO_MAIL);
     const jo = await signIn('hal');
     const has = async (where, words, as) => (await ask(where, { as })).text.includes(words);
     ok('without a key, nobody is offered a code', !(await has('/login', 'Email me a code')) && (await ask('/login/code')).to === '/login');
     ok('or asked for an address', !!jo.cookie && !(await has('/games', 'Add your email', jo.cookie)) && !(await has('/account', '/account/email', jo.cookie)) && (await ask('/account/email', { as: jo.cookie })).to === '/account');
     ok('the JSON says so', (await ask('/api/auth/code', { json: { email: 'a@example.com' } })).status === 503);
+    ok('nor does signing up by JSON work', (await ask('/api/auth/signup', { json: { email: 'a@example.com' } })).status === 400);
   }
 
   // --- Afterwards ------------------------------------------------------------------------------------------------------

@@ -20,6 +20,7 @@ import {
   updateSettings,
 } from '../../../lib/server/games';
 import { readForm } from '../../../lib/server/http';
+import { BY_EMAIL, hasUsername } from '../../../lib/usernames';
 
 const user = Astro.locals.user!;
 let game = loadGame(Astro.params.id!);
@@ -181,7 +182,7 @@ const nextHosts = possibleHosts(game.id);
               <input type="hidden" name="userId" value={p.userId} />
               <div class="person">
                 <Avatar name={p.displayName} seed={p.username} isBot={false} src={avatarSrc(p.avatarId)} size={30} />
-                <strong class="nm" title={p.displayName}>{p.displayName}</strong>
+                <strong class="nm" title={p.displayName}>Seat {p.seat + 1} · {p.displayName}</strong>
                 <button class="btn btn-danger btn-sm" type="submit">Remove</button>
               </div>
               <p class="muted small">
@@ -214,7 +215,7 @@ const nextHosts = possibleHosts(game.id);
                 </option>
                 {nextHosts.map((p) => (
                   <option value={p.userId}>
-                    @{p.username} · {p.displayName}
+                    Seat {p.seat + 1} · {hasUsername(p.username) ? `@${p.username}` : BY_EMAIL} · {p.displayName}
                   </option>
                 ))}
               </select>

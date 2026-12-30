@@ -103,9 +103,9 @@ async function withEmail(address = `person${made + 1}@example.com`, name = 'Pers
   expect(confirmAddress(user, session, asked.token, codeIn(sent.pop()))).toEqual({ email: address });
   return { ...user, session, address };
 }
-function ok<T>(result: T | { error: string }): T {
-  if (result && typeof result === 'object' && 'error' in result) throw new Error(result.error);
-  return result as T;
+function ok<T>(result: T): Exclude<T, { error: string }> {
+  if (result && typeof result === 'object' && 'error' in result) throw new Error(String(result.error));
+  return result as Exclude<T, { error: string }>;
 }
 async function boss() {
   const u = await person('Boss');
@@ -239,23 +239,36 @@ describe('signing in with a code', () => {
 });
 
 describe('how many can be asked for', () => {
-  it('is three in 15 minutes and ten a day for one address, whether or not anybody has it', async () => {
+  it('is three in 15 minutes and eight a day for one address from one place, whether or not anybody has it', async () => {
     const { address } = await withEmail();
     vi.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
     for (const typed of [address, 'nobody-at-all@example.com']) {
+      const here = ip();
       let allowed = 0;
       for (let quarter = 0; quarter < 8; quarter++) {
-        for (let i = 0; i < 4; i++) allowed += 'token' in askToSignIn(typed, ip()) ? 1 : 0;
-        expect(allowed).toBe(Math.min(10, (quarter + 1) * 3));
+        for (let i = 0; i < 4; i++) allowed += 'token' in askToSignIn(typed, here) ? 1 : 0;
+        expect(allowed).toBe(Math.min(8, (quarter + 1) * 3));
         vi.setSystemTime(Date.now() + 16 * MINUTE);
       }
+      // A stranger who's used all theirs hasn't stopped whoever it belongs to.
+      expect(askToSignIn(typed, ip())).toHaveProperty('token');
+    }
+  });
+
+  it('is six in 15 minutes and fifteen a day for one address, wherever it’s asked from', () => {
+    vi.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
+    let allowed = 0;
+    for (let quarter = 0; quarter < 5; quarter++) {
+      for (let i = 0; i < 8; i++) allowed += 'token' in askToSignIn('popular@example.com', ip()) ? 1 : 0;
+      expect(allowed).toBe(Math.min(15, (quarter + 1) * 6));
+      vi.setSystemTime(Date.now() + 16 * MINUTE);
     }
   });
 
   it('is limited by where it’s asked from', () => {
     const here = ip();
-    const asked = Array.from({ length: 12 }, (_, i) => 'token' in askToSignIn(`guess${i}@example.com`, here));
-    expect(asked.filter(Boolean)).toHaveLength(10);
+    const asked = Array.from({ length: 17 }, (_, i) => 'token' in askToSignIn(`guess${i}@example.com`, here));
+    expect(asked.filter(Boolean)).toHaveLength(15);
     expect(askToSignIn('one-more@example.com', ip())).toHaveProperty('token');
   });
 
@@ -394,10 +407,12 @@ describe('adding an address', () => {
         const p = await person();
         allowed += 'token' in (await askToAdd(p, signedIn(p.id), i % 2 ? 'Stranger@example.com' : 'stranger@EXAMPLE.com', PW)) ? 1 : 0;
       }
-      expect(allowed).toBe(Math.min(10, (quarter + 1) * 3));
+      // Signing up counts too: it's the same inbox.
+      allowed += 'token' in (await email.askToJoin('stranger@example.com', '', ip())) ? 1 : 0;
+      expect(allowed).toBe(Math.min(5, (quarter + 1) * 3));
       vi.setSystemTime(Date.now() + 16 * MINUTE);
     }
-    expect(sent).toHaveLength(10);
+    expect(sent).toHaveLength(5);
     const other = await person();
     expect(await askToAdd(other, signedIn(other.id), 'somebody-else@example.com', PW)).toHaveProperty('token');
   });
@@ -418,8 +433,7 @@ describe('adding an address', () => {
     const session = signedIn(p.id);
     const answerFor = async (mx: typeof dns.mx, a: typeof dns.a = 'ENODATA') => {
       Object.assign(dns, { mx, a });
-      clearAttempts(`code:add:${p.id}`);
-      clearAttempts(`password:user:${p.id}`);
+      for (const key of [`code:add:${p.id}`, `code:add:${p.id}:day`, `password:user:${p.id}`]) clearAttempts(key);
       return 'token' in (await askToAdd(p, session, 'gran@gmial.example', PW));
     };
     expect(await answerFor('ENOTFOUND')).toBe(false);
@@ -493,7 +507,342 @@ describe('choosing a password after a code', () => {
   });
 });
 
+/** Everything somebody new does, up to choosing a name. */
+async function proven(address: string) {
+  const asked = ok(await email.askToJoin(address, '', ip()));
+  return ok(email.checkJoinCode(asked.token, codeIn(sent.findLast((m) => m.to === address)), ip())).token;
+}
+async function joined(address = `new${made + 1}@example.com`, name = 'Dave') {
+  made++;
+  const { user } = ok(email.finishJoining(await proven(address), name, true, ip()));
+  return { ...user, address, session: signedIn(user.id, { code: true }) };
+}
+const row = (id: number) => sql('SELECT * FROM users WHERE id = ?').get(id) as Record<string, unknown>;
+const people = () => (sql('SELECT COUNT(*) AS n FROM users').get() as { n: number }).n;
+
+describe('signing up with an email', () => {
+  // This file makes more accounts than a day allows.
+  beforeEach(() => void sql('UPDATE users SET created_at = 0').run());
+
+  it('takes an address, its code and a name, and makes nothing before the last', async () => {
+    const before = people();
+    const asked = ok(await email.askToJoin(' Dave@Example.com ', '', ip()));
+    expect(sent.map((m) => m.to)).toEqual(['Dave@Example.com']);
+    expect(email.joinStep(asked.token)).toEqual({ step: 'code', email: 'Dave@Example.com', tooSoon: true });
+    const code = codeIn(sent[0]);
+    expect(email.finishJoining(asked.token, 'Dave', true, ip())).toHaveProperty('error');
+    expect(email.checkJoinCode(asked.token, wrong(code), ip())).toMatchObject({ over: false });
+    const now = Date.now();
+    const next = ok(email.checkJoinCode(asked.token, code, ip()));
+    // The same browser, with half an hour from here.
+    expect(next.token).toBe(asked.token);
+    expect(Math.round((next.expires.getTime() - now) / MINUTE)).toBe(30);
+    expect(email.joinStep(next.token)).toEqual({ step: 'name', email: 'Dave@Example.com' });
+    expect(email.finishJoining(next.token, '  ', true, ip())).toHaveProperty('error');
+    expect(email.finishJoining(next.token, 'Dave', false, ip())).toEqual({ error: auth.TERMS_REQUIRED });
+    expect(people()).toBe(before);
+
+    const { user } = ok(email.finishJoining(next.token, ' Dave ', true, ip()));
+    expect(people()).toBe(before + 1);
+    expect(user).toMatchObject({ displayName: 'Dave', isAdmin: false });
+    expect(row(user.id)).toMatchObject({ email: 'Dave@Example.com', email_key: 'dave@example.com', password_hash: null, is_admin: 0, is_bot: 0, terms_version: expect.any(Number) });
+    expect(user.username).toMatch(/^new:[0-9a-f]{16}$/);
+    // Once only.
+    expect(email.finishJoining(next.token, 'Dave', true, ip())).toHaveProperty('error');
+    expect(email.joinStep(next.token)).toBeNull();
+    expect(codes()).toBe(0);
+
+    // And back in another day, with a new code.
+    const back = ok(askToSignIn('DAVE@example.com', ip()));
+    await posted();
+    expect(signInWithCode(back.token, codeIn(sent.at(-1)), ip())).toMatchObject({ user: { id: user.id } });
+  });
+
+  it('says and sends the same for every address, and tells only its owner that it has an account', async () => {
+    const a = await boss();
+    const [gran, off] = [await withEmail('gran-again@example.com', 'Gran'), await withEmail('off-again@example.com', 'Off')];
+    admin.disable(a.session, off.id);
+    sent = [];
+    const seen = [];
+    const tokens: string[] = [];
+    for (const address of [gran.address, off.address, 'nobody-yet@example.com']) {
+      const asked = ok(await email.askToJoin(address, '', ip()));
+      tokens.push(asked.token);
+      const { to, text, subject } = sent.at(-1)!;
+      const wait = email.joinStep(asked.token);
+      seen.push(JSON.stringify([to === address, text.replace(/\d{6}/g, 'N'), subject.replace(/\d{6}/g, 'N'), { ...wait, email: '' }, email.checkJoinCode(asked.token, wrong(codeIn(sent.at(-1))), ip())]));
+    }
+    expect(new Set(seen).size).toBe(1);
+    const [granCode, offCode] = [codeIn(sent[0]), codeIn(sent[1])];
+    expect(email.checkJoinCode(tokens[1], offCode, ip())).toEqual({ error: auth.SWITCHED_OFF, over: true });
+    ok(email.checkJoinCode(tokens[0], granCode, ip()));
+    expect(email.joinStep(tokens[0])).toEqual({ step: 'account', email: gran.address, name: 'Gran' });
+    // Asked first, because it may be somebody she shares a mailbox with. Never a second account for the address.
+    const before = people();
+    expect(email.finishJoining(tokens[0], 'Grandpa', true, ip())).toEqual({ error: 'That address has an account now.' });
+    expect(people()).toBe(before);
+    expect(email.joinAsHolder(tokens[0])).toMatchObject({ user: { id: gran.id } });
+    expect(email.joinAsHolder(tokens[0])).toHaveProperty('error');
+  });
+
+  it('keeps each kind of code to its own use, and its own browser', async () => {
+    const gran = await withEmail('kinds@example.com');
+    const join = ok(await email.askToJoin(gran.address, '', ip()));
+    const joinCode = codeIn(sent.at(-1));
+    const other = ok(await email.askToJoin('kinds-two@example.com', '', ip()));
+    expect(signInWithCode(join.token, joinCode, ip())).toMatchObject({ over: true });
+    expect(confirmAddress(gran, gran.session, join.token, joinCode)).toMatchObject({ over: true });
+    for (const token of [undefined, '', 'made-up', other.token]) expect(email.checkJoinCode(token, joinCode, ip())).toHaveProperty('error');
+    // A code for signing in doesn't make an account, and doesn't carry on as anybody.
+    const signin = ok(askToSignIn(gran.address, ip()));
+    await posted();
+    expect(email.checkJoinCode(signin.token, codeIn(sent.at(-1)), ip())).toMatchObject({ over: true });
+    for (const token of [signin.token, join.token, other.token, undefined, '']) {
+      expect(email.joinAsHolder(token)).toHaveProperty('error');
+      expect(email.finishJoining(token, 'Sneaky', true, ip())).toHaveProperty('error');
+    }
+    // Once the code's been right there's none left to try, not even an empty one.
+    ok(email.checkJoinCode(join.token, joinCode, ip()));
+    for (const typed of [joinCode, '', '000000']) {
+      expect(email.checkJoinCode(join.token, typed, ip())).toMatchObject({ over: true });
+      expect(signInWithCode(join.token, typed, ip())).toMatchObject({ over: true });
+      expect(confirmAddress(gran, gran.session, join.token, typed)).toMatchObject({ over: true });
+    }
+    expect(email.joinAsHolder(join.token)).toMatchObject({ user: { id: gran.id } });
+  });
+
+  it('gives half an hour to choose a name, and no longer', async () => {
+    fakeDay();
+    const [a, b] = [await proven('slow-a@example.com'), await proven('slow-b@example.com')];
+    vi.setSystemTime(Date.now() + 30 * MINUTE - 1);
+    expect(email.finishJoining(a, 'Just', true, ip())).toHaveProperty('user');
+    vi.setSystemTime(Date.now() + 1);
+    expect(email.joinStep(b)).toBeNull();
+    expect(email.finishJoining(b, 'Late', true, ip())).toHaveProperty('error');
+  });
+
+  it('makes one account for an address, whoever gets there first', async () => {
+    const [phone, laptop] = [await proven('twice@example.com'), await proven('twice@example.com')];
+    ok(email.finishJoining(phone, 'Dave', true, ip()));
+    const before = people();
+    // The other browser's proof went with it: it isn't a way in to the new account either.
+    expect(email.finishJoining(laptop, 'Dave', true, ip())).toHaveProperty('error');
+    expect(email.joinAsHolder(laptop)).toHaveProperty('error');
+    // Somebody who already plays adds the address to their account while another browser is choosing a name.
+    const waiting = await proven('meanwhile@example.com');
+    const p = await withEmail('meanwhile@example.com');
+    expect(email.finishJoining(waiting, 'Dave', true, ip())).toHaveProperty('error');
+    expect(emailOf(p.id)).toBe('meanwhile@example.com');
+    expect(people()).toBe(before + 1);
+  });
+
+  it('stops at every step while new accounts are paused, and sends nothing', async () => {
+    const a = await boss();
+    fakeDay();
+    const waiting = ok(await email.askToJoin('paused-a@example.com', '', ip()));
+    const atName = await proven('paused-b@example.com');
+    vi.setSystemTime(Date.now() + 31_000);
+    sent = [];
+    const before = people();
+    admin.pauseSignups(a.session, true);
+    try {
+      const paused = { error: auth.SIGNUPS_PAUSED };
+      expect(await email.askToJoin('paused-c@example.com', '', ip())).toEqual(paused);
+      expect(await email.joinAgain(waiting.token, ip())).toEqual(paused);
+      expect(email.finishJoining(atName, 'Dave', true, ip())).toEqual(paused);
+      expect(sent).toEqual([]);
+      expect(people()).toBe(before);
+    } finally {
+      admin.pauseSignups(a.session, false);
+    }
+    // They were only held up.
+    expect(email.finishJoining(atName, 'Dave', true, ip())).toHaveProperty('user');
+  });
+
+  it('counts new accounts in a day, and doesn’t send a code for one that couldn’t be made', async () => {
+    const waiting = [];
+    for (let i = 0; i < 12; i++) {
+      waiting.push(await proven(`crowd${i}@example.com`));
+      sql('DELETE FROM email_log').run();
+    }
+    const house = ip();
+    expect(waiting.map((token) => 'user' in email.finishJoining(token, 'Dave', true, house)).filter(Boolean)).toHaveLength(10);
+    sent = [];
+    expect(await email.askToJoin('crowd-late@example.com', '', house)).toEqual({ error: auth.ACCOUNTS_FULL });
+    expect(sent).toEqual([]);
+    expect(await email.askToJoin('crowd-late@example.com', '', ip())).toHaveProperty('token');
+    sql('UPDATE users SET created_at = ? WHERE is_bot = 0 AND id IN (SELECT id FROM users WHERE is_bot = 0 LIMIT 30)').run(Date.now());
+    expect(await email.askToJoin('crowd-later@example.com', '', ip())).toEqual({ error: auth.ACCOUNTS_FULL });
+    expect(email.finishJoining(waiting.at(-1), 'Dave', true, ip())).toEqual({ error: auth.ACCOUNTS_FULL });
+  });
+
+  it('has its own share of the day’s email, and says when it’s gone or couldn’t be sent', async () => {
+    const add = sql('INSERT INTO email_log (at, kind) VALUES (?, ?)');
+    for (let i = 0; i < mail.MAIL_A_DAY.signup; i++) add.run(Date.now(), 'signup');
+    expect(await email.askToJoin('full@example.com', '', ip())).toEqual({ error: expect.stringMatching(/for today/) });
+    const gran = await withEmail();
+    expect(askToSignIn(gran.address, ip())).toHaveProperty('token');
+    await posted();
+    sql('DELETE FROM email_log').run();
+
+    fakeDay();
+    const first = ok(await email.askToJoin('kept-new@example.com', '', ip()));
+    const code = codeIn(sent.at(-1));
+    expect(await email.joinAgain(first.token, ip())).toEqual({ error: email.TOO_SOON });
+    vi.setSystemTime(Date.now() + 31_000);
+    answers = [refusal(403, 'validation_error')];
+    expect(await email.joinAgain(first.token, ip())).toEqual({ error: expect.stringMatching(/couldn’t send/) });
+    // The one they have still works.
+    expect(email.checkJoinCode(first.token, code, ip())).toHaveProperty('token');
+  });
+
+  it('asks for the invite code if there is one, and counts guesses at it', async () => {
+    process.env.SIGNUP_CODE = 'friends';
+    try {
+      const here = ip();
+      for (let i = 0; i < 14; i++) expect(await email.askToJoin(`invite${i}@example.com`, i ? `guess${i}` : '', here)).toEqual({ error: 'That invite code isn’t right.' });
+      expect(sent).toEqual([]);
+      expect(await email.askToJoin('invited@example.com', ' friends ', here)).toHaveProperty('token');
+      expect(await email.askToJoin('invited2@example.com', 'friends', here)).toEqual({ error: auth.TOO_MANY_ATTEMPTS });
+      // Not a second time for the same sign-up, and not without one.
+      fakeDay();
+      const { token } = ok(await email.askToJoin('invited3@example.com', 'friends', ip()));
+      vi.setSystemTime(Date.now() + 31_000);
+      expect(await email.joinAgain(token, ip())).toHaveProperty('token');
+      expect(await email.joinAgain('made-up', ip())).toHaveProperty('error');
+    } finally {
+      delete process.env.SIGNUP_CODE;
+    }
+  });
+
+  it('can be started again, and leaves nothing behind for whoever has the tablet next', async () => {
+    for (const token of [ok(await email.askToJoin('left@example.com', '', ip())).token, await proven('left2@example.com')]) {
+      email.dropJoin(token);
+      expect(email.joinStep(token)).toBeNull();
+      expect(email.finishJoining(token, 'Somebody else', true, ip())).toHaveProperty('error');
+    }
+    // Only that: a code for signing in isn't touched.
+    const { address } = await withEmail();
+    const signin = ok(askToSignIn(address, ip()));
+    email.dropJoin(signin.token);
+    email.dropJoin(undefined);
+    expect(waitingCode(signin.token, 'signin')).not.toBeNull();
+  });
+
+  it('has replaced the form with a username, except for a new site’s first account', async () => {
+    const form = { username: 'oldform', displayName: 'Old', password: PW, confirmPassword: PW, signupCode: '', agreedToTerms: true };
+    expect(auth.usernameSignup()).toBe(false);
+    expect(await auth.signUp(form, ip())).toEqual({ error: expect.stringMatching(/with an email/) });
+    delete process.env.EMAIL_FROM;
+    expect(auth.usernameSignup()).toBe(true);
+    expect(await auth.signUp(form, ip())).toHaveProperty('user');
+    expect(await email.askToJoin('nomail@example.com', '', ip())).toHaveProperty('error');
+  });
+});
+
+describe('an account made with an email', () => {
+  beforeEach(() => void sql('UPDATE users SET created_at = 0').run());
+
+  it('never shows its made-up username, and can’t be signed in to with it', async () => {
+    const dave = await joined();
+    expect([email.signInName(dave), email.ownHandle(dave)]).toEqual([dave.address, dave.address]);
+    for (const typed of [dave.username, dave.address]) for (const password of ['', PW, dave.username]) expect(await signIn(typed, password, ip())).toHaveProperty('error');
+    expect(askToSignIn(dave.username, ip())).toHaveProperty('error');
+    expect(auth.validateSignup(dave.username, 'Dave', PW)).not.toBeNull();
+    const a = await boss();
+    const shown = admin.recentActions();
+    admin.rename(a.session, dave.id, 'David');
+    expect(admin.recentActions().actions[0].person).toMatchObject({ handle: `#${dave.id}`, name: 'David' });
+    expect(JSON.stringify([shown, admin.recentActions()])).not.toContain('new:');
+  });
+
+  it('can have a password, for ten minutes after a code or with a reset link', async () => {
+    const [dave, lost] = [await joined(), await joined()];
+    expect(await auth.changePassword(dave.id, '', PW)).not.toBeNull();
+    expect(await auth.choosePassword(signedIn(dave.id), dave.id, PW)).toMatch(/with a code\. Sign out/);
+    expect(await auth.choosePassword(dave.session, dave.id, PW)).toBeNull();
+    expect(await signIn(dave.address, PW, ip())).toMatchObject({ user: { id: dave.id } });
+    // Lost the mailbox: a link, then the new address, without another code from the old one.
+    const link = createPasswordReset(lost.id, (await boss()).id)!.token;
+    expect(await auth.redeemPasswordReset(link, PW)).toHaveProperty('id');
+    const asked = ok(await askToAdd(lost, signedIn(lost.id), 'found@example.com', PW));
+    expect(confirmAddress(lost, null, asked.token, codeIn(sent.at(-1)))).toEqual({ email: 'found@example.com' });
+  });
+
+  it('can change its address but never lose it', async () => {
+    const dave = await joined();
+    const a = await boss();
+    expect(await askToAdd(dave, signedIn(dave.id), 'elsewhere@example.com', '')).toEqual({ error: email.NEEDS_CODE });
+    // Not while signing out would leave them with no way back in.
+    const add = sql("INSERT INTO email_log (at, kind) VALUES (?, 'signin')");
+    for (let i = 0; i < mail.MAIL_A_DAY.signin; i++) add.run(Date.now());
+    expect(email.needsCode()).toMatch(/stay signed in/);
+    sql('DELETE FROM email_log').run();
+    expect(email.needsCode()).toBe(email.NEEDS_CODE);
+    expect(await email.removeAddress(dave, dave.session, '')).toMatch(/can’t be taken off/);
+    expect(() => admin.removeEmail(a.session, dave.id)).toThrow(/nothing else to sign in with/);
+    await auth.choosePassword(dave.session, dave.id, PW);
+    expect(await email.removeAddress(dave, dave.session, PW)).toMatch(/can’t be taken off/);
+    expect(emailOf(dave.id)).toBe(dave.address);
+    const asked = ok(await askToAdd(dave, signedIn(dave.id, { code: true }), 'dave-moved@example.com', ''));
+    expect(confirmAddress(dave, null, asked.token, codeIn(sent.at(-1)))).toEqual({ email: 'dave-moved@example.com' });
+  });
+
+  it('says what to do when somebody made it by mistake, and frees the address once it’s deleted', async () => {
+    const [a, real] = [await boss(), await person('Gran')];
+    const spare = await joined('gran-spare@example.com', 'Gran');
+    const add = async () => {
+      const asked = ok(await askToAdd(real, signedIn(real.id), 'gran-spare@example.com', PW));
+      return confirmAddress(real, null, asked.token, codeIn(sent.at(-1)));
+    };
+    expect(await add()).toEqual({ error: expect.stringMatching(/an account of its own, called Gran\. .*delete it/), over: true });
+    expect(() => admin.deleteAccount(a.session, spare.id, 'gran')).toThrow(`Type #${spare.id} to confirm.`);
+    admin.deleteAccount(a.session, spare.id, `#${spare.id}`);
+    expect(await add()).toEqual({ email: 'gran-spare@example.com' });
+  });
+
+  it('is found by its number, never by the letters nobody sees, and needs a password to be an admin', async () => {
+    const [a, dave] = [await boss(), await joined()];
+    const found = (text: string) => admin.listAccounts(text).accounts.map((x) => x.id);
+    expect(found(`#${dave.id}`)).toEqual([dave.id]);
+    expect(found(dave.username)).toEqual([]);
+    expect(found('new:')).toEqual([]);
+    expect(found(dave.address)).toEqual([dave.id]);
+    expect(() => admin.setAdmin(a.session, dave.id, true)).toThrow(/hasn’t chosen a password/);
+    await auth.choosePassword(dave.session, dave.id, PW);
+    admin.setAdmin(a.session, dave.id, true);
+    expect(auth.getUser(dave.id)).toMatchObject({ isAdmin: true });
+    admin.setAdmin(a.session, dave.id, false);
+  });
+
+  it('comes back from being switched off as it was', async () => {
+    const [a, dave] = [await boss(), await joined()];
+    admin.disable(a.session, dave.id);
+    const during = ok(askToSignIn(dave.address, ip()));
+    await posted();
+    expect(sent.filter((m) => m.to === dave.address)).toHaveLength(1); // only the one for signing up
+    expect(signInWithCode(during.token, '000000', ip())).toHaveProperty('error');
+    admin.enable(a.session, dave.id);
+    expect(row(dave.id).password_hash).toBeNull();
+    const back = ok(askToSignIn(dave.address, ip()));
+    await posted();
+    expect(signInWithCode(back.token, codeIn(sent.at(-1)), ip())).toMatchObject({ user: { id: dave.id } });
+  });
+
+  it('doesn’t show its address to anybody else at a table', async () => {
+    const dave = await joined('marker-new@example.com');
+    const others = [await person(), await person(), await joined('marker-new2@example.com')];
+    const id = games.createGame(dave.id, 'Season', normalizeSettings({}));
+    for (const u of others) games.joinGame(id, u.id);
+    games.performAction(id, dave.id, { type: 'start' });
+    const seen = JSON.stringify([dave, ...others].flatMap((u) => [games.getGameView(id, u.id), games.listGamesForUser(u.id), userOverview(u.id, '')]).concat([games.getPlayers(id)] as never));
+    expect(/marker-new|example\.com/i.test(seen)).toBe(false);
+  });
+});
+
 describe('whatever changes how somebody gets in', () => {
+  beforeEach(() => void sql('UPDATE users SET created_at = 0').run());
+
   it.each(['password', 'chosen', 'link', 'email', 'removed', 'signOut', 'disable', 'removeEmail', 'delete'])('cancels every code and link still out there: %s', async (how) => {
     const a = await boss();
     const p = await withEmail();
@@ -507,6 +856,11 @@ describe('whatever changes how somebody gets in', () => {
     const code = codeIn(sent.findLast((m) => m.to === p.address));
     const adding = ok(await askToAdd(p, p.session, `intruder${made}@example.com`, PW));
     const addCode = codeIn(sent.at(-1));
+    // Two more were signing up with the address: one hasn't typed the code yet, and one was asked "Carry on as them?"
+    const [typing, asked2] = [ok(await email.askToJoin(p.address, '', ip())), ok(await email.askToJoin(p.address.toUpperCase(), '', ip()))];
+    const [typingCode, askedCode] = [codeIn(sent.at(-2)), codeIn(sent.at(-1))];
+    ok(email.checkJoinCode(asked2.token, askedCode, ip()));
+    expect(email.joinStep(asked2.token)).toMatchObject({ step: 'account' });
 
     if (how === 'password') expect(await auth.changePassword(p.id, PW, 'my-new-password')).toBeNull();
     if (how === 'chosen') expect(await auth.choosePassword(session, p.id, 'my-new-password')).toBeNull();
@@ -521,6 +875,11 @@ describe('whatever changes how somebody gets in', () => {
     expect(signInWithCode(signin.token, code, ip())).toMatchObject({ over: true });
     expect(confirmAddress(p, p.session, adding.token, addCode)).toMatchObject({ over: true });
     expect(auth.findPasswordReset(link)).toBeNull();
+    // Moving the account elsewhere leaves theirs working, but not for this account: nobody has that address now.
+    const after = email.checkJoinCode(typing.token, typingCode, ip());
+    if (how === 'email') expect(email.joinStep(typing.token)).toMatchObject({ step: 'name' });
+    else expect(after).toMatchObject({ over: true });
+    expect(email.joinAsHolder(asked2.token)).toHaveProperty('error');
     expect(emailOf(p.id)).not.toBe(`intruder${made}@example.com`);
     // And nobody else's.
     expect(waitingCode(theirs.token, 'signin')).not.toBeNull();
@@ -700,6 +1059,10 @@ describe('sending', () => {
     expect(await one()).toBeNull();
     expect(await one({ to: 'to@example.com.evil.example' })).toBe('not_on_dev_list');
     expect(sent).toHaveLength(1);
+    // The same mailbox under another name, for trying out new accounts.
+    expect(await one({ to: 'to+friend@example.com' })).toBeNull();
+    expect(await one({ to: 'nobody+to@example.com' })).toBe('not_on_dev_list');
+    expect(await one({ to: 'to+x@example.org' })).toBe('not_on_dev_list');
   });
 
   it('is off without a key anywhere but a developer’s own computer, and then nothing is offered', async () => {
@@ -720,26 +1083,28 @@ describe('sending', () => {
 });
 
 describe('small things that would matter if they slipped', () => {
-  it('one person can ask for five in 15 minutes and ten a day for their own account, even without a password', async () => {
+  it('one person can ask for five a day for their own account, even without a password', async () => {
     const p = await person();
     fakeDay();
     let allowed = 0;
     for (let quarter = 0; quarter < 3; quarter++) {
       for (let i = 0; i < 6; i++) allowed += 'token' in (await askToAdd(p, signedIn(p.id, { code: true }), `v${quarter}${i}@example.com`, '')) ? 1 : 0;
-      expect(allowed).toBe(Math.min(10, (quarter + 1) * 5));
+      expect(allowed).toBe(5);
       vi.setSystemTime(Date.now() + 16 * MINUTE);
     }
-    expect(sent).toHaveLength(10);
+    expect(sent).toHaveLength(5);
   });
-  it('one place can ask 30 times a day', () => {
+  it('one place can ask 20 times a day, to sign in and to sign up together', async () => {
     const here = ip();
     fakeDay();
     let allowed = 0;
     for (let i = 0; i < 60; i++) {
-      if (i % 10 === 0) vi.setSystemTime(Date.now() + 16 * MINUTE);
-      allowed += 'token' in askToSignIn(`day${i}@example.com`, here) ? 1 : 0;
+      if (i % 15 === 0) vi.setSystemTime(Date.now() + 16 * MINUTE);
+      allowed += 'token' in (i % 2 ? askToSignIn(`day${i}@example.com`, here) : await email.askToJoin(`day${i}@example.com`, '', here)) ? 1 : 0;
     }
-    expect(allowed).toBe(30);
+    expect(allowed).toBe(20);
+    // Somebody who keeps at it can't use up either's day.
+    expect(Math.min(mail.MAIL_A_DAY.signin, mail.MAIL_A_DAY.signup)).toBeGreaterThan(20);
   });
   it('one account is sent 15 a day, whichever names are used', async () => {
     const gran = await withEmail();
@@ -834,7 +1199,7 @@ describe('small things that would matter if they slipped', () => {
     await auth.changePassword(p.id, PW, 'my-new-password');
     await email.removeAddress(p, p.session, 'my-new-password');
     await posted();
-    expect(sent.map((m) => m.text)).toEqual([expect.stringMatching(/^The password on your/), expect.stringMatching(/^This email address was just taken off/)]);
+    expect(sent.map((m) => m.text)).toEqual([expect.stringMatching(/^A new password was just set/), expect.stringMatching(/^This email address was just taken off/)]);
   });
   it('search finds an address with capitals in it', async () => {
     const p = await withEmail('MixedCase@Example.com');

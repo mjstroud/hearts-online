@@ -7,8 +7,10 @@ import { DISPLAY_NAME_MAX_UNITS } from '../../../lib/names';
 import { type AccountChange, AdminError, changeAccount, getAccount, linksMadeBy, makeHostAsAdmin, unfinishedGames } from '../../../lib/server/admin';
 import { accountId } from '../../../lib/server/admin-api';
 import { isAdmin, proveSession, provenUntil, unproveSession } from '../../../lib/server/auth';
+import { signInName } from '../../../lib/server/email';
 import { emailOn } from '../../../lib/server/mail';
 import { cameFromHere, readForm, siteOrigin } from '../../../lib/server/http';
+import { adminHandle, hasUsername } from '../../../lib/usernames';
 
 const user = Astro.locals.user!;
 const { session } = Astro.locals;
@@ -29,7 +31,7 @@ const DONE: Record<string, string> = {
   removeEmail: 'Email address removed. They can sign in with their username and password. Any reset link is cancelled too.',
   signOut: 'Signed out everywhere. Any reset link is cancelled too.',
   disable: 'Account switched off, and signed out everywhere.',
-  enable: 'Account switched back on. They can sign in with the password they had.',
+  enable: 'Account switched back on. They can sign in as they did before.',
   giveAdmin: 'They’re an admin now.',
   takeAdmin: 'They aren’t an admin any more. Any reset link they made and nobody used is cancelled.',
   makeHost: 'The game has a new host.',
@@ -85,7 +87,7 @@ const hosting = games.filter((g) => g.hostId === id);
           <Avatar name={account.name} seed={account.username} src={avatarSrc(account.avatarId)} size={52} />
           <div class="head-text">
             <h1 class="display name" title={account.name}>{account.name}</h1>
-            <span class="faint small">@{account.username} · joined {when(account.createdAt)}</span>
+            <span class="faint small">{adminHandle(account)} · joined {when(account.createdAt)}</span>
             {(account.email || emailOn()) && <span class="faint small" title={account.email ?? undefined}>{account.email ?? 'No email yet'}</span>}
           </div>
         </div>
@@ -122,7 +124,7 @@ const hosting = games.filter((g) => g.hostId === id);
         )
       }
 
-      <AdminUnlock until={until} error={unlockError} username={user.username} />
+      <AdminUnlock until={until} error={unlockError} username={signInName(user)} />
 
       {
         until !== null && (
@@ -130,9 +132,10 @@ const hosting = games.filter((g) => g.hostId === id);
             {!account.disabled && (
               <form method="post" action={here} class="panel panel-pad stack do">
                 <input type="hidden" name="action" value="resetLink" />
-                <h2 class="panel-title">Forgotten password</h2>
+                <h2 class="panel-title">Can’t get in</h2>
                 <p class="muted small">
-                  A link for choosing a new one, for you to text to them.
+                  For a forgotten password, or a mailbox they’ve lost: a link for you to text to them. It lets them choose a password, and then change
+                  their email.
                   {account.resetUntil && ' There’s one out already. Making another cancels it.'}
                 </p>
                 <button class="btn btn-primary" type="submit">
@@ -153,7 +156,18 @@ const hosting = games.filter((g) => g.hostId === id);
               </button>
             </form>
 
-            {account.email && !isMe && (
+            {account.email && !isMe && !hasUsername(account.username) && (
+              <section class="panel panel-pad stack do">
+                <h2 class="panel-title">Email</h2>
+                <p class="muted small">
+                  <strong>{account.email}</strong> is how they sign in, so it can’t be taken off. If they’ve lost that mailbox, send them a reset
+                  link: it lets them change it. If this account is a spare that somebody made by mistake, delete it, and the address is free
+                  for their real one.
+                </p>
+              </section>
+            )}
+
+            {account.email && !isMe && hasUsername(account.username) && (
               <form method="post" action={here} class="panel panel-pad stack do">
                 <input type="hidden" name="action" value="removeEmail" />
                 <h2 class="panel-title">Email</h2>
@@ -202,7 +216,7 @@ const hosting = games.filter((g) => g.hostId === id);
               <div>
                 <strong>{g.name}</strong>
                 <p class="muted small">
-                  {g.status === 'lobby' ? 'Waiting room' : 'In play'} · last change {when(g.updatedAt)} · {g.hostId === id ? 'they host it' : `@${g.hostUsername} (${g.hostName}) hosts it`}
+                  {g.status === 'lobby' ? 'Waiting room' : 'In play'} · last change {when(g.updatedAt)} · {g.hostId === id ? 'they host it' : `${adminHandle({ id: g.hostId, username: g.hostUsername })} (${g.hostName}) hosts it`}
                 </p>
               </div>
               {until !== null && g.others.length > 0 && (
@@ -215,7 +229,7 @@ const hosting = games.filter((g) => g.hostId === id);
                     </option>
                     {g.others.map((p) => (
                       <option value={p.id}>
-                        @{p.username} · {p.name}
+                        {adminHandle(p)} · {p.name}
                       </option>
                     ))}
                   </select>
@@ -242,7 +256,7 @@ const hosting = games.filter((g) => g.hostId === id);
               {linksMade.map((p) => (
                 <li>
                   <a href={`/admin/accounts/${p.id}`}>
-                    @{p.username} ({p.name})
+                    {adminHandle(p)} ({p.name})
                   </a>
                 </li>
               ))}
@@ -307,7 +321,7 @@ const hosting = games.filter((g) => g.hostId === id);
                   )}
                   <label class="field">
                     <span>
-                      Type <em>{account.username}</em> to confirm
+                      Type <em>{hasUsername(account.username) ? account.username : `#${account.id}`}</em> to confirm
                     </span>
                     <input class="input" name="confirm" required autocomplete="off" autocapitalize="none" spellcheck="false" />
                   </label>

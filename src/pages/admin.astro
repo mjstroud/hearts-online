@@ -15,8 +15,10 @@ import {
   setCatPhoto,
 } from '../lib/server/admin';
 import { type CatSummary, confirmPassword, findCat, isAdmin, listCats, proveSession, provenUntil, signupCodeRequired, unproveSession } from '../lib/server/auth';
+import { signInName } from '../lib/server/email';
 import { cameFromHere, readForm } from '../lib/server/http';
 import { makeBackup, siteStatus } from '../lib/server/site-status';
+import { adminHandle } from '../lib/usernames';
 
 const user = Astro.locals.user!;
 const { session } = Astro.locals;
@@ -88,8 +90,8 @@ const { accounts, total, withEmail } = listAccounts(search);
 const cats = listCats();
 const before = Astro.url.searchParams.get('before');
 const { actions, older } = recentActions(before);
-/** Username first: a name can be anything, someone else's username included. */
-const named = (p: RecordName) => (p.username === null ? p.name : `@${p.username} (${p.name})`);
+/** The handle first: a name can be anything, someone else's username included. */
+const named = (p: RecordName) => (p.handle === null ? p.name : `${p.handle} (${p.name})`);
 const DID: Record<AdminActionName, string> = {
   resetLink: 'made a reset link for',
   rename: 'renamed',
@@ -180,7 +182,7 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
         </dl>
       </section>
 
-      <AdminUnlock until={until} error={unlockError} username={user.username} />
+      <AdminUnlock until={until} error={unlockError} username={signInName(user)} />
 
       <form method="post" action="/admin#signups" class="panel panel-pad signups" id="signups">
         <input type="hidden" name="intent" value="signups" />
@@ -218,7 +220,7 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
                     <span class="who-text">
                       <strong title={a.name}>{a.name}</strong>
                       <span class="faint small">
-                        @{a.username} · joined {when(a.createdAt)}
+                        {adminHandle(a)} · joined {when(a.createdAt)}
                       </span>
                     </span>
                     <span class="badges">
@@ -313,7 +315,7 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
           not a phone, keep the file somewhere private, and delete it within 30 days. It asks for your password every time.
         </p>
         {backupError && <p class="alert" role="alert">{backupError}</p>}
-        <input type="text" name="username" value={user.username} autocomplete="username" hidden />
+        <input type="text" name="username" value={signInName(user)} autocomplete="username" hidden />
         <div class="backup-row">
           <label class="field">
             <span>Your password, again</span>
@@ -336,7 +338,7 @@ const pickHref = (username: string) => `/admin?cat=${encodeURIComponent(username
                   <span>
                     {named(r.admin)} {DID[r.action] ?? r.action}{' '}
                     {r.person &&
-                      (r.person.username !== null && !r.person.isBot ? <a href={`/admin/accounts/${r.person.id}`}>{named(r.person)}</a> : named(r.person))}
+                      (r.person.handle !== null && !r.person.isBot ? <a href={`/admin/accounts/${r.person.id}`}>{named(r.person)}</a> : named(r.person))}
                     {r.game && (r.game.name === null ? ' in a game since deleted' : ` in “${r.game.name}”`)}
                   </span>
                 </li>
