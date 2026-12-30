@@ -626,13 +626,13 @@ describe('settings', () => {
     expect(normalizeSettings({ scoreLimit: -5 })).toMatchObject({ scoreLimit: null });
   });
 
-  it('turns the pace options on by default, for games already running too', () => {
+  it('turns early ending on by default, for games already running too, and forced cards on for good', () => {
     expect(DEFAULT_SETTINGS).toMatchObject({ autoPlayLast: true, autoFinish: true });
     // Settings stored before these options existed.
     const stored = { scoreLimit: 250, jackOfDiamonds: true, shootTheMoon: true, shootTheSun: true, noPointsOnFirstTrick: true, moveTimer: null, showWatches: false };
     expect(normalizeSettings(stored)).toEqual({ ...stored, autoPlayLast: true, autoFinish: true, restaurant: false });
-    expect(normalizeSettings({ autoPlayLast: false, autoFinish: false })).toMatchObject({ autoPlayLast: false, autoFinish: false });
-    expect(normalizeSettings({ autoPlayLast: 'off', autoFinish: 0 })).toMatchObject({ autoPlayLast: true, autoFinish: true });
+    expect(normalizeSettings({ autoPlayLast: false, autoFinish: false })).toMatchObject({ autoPlayLast: true, autoFinish: false });
+    expect(normalizeSettings({ autoFinish: 0 })).toMatchObject({ autoPlayLast: true, autoFinish: true });
   });
 
   it('leaves restaurant mode off, for games already running too, until a host turns it on', () => {
@@ -643,7 +643,7 @@ describe('settings', () => {
   });
 
   it('lists the settings a host may change once cards are dealt', () => {
-    expect(MID_GAME_SETTINGS).toEqual(['scoreLimit', 'moveTimer', 'showWatches', 'autoPlayLast', 'autoFinish', 'restaurant']);
+    expect(MID_GAME_SETTINGS).toEqual(['scoreLimit', 'moveTimer', 'showWatches', 'autoFinish', 'restaurant']);
     for (const key of MID_GAME_SETTINGS) expect(DEFAULT_SETTINGS).toHaveProperty(key);
   });
 });

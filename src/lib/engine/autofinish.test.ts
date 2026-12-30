@@ -314,25 +314,15 @@ describe('auto-finish in gamePlay', () => {
     checkRecord(r);
   });
 
-  it('leaves a lone final trick to autoPlayLast, so the table sees it played', () => {
-    for (const autoPlayLast of [true, false]) {
-      const { game, hand } = playScript(OFF);
-      expect(playTricks(game, hand, 1, OFF)).toBeNull(); // trick 10
-      const settings = { ...S, autoPlayLast };
-      const r = playTricks(game, hand, 1, settings); // trick 11: now nothing left can score
-      if (autoPlayLast) {
-        // Trick 12 is played like any other (the server plays it for everyone after the usual pause).
-        expect(r).toBeNull();
-        expect(isFinalTrick(hand)).toBe(true);
-        const last = playTricks(game, hand, 1, settings)!;
-        expect(Object.keys(last)).not.toContain('autoFrom');
-        checkRecord(last);
-      } else {
-        expect(r!.autoFrom).toBe(12);
-        expect(r!.scores).toEqual([0, 1, 16, -1]);
-        checkRecord(r!);
-      }
-    }
+  it('leaves a lone final trick to play itself, so the table sees it played', () => {
+    const { game, hand } = playScript(OFF);
+    expect(playTricks(game, hand, 1, OFF)).toBeNull(); // trick 10
+    // Trick 11: now nothing left can score, but trick 12 is played like any other (by the server, after the usual pause).
+    expect(playTricks(game, hand, 1, S)).toBeNull();
+    expect(isFinalTrick(hand)).toBe(true);
+    const last = playTricks(game, hand, 1, S)!;
+    expect(Object.keys(last)).not.toContain('autoFrom');
+    checkRecord(last);
   });
 
   /** Play a hand out in full with no auto-finish, noting every card, so it can be replayed. */
@@ -356,41 +346,37 @@ describe('auto-finish in gamePlay', () => {
     return out;
   }
 
-  it.each([4, 5])('takes over at the first chance, never for a lone final trick with autoPlayLast on (%i players)', (players) => {
+  it.each([4, 5])('takes over at the first chance, never for a lone final trick (%i players)', (players) => {
     const hands = corpus(players, 400, 70 + players);
-    const seen = { early: 0, lastOnly: 0, lastWhenOff: 0 };
+    const seen = { early: 0, lastOnly: 0 };
     for (const { start, plays, full, settings } of hands) {
       const total = start.dealt[0].length;
-      for (const autoPlayLast of [true, false]) {
-        for (const autoFinish of [true, false]) {
-          const s = { ...settings, autoPlayLast, autoFinish };
-          const game = gameOf(structuredClone(start));
-          let r: HandRecord | null = null;
-          for (const p of plays) {
-            r = gamePlay(game, p.seat, p.card, s, seeded(3)).completedHand;
-            if (r) break;
-          }
-          expect(r).not.toBeNull();
-          const rec = r!;
-          checkRecord(rec);
-          expect(outcome(rec)).toEqual(outcome(full));
-          // The first finished trick after which the rule allows it.
-          let first: number | null = null;
-          for (let k = 1; k < total && first === null; k++) {
-            const tricks = full.tricks.slice(0, k);
-            if (canAutoFinish(tricks, players, s) && (total - k >= 2 || !autoPlayLast)) first = k;
-          }
-          expect(rec.autoFrom ?? null).toBe(autoFinish && first !== null ? first + 1 : null);
-          if (autoPlayLast) expect(rec.autoFrom).not.toBe(total);
-          if (autoFinish && rec.autoFrom && rec.autoFrom < total) seen.early++;
-          if (autoFinish && autoPlayLast && !rec.autoFrom && canAutoFinish(full.tricks.slice(0, total - 1), players, s)) seen.lastOnly++;
-          if (autoFinish && !autoPlayLast && rec.autoFrom === total) seen.lastWhenOff++;
+      for (const autoFinish of [true, false]) {
+        const s = { ...settings, autoFinish };
+        const game = gameOf(structuredClone(start));
+        let r: HandRecord | null = null;
+        for (const p of plays) {
+          r = gamePlay(game, p.seat, p.card, s, seeded(3)).completedHand;
+          if (r) break;
         }
+        expect(r).not.toBeNull();
+        const rec = r!;
+        checkRecord(rec);
+        expect(outcome(rec)).toEqual(outcome(full));
+        // The first finished trick after which the rule allows it.
+        let first: number | null = null;
+        for (let k = 1; k < total && first === null; k++) {
+          const tricks = full.tricks.slice(0, k);
+          if (canAutoFinish(tricks, players, s) && total - k >= 2) first = k;
+        }
+        expect(rec.autoFrom ?? null).toBe(autoFinish && first !== null ? first + 1 : null);
+        expect(rec.autoFrom).not.toBe(total);
+        if (autoFinish && rec.autoFrom && rec.autoFrom < total) seen.early++;
+        if (autoFinish && !rec.autoFrom && canAutoFinish(full.tricks.slice(0, total - 1), players, s)) seen.lastOnly++;
       }
     }
     // Every branch was exercised.
     expect(seen.early).toBeGreaterThan(10);
     expect(seen.lastOnly).toBeGreaterThan(0);
-    expect(seen.lastWhenOff).toBeGreaterThan(0);
   });
 });
