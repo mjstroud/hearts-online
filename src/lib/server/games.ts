@@ -162,7 +162,7 @@ function touchClock(state: GameState | null, force = false) {
 
 /**
  * The one rule for seats the server is about to play: the cats, anyone a cat is sitting in for,
- * and (with autoPlayLast) every seat in the final trick. Alerts, /games badges, the move timer and
+ * and every seat in the final trick. Alerts, /games badges, the move timer and
  * the computer players all follow it. Only while someone is still at the table, so a table
  * everyone has walked away from pauses instead of playing itself forever, final trick included.
  * At a playtest table on manual the owner drives every seat, so the server plays none.
@@ -172,19 +172,19 @@ function serverPlays(game: GameRecord, players: SeatedPlayer[]): (seat: number) 
   const autopilot = game.state?.autopilot ?? [];
   const someoneHere = players.some((p) => !p.isBot && !autopilot[p.seat]);
   const hand = game.state?.hand;
-  const lastTrick = someoneHere && game.settings.autoPlayLast && !!hand && isFinalTrick(hand);
+  const lastTrick = someoneHere && !!hand && isFinalTrick(hand);
   return (seat) => !!players[seat]?.isBot || (!!autopilot[seat] && someoneHere) || lastTrick;
 }
 
 /**
- * The one card a person on turn could play, when that's all they can do and autoPlayLast is on. A
+ * The one card a person on turn could play, when that's all they can do. A
  * follower's goes down at once, like a queued card (playQueued); a lead waits the cats' pause, so the
  * finished trick can be seen. Kept out of serverPlays on purpose: that would stop the move clock and
  * drop them from "waiting on" for the whole table, which says their hand is down to one choice.
  */
 function onlyPlay(game: GameRecord, players: SeatedPlayer[]): Card | null {
   const hand = game.state?.hand;
-  if (!game.settings.autoPlayLast || game.status !== 'active' || !hand || hand.phase !== 'playing' || hand.turn === null) return null;
+  if (game.status !== 'active' || !hand || hand.phase !== 'playing' || hand.turn === null) return null;
   if (game.mode === 'playtest' && game.dev.botMode === 'manual') return null;
   // The final trick, the cats and anyone a cat is sitting in for are serverPlays' business.
   if (isFinalTrick(hand) || !players[hand.turn] || players[hand.turn].isBot || game.state?.autopilot?.[hand.turn]) return null;
@@ -953,6 +953,8 @@ function validSettings(input: unknown): input is Partial<GameSettings> {
   return Object.entries(input).every(([key, value]) => {
     if (key === 'scoreLimit') return value === null || (Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 1_000_000);
     if (key === 'moveTimer') return value === null || MOVE_TIMER_OPTIONS.includes(value as number);
+    // Forced cards always play themselves now.
+    if (key === 'autoPlayLast') return false;
     // Every other setting is a switch.
     return Object.hasOwn(DEFAULT_SETTINGS, key) && typeof DEFAULT_SETTINGS[key as keyof GameSettings] === 'boolean' && typeof value === 'boolean';
   });
@@ -1506,7 +1508,7 @@ function botTurn(gameId: string): { changed: boolean; events: TableEvent[] } {
     const mark = faceUpMark(state);
     let changed = false;
 
-    // A forced lead, or a forced card left waiting by a restart, an undo or a settings change.
+    // A forced lead, or a forced card left waiting by a restart or an undo.
     const forced = onlyPlay(game, players) !== null;
     const deadline = moveDeadline(game, players);
     if (!forced && deadline !== null && now() >= deadline) {

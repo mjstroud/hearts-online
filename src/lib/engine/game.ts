@@ -93,13 +93,13 @@ export function gamePlay(game: GameState, seat: number, card: Card, settings: Ga
 }
 
 /**
- * Whether to end the hand early after a trick. A lone final trick is left to autoPlayLast when
- * that's on, so the table still sees its cards played (after the usual pause) and counts it.
+ * Whether to end the hand early after a trick. A lone final trick is left to play
+ * itself, so the table still sees its cards played (after the usual pause) and counts it.
  */
 function autoFinishes(hand: HandState, settings: GameSettings): boolean {
   if (!settings.autoFinish) return false;
   const left = hand.dealt[0].length - hand.tricks.length;
-  return (left >= 2 || !settings.autoPlayLast) && canAutoFinish(hand.tricks, hand.numPlayers, settings);
+  return left >= 2 && canAutoFinish(hand.tricks, hand.numPlayers, settings);
 }
 
 /** Deal on after a finished game: totals carry over, and hand numbers and the pass rotation continue. */

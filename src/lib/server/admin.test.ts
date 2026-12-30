@@ -16,6 +16,7 @@ const { sendChat } = await import('./chat');
 const { userOverview } = await import('./stats');
 const { clearAttempts } = await import('./rate-limit');
 const { normalizeSettings } = await import('../engine/rules');
+const { startHand } = await import('../engine/hand');
 const { TERMS_VERSION } = await import('../terms');
 
 const { createPasswordReset, createSession, createUser, ensureAdmin, findPasswordReset, getSessionUser, getUser, proveSession, redeemPasswordReset, signIn } = auth;
@@ -459,12 +460,17 @@ describe('switching an account off', () => {
 describe('a game someone shut out was playing', () => {
   it.each(['disable', 'delete'])('never plays a card they’d queued before the %s', async (action) => {
     const { id, users } = await table();
-    // Random hands: a forced card is played for whoever's turn it is, queued or not.
-    games.performAction(id, users[0].id, { type: 'settings', settings: { autoPlayLast: false } });
     const a = await boss();
     const act = (seat: number, move: object) => games.performAction(id, users[seat].id, move as never);
     const hand = () => games.loadGame(id)!.state!.hand!;
-    for (let seat = 0; seat < 4; seat++) if (!hand().passes[seat] && hand().phase === 'passing') act(seat, { type: 'pass', cards: hand().hands[seat].slice(0, 3) });
+    // Seat 0 leads the 2♣, and nobody after it is down to one card: that would be played for them, queued or not.
+    const dealt = startHand(1, 4, [
+      ['2C', '3C', '4C', '5C', '6C', '7C', '2D', '3D', '4D', '5D', '6D', '7D'],
+      ['8C', '9C', 'TC', '8D', '9D', 'TD', '2S', '3S', '4S', '5S', '6S', '7S'],
+      ['JD', 'QD', 'KD', 'AD', '8S', '9S', 'TS', 'JS', '2H', '3H', '4H', '5H'],
+      ['JC', 'QC', 'KC', 'AC', 'QS', 'KS', 'AS', '6H', '7H', '8H', '9H', 'TH'],
+    ], ['JH', 'QH', 'KH', 'AH'], 0);
+    sql('UPDATE games SET state = ? WHERE id = ?').run(JSON.stringify({ ...games.loadGame(id)!.state!, hand: dealt }), id);
     const leader = hand().turn!;
     const play = (seat: number) => act(seat, { type: 'play', card: games.getGameView(id, users[seat].id)!.table!.legal[0] });
     play(leader);
