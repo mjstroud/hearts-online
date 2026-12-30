@@ -978,6 +978,11 @@
       font-size: 12px;
     }
 
+    /* Its own limit too, or a long name stretches it well past what's cut short inside. */
+    .at-row .plaque {
+      max-width: min(102px, 100%);
+    }
+
     .at-row .plaque-text {
       max-width: min(84px, 100%);
     }

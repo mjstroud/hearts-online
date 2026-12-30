@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import { dominoBoard, dominoLines, wouldScore } from '../../lib/dominoes-client';
+  import { dominoBoard, dominoLines, wentBack, wouldScore } from '../../lib/dominoes-client';
   import { layoutLine, spread } from '../../lib/domino-layout';
   import type { DominoRules, Place, Tile as TileId } from '../../lib/engine/dominoes/types';
   import { fly, scale } from '../../lib/motion';
@@ -36,7 +36,8 @@
     untrack(() => {
       if (next === prev) return;
       const lines = live ? dominoLines(prev, next, nameOf, me) : [];
-      if (prev.handNumber !== next.handNumber) sayer.hush();
+      // A new hand, or a move taken back: what was said isn't so any more.
+      if (prev.handNumber !== next.handNumber || wentBack(prev, next)) sayer.hush();
       else if (ui.ended) sayer.finish(...lines);
       else sayer.say(...lines);
       prev = next;
@@ -97,7 +98,7 @@
     if (me === null) return 'You are watching this game.';
     if (myTurn) {
       if (!b.myHand.length) return 'You’re out!';
-      if (b.stuck) return b.stuck === 'draw' ? 'Nothing fits, so you draw…' : 'Nothing fits and there’s nothing left to draw, so you pass…';
+      if (b.stuck) return b.stuck === 'draw' ? 'Nothing fits, so you draw…' : `Nothing fits${rules.draw ? ' and there’s nothing left to draw' : ''}, so you pass…`;
       if (picked && places.length > 1) return `Where does the ${tileName(picked)} go? Tap a spot on the table.`;
       if (picked) return `Tap the ${tileName(picked)} again to play it.`;
       if (!b.line.length) return 'You lead. Play any tile.';
@@ -119,8 +120,10 @@
     {#if layout}
       {#each b.line as p, i (p.tile)}
         {@const spot = layout.tiles[i]}
+        <!-- The slide is inside the turn, so it's turned back to come straight up or down the screen. -->
+        {@const turned = (spot.turn * Math.PI) / 180}
         <div class="put" style={`--u: ${layout.unit}px; ${at(spot, spot.turn)}`} class:newest={i === b.line.length - 1}>
-          <div class="in" in:fly={{ y: from, duration: live ? 260 : 0 }}><Tile tile={p.tile} /></div>
+          <div class="in" in:fly={{ x: from * Math.sin(turned), y: from * Math.cos(turned), duration: live ? 260 : 0 }}><Tile tile={p.tile} /></div>
         </div>
       {/each}
       {#each goals as g (`${g.place.on}.${g.place.exit}`)}
