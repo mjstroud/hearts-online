@@ -19,7 +19,7 @@ export interface GameSettings {
   moveTimer: number | null;
   /** Mark a player who could still shoot the Moon or the Sun (worked out from face-up cards only). */
   showWatches: boolean;
-  /** The final trick plays itself after the usual pause: everyone's last card is forced anyway. */
+  /** A card plays itself when it's the only one its player could play, the whole final trick included. */
   autoPlayLast: boolean;
   /** End a hand early once nothing left can score, as every player can see from the face-up cards. */
   autoFinish: boolean;

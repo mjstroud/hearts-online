@@ -258,7 +258,8 @@ describe('a cat at the table reacts, lightly', () => {
   });
 
   it('never from a seat on autopilot, which is a person’s; a cat may still laugh at its Q♠', () => {
-    const { id, users } = table(['person', 'person', 'cat', 'cat']);
+    // The forced 2♣ stays put, or it would set the cats playing.
+    const { id, users } = table(['person', 'person', 'cat', 'cat'], { autoPlayLast: false });
     deal(id, DEAL, { autopilot: [false, true, false, false] });
     const tab = listen(id, users[0]);
     script = [0, 0, 0, 0, 0, 0];
