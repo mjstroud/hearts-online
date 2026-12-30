@@ -140,11 +140,17 @@ export function finishEuchre(before: GameView, round: NonNullable<GameView['roun
   };
 }
 
+/** Whether a move was taken back: refused, lost on the way, or undone in a playtest. */
+export function wentBack(prev: EuchreBoard, next: EuchreBoard): boolean {
+  const tricks = (b: EuchreBoard) => b.tricksWon.reduce((sum, n) => sum + n, 0);
+  return prev.handNumber === next.handNumber && prev.deal === next.deal && (tricks(next) < tricks(prev) || next.bids.length < prev.bids.length);
+}
+
 /** What to say about what just happened, from two boards in a row. Newest last. */
 export function euchreLines(prev: EuchreBoard | null, next: EuchreBoard, nameOf: (seat: number) => string, me: number | null): Line[] {
   if (!prev) return [];
   if (next.thrownIn && (prev.handNumber !== next.handNumber || prev.deal !== next.deal)) return [{ name: 'Everyone passed', post: '. New deal' }];
-  if (prev.handNumber !== next.handNumber || prev.deal !== next.deal) return [];
+  if (prev.handNumber !== next.handNumber || prev.deal !== next.deal || wentBack(prev, next)) return [];
   const lines: Line[] = [];
   const s = (seat: number) => (seat === me ? '' : 's');
   if (next.trump && !prev.trump && next.maker !== null) {

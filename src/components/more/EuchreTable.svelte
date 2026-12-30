@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import { type Card, SUIT_NAME, SUIT_SYMBOL, type Suit, cardLabel, suitOf } from '../../lib/engine/cards';
-  import { euchreBoard, euchreLines, playHint, topSeat } from '../../lib/euchre-client';
+  import { euchreBoard, euchreLines, playHint, topSeat, wentBack } from '../../lib/euchre-client';
   import { fade, fly } from '../../lib/motion';
   import { createSayer, createWatcher } from '../../lib/say.svelte';
   import type { PlayerView } from '../../lib/types';
@@ -48,7 +48,7 @@
       if (next === prev) return;
       const lines = live ? euchreLines(prev, next, nameOf, me) : [];
       if (ui.ended) sayer.finish(...lines);
-      else if (live) sayer.say(...lines);
+      else if (live && !wentBack(prev, next)) sayer.say(...lines);
       else sayer.hush();
       prev = next;
     });

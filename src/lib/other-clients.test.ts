@@ -126,6 +126,8 @@ describe('a domino table in the browser', () => {
       if (!now) return;
       for (const l of dominoLines(was, now, names, 0)) said.add(`${l.name}${l.post}`.replace(/\d+/g, '#'));
       expect(dominoLines(now, now, names, 0)).toEqual([]);
+      // Taken back: nobody has just scored.
+      if (now.line.length > was.line.length) expect(dominoLines(now, was, names, 0)).toEqual([]);
     });
     expect([...said]).toEqual(
       expect.arrayContaining(['You score #', 'P# scores #', 'P# scores #, double for #', 'You have one tile left', 'P# has one tile left', 'P# scores #, one tile left']),
@@ -184,7 +186,10 @@ describe('a Euchre table in the browser', () => {
     for (let seed = 1; seed <= 10; seed++) {
       playOut(E, 4, DEFAULT_EUCHRE_RULES, seed, 10, ({ before, after }) => {
         const [was, now] = [euchreBoard(before[0])!, euchreBoard(after[0])];
-        if (now) for (const l of euchreLines(was, now, (s) => (s ? `P${s}` : 'You'), 0)) said.add(`${l.name}${l.post}`);
+        const names = (s: number) => (s ? `P${s}` : 'You');
+        if (now) for (const l of euchreLines(was, now, names, 0)) said.add(`${l.name}${l.post}`);
+        // Taken back (refused, or lost on the way): nobody has just done anything.
+        if (now && now.handNumber === was.handNumber) expect(euchreLines(now, was, names, 0)).toEqual([]);
       });
     }
     const all = [...said].join('|');

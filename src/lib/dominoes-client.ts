@@ -98,10 +98,13 @@ export function finishDominoes(before: GameView, round: NonNullable<GameView['ro
   return done(laid(board, last.seat, last.tile, place, rulesOf(before)), paid(before, last.seat, last.points));
 }
 
+/** Whether a move was taken back: refused, lost on the way, or undone in a playtest. */
+export const wentBack = (prev: DominoBoard, next: DominoBoard) => next.line.length < prev.line.length || next.boneyard > prev.boneyard;
+
 /** What to say about what just happened, from two boards in a row. Newest last. */
 export function dominoLines(prev: DominoBoard | null, next: DominoBoard, nameOf: (seat: number) => string, me: number | null): Line[] {
   const act = next.recent.at(-1);
-  if (!act || !prev || prev.handNumber !== next.handNumber) return [];
+  if (!act || !prev || prev.handNumber !== next.handNumber || wentBack(prev, next)) return [];
   const before = prev.recent.at(-1);
   if (before && JSON.stringify(before) === JSON.stringify(act) && prev.line.length === next.line.length && prev.boneyard === next.boneyard) return [];
   const you = act.seat === me;
