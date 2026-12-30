@@ -397,12 +397,12 @@ export const takeAccount = (ip: string): boolean => newToday() < NEW_ACCOUNTS_A_
  */
 export const usernameSignup = (): boolean => !emailOn() || !sql('SELECT 1 FROM users WHERE is_bot = 0').get();
 /** Inside the caller's transaction, once a code has shown the address is theirs and nobody else has it. */
-export function addEmailAccount(email: string, key: string, displayName: string): User {
+export function addEmailAccount(email: string, key: string, displayName: string, passwordHash: string | null): User {
   const t = now();
   const { lastInsertRowid } = sql(
     `INSERT INTO users (username, display_name, password_hash, created_at, terms_version, terms_accepted_at, email, email_key, email_at)
-       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
-  ).run(`new:${randomBytes(8).toString('hex')}`, displayName, t, TERMS_VERSION, t, email, key, t);
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(`new:${randomBytes(8).toString('hex')}`, displayName, passwordHash, t, TERMS_VERSION, t, email, key, t);
   return getUser(Number(lastInsertRowid))!;
 }
 

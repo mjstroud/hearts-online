@@ -807,6 +807,7 @@ try {
       ok('the right one leaves half an hour, in a cookie scripts can’t read', right.status === 303 && !right.cookie && until30 > 28 && until30 < 31 && /HttpOnly/i.test(half) && /SameSite=Lax/i.test(half), half);
       ok('and makes nothing yet', !byEmail('dave@example.com'));
       const named = await ask('/signup', { as: sent.code });
+      ok('the password box is optional, and starts empty', /<input[^>]*name="password"[^>]*>/.test(named.text) && !/<input[^>]*name="password"[^>]*(required|value=)/.test(named.text), named.text.match(/<input[^>]*name="password"[^>]*>/)?.[0]);
       ok('the name step isn’t cached, and says whose it is', named.text.includes('name="displayName"') && named.text.includes('Dave@Example.com') && named.headers.get('cache-control') === 'no-store');
       ok('the sign-in page brings them back to it, but not if they’d rather not', (await ask('/login', { as: sent.code })).to === '/signup' && (await ask('/login?password', { as: sent.code })).status === 200);
       ok('the box has to be ticked', (await post('/signup', { intent: 'create', displayName: 'Dave' }, sent.code)).status === 400 && !byEmail('dave@example.com'));
@@ -844,9 +845,28 @@ try {
       ok('on the page too, as text', whose.text.includes('Carry on as') && !planted(whose.text).length, planted(whose.text));
       ok('with a way to the password form, for whoever has a username', /Already play here with a username\? <a href="\/login\?password"/.test(whose.text));
       ok('it never makes a second one', (await j('/api/auth/create', { name: 'Thief', agree: true }, again.code)).status === 400 && people() === count + 1);
-      const on = await j('/api/auth/create', { carryOn: true }, again.code);
+      const sly = [await j('/api/auth/create', { name: 'Thief', agree: true, password: 'thief-password' }, again.code), await post('/signup', { intent: 'create', displayName: 'Thief', password: 'thief-password', agreeTerms: 'on' }, again.code)];
+      ok('or gives the first one a password', sly.every((r) => r.status === 400 && !r.cookie) && byEmail('dave@example.com').password_hash === null, sly.map((r) => r.status));
+      const on = await j('/api/auth/create', { carryOn: true, password: 'thief-password' }, again.code);
       ok('carrying on signs in, once', !!on.cookie && on.text === '{"ok":true}' && !(await j('/api/auth/create', { carryOn: true }, again.code)).cookie);
       ok('and isn’t a password', !(await ask('/account', { as: on.cookie })).text.includes('name="currentPassword"') && (await ask('/account', { as: on.cookie })).text.includes('name="newPassword"'));
+
+      // With a password, on the page and by JSON.
+      for (const how of ['page', 'json']) {
+        const email = `locked-${how}@example.com`;
+        const begun = await j('/api/auth/signup', { email });
+        const make = (password) => (how === 'page' ? post('/signup', { intent: 'create', displayName: 'Lock', password, agreeTerms: 'on' }, begun.code) : j('/api/auth/create', { name: 'Lock', agree: true, password }, begun.code));
+        ok(`${how}: no password without the code`, (await make(PW)).status === 400 && !byEmail(email));
+        await j('/api/auth/verify', { code: await lastTo(email) }, begun.code);
+        const bad = [];
+        for (const password of ['short', 'x'.repeat(201), ...(how === 'json' ? [12345678, { a: 1 }, ['long-enough-pw'], null, true] : [])]) bad.push(await make(password));
+        ok(`${how}: a bad password makes nothing, and isn’t sent back`, bad.every((r) => r.status === 400 && !r.cookie && !r.text.includes('xxxxxxxx')) && !byEmail(email), bad.map((r) => r.status));
+        const now = await make(PW);
+        const mine = byEmail(email);
+        ok(`${how}: a good one is stored scrambled, and signs them in`, !!now.cookie && mine.password_hash.startsWith('scrypt$') && !JSON.stringify(mine).includes(PW) && !!(await signIn(email)).cookie && !(await signIn(email, 'not-the-password')).cookie && !(await signIn(mine.username)).cookie);
+        const acct = (await ask('/account', { as: now.cookie })).text;
+        ok(`${how}: whoever borrows the phone needs it to change it`, acct.includes('name="currentPassword"') && (await ask('/account', { as: now.cookie, form: { intent: 'password', newPassword: 'thief-password', confirmPassword: 'thief-password' } })).status === 400 && !!(await signIn(email)).cookie);
+      }
 
       // Signed out everywhere, while somebody else still has a code for the address.
       const late = await j('/api/auth/signup', { email: 'dave@example.com' });

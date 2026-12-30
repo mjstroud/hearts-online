@@ -20,6 +20,7 @@ import {
   forgetCode,
   getUser,
   hasPassword,
+  hashPassword,
   roomForAccount,
   signupCodeValid,
   signupsPaused,
@@ -234,7 +235,7 @@ export function signInWithCode(token: string | undefined, typed: string, ip: str
 // ---------------------------------------------------------------------------
 // Signing up
 //
-// An address, then its code, then a name. Nothing is made until the end, and each step checks again: the site may
+// An address, then its code, then a name and a password if they want one. Nothing is made until the end, and each step checks again: the site may
 // have been paused, or the address taken, while they were reading their email.
 
 const NAME_MS = 30 * 60 * 1000;
@@ -323,12 +324,17 @@ export function joinAsHolder(token: string | undefined): { user: User } | { erro
   });
 }
 
-/** Make the account. The caller makes the session. */
-export function finishJoining(token: string | undefined, rawName: string, agreed: boolean, ip: string): { user: User } | { error: string } {
+/** Make the account. The caller makes the session. The password is '' for none: a code always gets them in. */
+export async function finishJoining(token: string | undefined, rawName: string, agreed: boolean, ip: string, password = ''): Promise<{ user: User } | { error: string }> {
   const name = normalizeDisplayName(rawName);
   const nameProblem = displayNameError(name);
   if (nameProblem) return { error: nameProblem };
   if (!agreed) return { error: TERMS_REQUIRED };
+  if (password && (password.length < 8 || password.length > 200)) return { error: 'Passwords need at least 8 characters.' };
+  // Hashing is slow on purpose, so it's only for somebody whose code was right, and not over and over.
+  if (password && !find(token, 'new')) return { error: GONE };
+  if (password && !takeAttempt([{ key: `signup:ip:${ip}`, limit: 20 }])) return { error: TOO_MANY_ATTEMPTS };
+  const hash = password ? await hashPassword(password) : null;
   return transaction((): { user: User } | { error: string } => {
     const row = find(token, 'new');
     if (!row) return { error: GONE };
@@ -337,7 +343,7 @@ export function finishJoining(token: string | undefined, rawName: string, agreed
     if (holderOf(row.typed)) return { error: 'That address has an account now.' };
     if (!takeAccount(ip)) return { error: ACCOUNTS_FULL };
     const { email, key } = readEmail(row.typed)!;
-    const user = addEmailAccount(email, key, name);
+    const user = addEmailAccount(email, key, name, hash);
     // This one, and any other browser's for the same address.
     cancelWaysIn(user.id);
     return { user };

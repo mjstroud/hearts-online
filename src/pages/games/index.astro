@@ -22,7 +22,7 @@ const notices: Record<string, string> = {
   ...(codeFresh(Astro.locals.session) && {
     code: `You’re signed in as ${user.displayName} (${ownHandle(user)}).${locked ? ' If you’ve forgotten this account’s password, you have 10 minutes to choose a new one without it:' : ''}`,
   }),
-  welcome: `Welcome, ${user.displayName}! Your account is ready. Next time, sign in with your email and a new code.`,
+  welcome: `Welcome, ${user.displayName}! Your account is ready. Next time, sign in with your email and ${locked ? 'your password' : 'a new code. If you’d rather have a password, choose one on your Account page'}.`,
 };
 const which = Astro.url.searchParams.get('notice') ?? '';
 const byCode = which === 'code' && locked;
