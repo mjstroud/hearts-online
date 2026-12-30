@@ -370,3 +370,36 @@ export function layoutLine(
     open: spots.map((t, i) => ({ ...open[i], ...spot(t, 2) })),
   };
 }
+
+/**
+ * The buttons over the places a picked tile could go, moved apart where two would touch, so each can be read
+ * and tapped. `wide` is each one's width. Every one stays in the box, and as near its place as it can.
+ */
+export function spread<T extends { x: number; y: number; wide: number }>(spots: readonly T[], width: number, height: number, tall = 38): T[] {
+  const out = spots.map((s) => ({ ...s }));
+  const within = (v: number, half: number, room: number) => Math.min(Math.max(v, half), Math.max(half, room - half));
+  for (let round = 0; round < 24; round++) {
+    // First back inside, as that can make two touch again.
+    for (const s of out) {
+      s.x = within(s.x, s.wide / 2, width);
+      s.y = within(s.y, tall / 2, height);
+    }
+    let moved = false;
+    out.forEach((a, i) => {
+      for (const b of out.slice(i + 1)) {
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const overX = (a.wide + b.wide) / 2 + 6 - Math.abs(dx);
+        const overY = tall - Math.abs(dy);
+        if (overX <= 0.5 || overY <= 0.5) continue;
+        moved = true;
+        // Whichever way is shorter, half each.
+        const [key, by] = overX < overY ? (['x', dx < 0 ? -overX : overX] as const) : (['y', dy < 0 ? -overY : overY] as const);
+        a[key] -= by / 2;
+        b[key] += by / 2;
+      }
+    });
+    if (!moved) return out;
+  }
+  return out;
+}

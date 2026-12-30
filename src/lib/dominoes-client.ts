@@ -47,6 +47,14 @@ const paid = (view: GameView, seat: number, points: number) =>
     ? view.players.map((p) => (p.seat === seat || view.teams?.some((t) => t.includes(p.seat) && t.includes(seat)) ? { ...p, score: p.score + points } : p))
     : view.players;
 
+/** Everyone's total as a hand ended. The ends score as they're made, so a later look has to leave out the hand in play. */
+export function totalsAfter(view: GameView, hand: number): number[] {
+  const board = dominoBoard(view);
+  const now = board && board.handNumber > hand ? board.points : [];
+  const mates = (seat: number) => view.teams?.find((t) => t.includes(seat)) ?? [seat];
+  return view.players.map((p) => p.score - mates(p.seat).reduce((sum, seat) => sum + (now[seat] ?? 0), 0));
+}
+
 /** Your own tile, shown the moment it's tapped. A draw can't be guessed: only the server knows the tiles. */
 export function predictDominoes(view: GameView, input: unknown): GameView | null {
   const board = dominoBoard(view);
@@ -99,10 +107,15 @@ export function dominoLines(prev: DominoBoard | null, next: DominoBoard, nameOf:
   const you = act.seat === me;
   const name = nameOf(act.seat);
   if (act.type === 'play') {
-    const lines: Line[] = [];
-    if (act.points) lines.push({ name, post: ` ${you ? 'score' : 'scores'} ${act.points}${act.points > act.total ? `, double for ${act.total}` : ''}` });
-    if (next.counts[act.seat] === 1) lines.push({ name, post: ` ${you ? 'have' : 'has'} one tile left` });
-    return lines;
+    // One line for each play, however much it did, or a table of quick cats falls behind itself.
+    const left = next.counts[act.seat];
+    const s = you ? '' : 's';
+    const out = `go${you ? '' : 'es'} out`;
+    if (act.points) {
+      const more = !left ? ` and ${out}` : left === 1 ? ', one tile left' : act.points > act.total ? `, double for ${act.total}` : '';
+      return [{ name, post: ` score${s} ${act.points}${more}` }];
+    }
+    return left > 1 ? [] : [{ name, post: left ? ` ${you ? 'have' : 'has'} one tile left` : ` ${out}` }];
   }
   // The line above your hand tells you about your own.
   if (act.type === 'draw') return you ? [] : [{ name, post: ` draws ${act.count}` }];

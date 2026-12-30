@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type Layout, type Spot, layoutLine } from './domino-layout';
+import { type Layout, type Spot, layoutLine, spread } from './domino-layout';
 import type { DominoRules, Place, Placed } from './engine/dominoes/types';
 
 /**
@@ -178,6 +178,31 @@ describe('a few tiles', () => {
     expectInside([...small.tiles, ...small.open], small.unit, 120, 90);
     for (const [width, height] of [[0, 0], [5, 900], [4000, 30]]) {
       for (const { x, y } of layoutLine(line, [], width, height).tiles) expect(Number.isFinite(x + y)).toBe(true);
+    }
+  });
+});
+
+describe('the buttons over the places to go', () => {
+  const apart = (a: { x: number; y: number; wide: number }, b: typeof a) => Math.abs(a.x - b.x) >= (a.wide + b.wide) / 2 || Math.abs(a.y - b.y) >= 32;
+
+  it('leaves them where they are when there is room', () => {
+    const spots = [{ x: 50, y: 60, wide: 32 }, { x: 150, y: 60, wide: 48 }];
+    expect(spread(spots, 300, 200)).toEqual(spots);
+  });
+
+  it('moves touching ones apart, a little, and never out of the box', () => {
+    const rng = seeded(5);
+    for (let n = 0; n < 400; n++) {
+      const [w, h] = [292, 230];
+      const spots = Array.from({ length: 2 + rng(3) }, () => ({ x: 120 + rng(60), y: rng(230), wide: [32, 39, 48][rng(3)] }));
+      const out = spread(spots, w, h);
+      out.forEach((s, i) => {
+        expect(s.x - s.wide / 2).toBeGreaterThanOrEqual(-0.01);
+        expect(s.x + s.wide / 2).toBeLessThanOrEqual(w + 0.01);
+        expect(s.y - 19).toBeGreaterThanOrEqual(-0.01);
+        expect(s.y + 19).toBeLessThanOrEqual(h + 0.01);
+        expect(out.slice(i + 1).every((o) => apart(s, o))).toBe(true);
+      });
     }
   });
 });
