@@ -32,6 +32,8 @@ let values = { username: '', displayName: '', email: '' };
 let agreed = false;
 /** That code has run out: back to the address, whatever this browser is still holding. */
 let startOver = false;
+/** A password is never sent back in the page. Without a word, they'd think they still had the one they typed. */
+let retype = false;
 if (Astro.request.method === 'POST') {
   const form = await readForm(Astro.request);
   next = safeNext(form.next ?? next);
@@ -58,6 +60,7 @@ if (Astro.request.method === 'POST') {
     const result = await finishJoining(token, values.displayName, agreed, ip, password);
     if ('user' in result) return come(result.user.id, 'welcome', !password);
     error = result.error;
+    retype = !!password;
   } else if (form.intent === 'carryOn') {
     const result = joinAsHolder(token);
     if ('user' in result) return come(result.user.id, 'code', true);
@@ -114,7 +117,7 @@ const closed = step || byName ? '' : (joinProblem(ip) ?? '');
           <input type="hidden" name="next" value={next} />
           {error && (
             <p class="alert" role="alert">
-              {error}
+              {error} {retype && 'Please type your password again, if you want one.'}
             </p>
           )}
           <label class="field">
@@ -126,7 +129,7 @@ const closed = step || byName ? '' : (joinProblem(ip) ?? '');
           <input type="text" name="username" value={step.email} autocomplete="username" hidden />
           <label class="field">
             <span>Password (optional)</span>
-            <input class="input" name="password" type="password" autocomplete="new-password" minlength="8" maxlength="200" />
+            <input class="input" name="password" type="password" autocomplete="new-password" minlength="8" />
             <small class="hint">At least 8 characters. Leave it empty and we’ll email you a code whenever you sign in.</small>
           </label>
           <label class="agree">

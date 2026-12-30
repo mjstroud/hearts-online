@@ -12,6 +12,8 @@ const user = Astro.locals.user!;
 const games = listGamesForUser(user.id);
 const address = emailOf(user.id);
 const locked = hasPassword(user.id);
+/** In the 10 minutes after a code, when a password can be chosen without the old one. */
+const fresh = codeFresh(Astro.locals.session);
 const notices: Record<string, string> = {
   removed: 'You were removed from that game.',
   deleted: 'That game was deleted by its owner.',
@@ -19,13 +21,14 @@ const notices: Record<string, string> = {
   missing: 'We couldn’t find that game.',
   'password-reset': `Your new password is saved, and you’re signed in.${address ? ` Codes for signing in go to ${address}. If that isn’t yours, change it on your Account page.` : ''}`,
   // Named, because two people may share a mailbox, and gone once it isn't true any more.
-  ...(codeFresh(Astro.locals.session) && {
+  ...(fresh && {
     code: `You’re signed in as ${user.displayName} (${ownHandle(user)}).${locked ? ' If you’ve forgotten this account’s password, you have 10 minutes to choose a new one without it:' : ''}`,
   }),
-  welcome: `Welcome, ${user.displayName}! Your account is ready. Next time, sign in with your email and ${locked ? 'your password' : 'a new code. If you’d rather have a password, choose one on your Account page'}.`,
+  welcome: `Welcome, ${user.displayName}! Your account is ready. Next time, sign in with your email and ${locked ? 'your password' : 'a new code'}.${!locked && fresh ? ' If you’d rather have a password, you have 10 minutes to choose one:' : ''}`,
 };
 const which = Astro.url.searchParams.get('notice') ?? '';
-const byCode = which === 'code' && locked;
+/** The one of these that ends with a link to the password box. */
+const choose = fresh && which === (locked ? 'code' : 'welcome');
 /** Good news, so not in red. */
 const good = ['code', 'welcome', 'password-reset'].includes(which);
 /** Only here, never on the way to a table, and "Not now" puts it away for a month. Nobody has to. */
@@ -62,7 +65,7 @@ const groups: { title: string; items: GameListItem[] }[] = [
     {
       notice && (
         <p class:list={['alert', { ok: good }]} style="margin-bottom: 20px">
-          {notice} {byCode && <a href="/account#password">choose a new password</a>}
+          {notice} {choose && <a href="/account#password">choose {locked ? 'a new password' : 'a password'}</a>}
         </p>
       )
     }

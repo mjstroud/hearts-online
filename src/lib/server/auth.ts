@@ -81,14 +81,15 @@ export async function verifyPassword(password: string, stored: string): Promise<
 
 export const USERNAME_RE = /^[a-zA-Z0-9_.-]{3,24}$/;
 
+/** Why a new password can't be used, or null. */
+export const passwordError = (password: string): string | null =>
+  password.length < 8 ? 'Passwords need at least 8 characters.' : password.length > 200 ? 'That password is too long.' : null;
+
 export function validateSignup(username: string, displayName: string, password: string): string | null {
   if (!USERNAME_RE.test(username)) return 'Usernames are 3–24 letters, numbers, dots, dashes or underscores.';
   if (/^bot-\d+$/i.test(username)) return 'That username is taken.';
   const nameError = displayNameError(normalizeDisplayName(displayName));
-  if (nameError) return nameError;
-  if (password.length < 8) return 'Passwords need at least 8 characters.';
-  if (password.length > 200) return 'That password is too long.';
-  return null;
+  return nameError ?? passwordError(password);
 }
 
 /** Call validateSignup first. Pass the terms version they just agreed to, if any, to record it with the time. */
@@ -228,7 +229,8 @@ export function setUserTheme(userId: number, theme: Theme | null): { theme: Them
 export async function changePassword(userId: number, current: string, next: string): Promise<string | null> {
   const row = sql('SELECT * FROM users WHERE id = ?').get(userId) as UserRow | undefined;
   if (!row?.password_hash || !(await verifyPassword(current, row.password_hash))) return 'Your current password is incorrect.';
-  if (next.length < 8 || next.length > 200) return 'Passwords need at least 8 characters.';
+  const badPassword = passwordError(next);
+  if (badPassword) return badPassword;
   const hash = await hashPassword(next);
   const problem = transaction(() => {
     // Only if it's still the password that was checked: it may have been reset, or the account shut, meanwhile.
@@ -243,7 +245,8 @@ export async function changePassword(userId: number, current: string, next: stri
 
 /** Choose a new password without the old one, just after signing in with an emailed code: that's how a forgotten one is replaced. */
 export async function choosePassword(session: string | null, userId: number, next: string): Promise<string | null> {
-  if (next.length < 8 || next.length > 200) return 'Passwords need at least 8 characters.';
+  const badPassword = passwordError(next);
+  if (badPassword) return badPassword;
   const late = `It’s been over 10 minutes since you signed in with a code. ${hasPassword(userId) ? 'Type your current password, or sign' : 'Sign'} out and back in with a new code.`;
   if (!codeFresh(session)) return late;
   const hash = await hashPassword(next);
@@ -549,8 +552,8 @@ export function findPasswordReset(token: string): User | null {
  * Returns the account, or an error message.
  */
 export async function redeemPasswordReset(token: string, password: string): Promise<User | string> {
-  if (password.length < 8) return 'Passwords need at least 8 characters.';
-  if (password.length > 200) return 'That password is too long.';
+  const badPassword = passwordError(password);
+  if (badPassword) return badPassword;
   const hash = await hashPassword(password);
   const result = transaction(() => {
     const user = findPasswordReset(token);

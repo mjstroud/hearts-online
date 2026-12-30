@@ -773,7 +773,7 @@ describe('an account made with an email', () => {
   it('can start with a password, and is signed in to with that or a code', async () => {
     const token = await proven('locked@example.com');
     const before = people();
-    for (const bad of ['short', 'x'.repeat(201)]) expect(await email.finishJoining(token, 'Dave', true, ip(), bad)).toEqual({ error: 'Passwords need at least 8 characters.' });
+    for (const [bad, error] of [['7-chars', /at least 8/], ['x'.repeat(201), /too long/]] as const) expect(await email.finishJoining(token, 'Dave', true, ip(), bad)).toEqual({ error: expect.stringMatching(error) });
     expect(people()).toBe(before);
     const { user } = ok(await email.finishJoining(token, 'Dave', true, ip(), PW));
     expect(row(user.id).password_hash).toMatch(/^scrypt\$/);
@@ -799,6 +799,16 @@ describe('an account made with an email', () => {
     expect(await slow).toHaveProperty('error');
     expect(row(user.id)).toMatchObject({ display_name: 'Quick', password_hash: null });
     expect(row(gran.id).password_hash).toBe(was);
+    // Or they start again with another address in that moment.
+    const dropped = await proven('dropped@example.com');
+    const going = email.finishJoining(dropped, 'Gone', true, ip(), PW);
+    email.dropJoin(dropped);
+    expect(await going).toHaveProperty('error');
+    expect(sql("SELECT 1 FROM users WHERE email_key = 'dropped@example.com'").get()).toBeUndefined();
+    // The shortest there is, a space at the end included.
+    const eight = ok(await email.finishJoining(await proven('eight@example.com'), 'Eight', true, ip(), '7-chars '));
+    expect(await signIn('eight@example.com', '7-chars ', ip())).toMatchObject({ user: { id: eight.user.id } });
+    expect(await signIn('eight@example.com', '7-chars', ip())).toHaveProperty('error');
     // Hashing is slow, so nobody gets any without the code, however often they ask, and only so much with it.
     const [a, here] = [await boss(), ip()];
     const waiting = ok(await email.askToJoin('no-code@example.com', '', ip()));

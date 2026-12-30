@@ -822,6 +822,9 @@ try {
       const made = byEmail('dave@example.com');
       ok('with the address its code went to, and nothing else they sent', made.email === 'Dave@Example.com' && made.is_admin === 0 && made.password_hash === null && /^new:[0-9a-f]{16}$/.test(made.username));
       ok('and stay on this site', won.to?.startsWith('/games'), won.to);
+      const offered = async (as) => { const t = (await ask('/account', { as })).text; return t.includes('name="newPassword"') && !t.includes('name="currentPassword"'); };
+      ok('without a password, they can choose one straight away', (await offered(dave)) && (await offered(nina.cookie)));
+      ok('and the welcome says so', (await ask('/games?notice=welcome', { as: dave })).text.includes('a new code. If you’d rather have a password'));
       for (const p of ['/', '/games', '/games?notice=welcome', '/games?notice=code', '/account', '/account/email', '/stats', '/games/new', '/join', '/playtest']) {
         const page = await ask(p, { as: dave });
         ok(`${p}: their made-up username never shows`, !page.text.replace(/(username|seed)(=|&quot;:\[0,&quot;)"?new:[0-9a-f]{16}/g, '').includes('new:'), page.text.match(/.{60}new:.{30}/)?.[0]);
@@ -849,7 +852,7 @@ try {
       ok('or gives the first one a password', sly.every((r) => r.status === 400 && !r.cookie) && byEmail('dave@example.com').password_hash === null, sly.map((r) => r.status));
       const on = await j('/api/auth/create', { carryOn: true, password: 'thief-password' }, again.code);
       ok('carrying on signs in, once', !!on.cookie && on.text === '{"ok":true}' && !(await j('/api/auth/create', { carryOn: true }, again.code)).cookie);
-      ok('and isn’t a password', !(await ask('/account', { as: on.cookie })).text.includes('name="currentPassword"') && (await ask('/account', { as: on.cookie })).text.includes('name="newPassword"'));
+      ok('and isn’t a password', byEmail('dave@example.com').password_hash === null && !(await ask('/account', { as: on.cookie })).text.includes('name="currentPassword"') && (await ask('/account', { as: on.cookie })).text.includes('name="newPassword"'));
 
       // With a password, on the page and by JSON.
       for (const how of ['page', 'json']) {
@@ -859,11 +862,16 @@ try {
         ok(`${how}: no password without the code`, (await make(PW)).status === 400 && !byEmail(email));
         await j('/api/auth/verify', { code: await lastTo(email) }, begun.code);
         const bad = [];
-        for (const password of ['short', 'x'.repeat(201), ...(how === 'json' ? [12345678, { a: 1 }, ['long-enough-pw'], null, true] : [])]) bad.push(await make(password));
+        for (const password of ['7-chars', 'x'.repeat(201), ...(how === 'json' ? [12345678, { a: 1 }, ['long-enough-pw'], null, true] : [])]) bad.push(await make(password));
         ok(`${how}: a bad password makes nothing, and isn’t sent back`, bad.every((r) => r.status === 400 && !r.cookie && !r.text.includes('xxxxxxxx')) && !byEmail(email), bad.map((r) => r.status));
+        if (how === 'page') {
+          const oops = await post('/signup', { intent: 'create', displayName: 'A name much too long to use', password: PW, agreeTerms: 'on' }, begun.code);
+          ok('page: refused for its name, it says to type the password again, and doesn’t show it', oops.status === 400 && oops.text.includes('type your password again') && !oops.text.includes(PW));
+        }
         const now = await make(PW);
         const mine = byEmail(email);
         ok(`${how}: a good one is stored scrambled, and signs them in`, !!now.cookie && mine.password_hash.startsWith('scrypt$') && !JSON.stringify(mine).includes(PW) && !!(await signIn(email)).cookie && !(await signIn(email, 'not-the-password')).cookie && !(await signIn(mine.username)).cookie);
+        ok(`${how}: the welcome says what they’ll need`, (await ask('/games?notice=welcome', { as: now.cookie })).text.includes('sign in with your email and your password.'));
         const acct = (await ask('/account', { as: now.cookie })).text;
         ok(`${how}: whoever borrows the phone needs it to change it`, acct.includes('name="currentPassword"') && (await ask('/account', { as: now.cookie, form: { intent: 'password', newPassword: 'thief-password', confirmPassword: 'thief-password' } })).status === 400 && !!(await signIn(email)).cookie);
       }

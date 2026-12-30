@@ -21,6 +21,7 @@ import {
   getUser,
   hasPassword,
   hashPassword,
+  passwordError,
   roomForAccount,
   signupCodeValid,
   signupsPaused,
@@ -330,7 +331,8 @@ export async function finishJoining(token: string | undefined, rawName: string, 
   const nameProblem = displayNameError(name);
   if (nameProblem) return { error: nameProblem };
   if (!agreed) return { error: TERMS_REQUIRED };
-  if (password && (password.length < 8 || password.length > 200)) return { error: 'Passwords need at least 8 characters.' };
+  const badPassword = password && passwordError(password);
+  if (badPassword) return { error: badPassword };
   // Hashing is slow on purpose, so it's only for somebody whose code was right, and not over and over.
   if (password && !find(token, 'new')) return { error: GONE };
   if (password && !takeAttempt([{ key: `signup:ip:${ip}`, limit: 20 }])) return { error: TOO_MANY_ATTEMPTS };

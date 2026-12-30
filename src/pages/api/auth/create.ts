@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { createSession, setSessionCookie } from '../../../lib/server/auth';
+import { TOO_MANY_ATTEMPTS, createSession, setSessionCookie } from '../../../lib/server/auth';
 import { CODE_COOKIE, finishJoining, joinAsHolder } from '../../../lib/server/email';
 import { clientIp, isSecure, jsonError, noStore, readJsonObject } from '../../../lib/server/http';
 
@@ -15,7 +15,7 @@ export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
   const token = cookies.get(CODE_COOKIE)?.value;
   const result =
     carryOn === true ? joinAsHolder(token) : await finishJoining(token, typeof name === 'string' ? name : '', agree === true, clientIp(request, clientAddress), password);
-  if ('error' in result) return noStore(jsonError(result.error));
+  if ('error' in result) return noStore(jsonError(result.error, result.error === TOO_MANY_ATTEMPTS ? 429 : 400));
   const { token: session, expires } = createSession(result.user.id, { code: carryOn === true || !password });
   setSessionCookie(cookies, session, expires, isSecure(request));
   cookies.delete(CODE_COOKIE, { path: '/' });
