@@ -38,6 +38,13 @@ export function createSayer() {
       clearTimeout(timer);
       timer = setTimeout(next, Math.max(0, since + BRIEF_MS - Date.now()));
     },
+    /** The hand is over: the newest line goes up at once, or stays, and nothing else waits behind it. */
+    finish(...lines: Line[]) {
+      waiting = [...waiting, ...lines].slice(-1);
+      if (!waiting.length) return;
+      clearTimeout(timer);
+      next();
+    },
     hush() {
       clearTimeout(timer);
       timer = undefined;

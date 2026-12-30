@@ -35,9 +35,10 @@
     const next = b;
     untrack(() => {
       if (next === prev) return;
-      // What ended the hand is said at once, over anything still waiting.
-      if (prev.handNumber !== next.handNumber || ui.ended) sayer.hush();
-      if (prev.handNumber === next.handNumber && live) sayer.say(...dominoLines(prev, next, nameOf, me));
+      const lines = live ? dominoLines(prev, next, nameOf, me) : [];
+      if (prev.handNumber !== next.handNumber) sayer.hush();
+      else if (ui.ended) sayer.finish(...lines);
+      else sayer.say(...lines);
       prev = next;
     });
   });

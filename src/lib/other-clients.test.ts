@@ -114,7 +114,9 @@ describe('a domino table in the browser', () => {
       for (const l of dominoLines(was, now, names, 0)) said.add(`${l.name}${l.post}`.replace(/\d+/g, '#'));
       expect(dominoLines(now, now, names, 0)).toEqual([]);
     });
-    expect([...said]).toEqual(expect.arrayContaining(['You score #', 'P# scores #', 'You have one tile left', 'P# has one tile left']));
+    expect([...said]).toEqual(
+      expect.arrayContaining(['You score #', 'P# scores #', 'P# scores #, double for #', 'You have one tile left', 'P# has one tile left', 'P# scores #, one tile left']),
+    );
   });
 
   it('packs a board and puts it back together', () => {

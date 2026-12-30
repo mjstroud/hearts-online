@@ -46,9 +46,9 @@
     const next = b;
     untrack(() => {
       if (next === prev) return;
-      // What ended the hand is said at once, over anything still waiting.
-      if (ui.ended) sayer.hush();
-      if (live) sayer.say(...euchreLines(prev, next, nameOf, me));
+      const lines = live ? euchreLines(prev, next, nameOf, me) : [];
+      if (ui.ended) sayer.finish(...lines);
+      else if (live) sayer.say(...lines);
       else sayer.hush();
       prev = next;
     });

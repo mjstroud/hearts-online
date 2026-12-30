@@ -40,6 +40,20 @@ describe('the message over the felt', () => {
     expect(s.now?.name).toBe('F');
   });
 
+  it('ends a hand on the newest line, without wiping one that says it already', () => {
+    const s = createSayer();
+    s.say(line('A'));
+    s.finish();
+    expect(s.now?.name).toBe('A');
+    s.say(line('B'), line('C'));
+    s.finish();
+    expect(s.now?.name).toBe('C');
+    s.finish(line('D'));
+    expect(s.now?.name).toBe('D');
+    vi.advanceTimersByTime(1700);
+    expect(s.now).toBeNull();
+  });
+
   it('hushes at once', () => {
     const s = createSayer();
     s.say(line('A'), line('B'));
