@@ -170,6 +170,9 @@ const closed = step || byName ? '' : (joinProblem(ip) ?? '');
             Use another address
           </button>
         </form>
+        <p slot="below">
+          Already play here with a username? <a href={withNext('/login?password')}>Sign in with it</a>
+        </p>
       </AuthCard>
     ) : (
       <AuthCard title="Pull up a chair" subtitle={closed ? 'The table’s full for the moment.' : 'There’s always room for one more.'}>

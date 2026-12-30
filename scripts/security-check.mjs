@@ -649,7 +649,7 @@ try {
     }
     const crowd = { 'fly-client-ip': '203.0.113.250' };
     const many = await Promise.all(Array.from({ length: 40 }, (_, i) => ask('/api/auth/code', { json: { email: `m${i}@example.com` }, headers: crowd })));
-    ok('one place can’t ask for code after code', many.filter((r) => r.status === 200).length === 10 && many.filter((r) => r.status === 429).length === 30);
+    ok('one place can’t ask for code after code', many.filter((r) => r.status === 200).length === 15 && many.filter((r) => r.status === 429).length === 25);
 
     {
       // Back from Mail, the app starts again at the sign-in page.
@@ -744,8 +744,8 @@ try {
       ok('“Not now” lasts after the app is closed', /Max-Age=\d{7}/i.test(later.cookies[0]), later.cookies[0]);
       // One place, whatever else it says about where it is, and then somewhere else.
       const tries = [];
-      for (let i = 0; i < 12; i++) tries.push((await ask('/login/code', { form: { intent: 'send', username: `page${i}@example.com` }, headers: { 'fly-client-ip': '203.0.113.251', 'x-forwarded-for': `192.0.2.${i}` } })).status);
-      ok('the page has the same limit for one place', tries.filter((s) => s === 303).length === 10, tries);
+      for (let i = 0; i < 17; i++) tries.push((await ask('/login/code', { form: { intent: 'send', username: `page${i}@example.com` }, headers: { 'fly-client-ip': '203.0.113.251', 'x-forwarded-for': `192.0.2.${i}` } })).status);
+      ok('the page has the same limit for one place', tries.filter((s) => s === 303).length === 15, tries);
       ok('and nobody else is stopped by it', (await post('/login/code', { intent: 'send', username: 'page-else@example.com' })).status === 303);
       const guesses = await Promise.all(Array.from({ length: 45 }, () => ask('/api/auth/verify', { json: { code: '000000' }, headers: { 'fly-client-ip': '203.0.113.252' } })));
       ok('45 guesses from one place: 40 looked at', guesses.filter((r) => r.status === 429).length === 5, guesses.map((r) => r.status));
@@ -842,6 +842,7 @@ try {
       ok('by JSON, it says whose account it is', JSON.stringify({ account: XSS[0] }) === answer.text && !answer.cookie, answer.text);
       const whose = await ask('/signup', { as: again.code });
       ok('on the page too, as text', whose.text.includes('Carry on as') && !planted(whose.text).length, planted(whose.text));
+      ok('with a way to the password form, for whoever has a username', /Already play here with a username\? <a href="\/login\?password"/.test(whose.text));
       ok('it never makes a second one', (await j('/api/auth/create', { name: 'Thief', agree: true }, again.code)).status === 400 && people() === count + 1);
       const on = await j('/api/auth/create', { carryOn: true }, again.code);
       ok('carrying on signs in, once', !!on.cookie && on.text === '{"ok":true}' && !(await j('/api/auth/create', { carryOn: true }, again.code)).cookie);
@@ -854,6 +855,27 @@ try {
       ok('signing them out everywhere cancels a sign-up code too', (await j('/api/auth/verify', { code: lateCode }, late.code)).status === 400);
       ok('and their sign-ins', (await ask('/games', { as: dave })).status === 302);
 
+      // A shared tablet: somebody stops half-way, signs in with their password, and signs out.
+      {
+        const left = await j('/api/auth/signup', { email: 'hal@example.com' });
+        await j('/api/auth/verify', { code: await lastTo('hal@example.com') }, left.code);
+        const inn = (await ask('/login', { as: left.code, form: { username: 'hal', password: PW }, headers: from() })).cookie;
+        // The buttons at the top: to the password form, not round in a circle, and keeping the way to the table.
+        const top = async (where, as) => [...(await ask(where, { as })).text.matchAll(/<a class="btn btn-(?:ghost|primary) btn-sm" href="([^"]*)"/g)].map((m) => m[1].replace(/&(#38|amp);/g, '&')).join(' ');
+        const buttons = await top('/signup?next=/join/ABC123', left.code);
+        ok('the buttons at the top lead on from a half-done sign-up', buttons === '/login?password&next=%2Fjoin%2FABC123 /signup?next=%2Fjoin%2FABC123', buttons);
+        for (const bad of ['//evil.example', 'https://evil.example', '/\\evil.example', 'javascript:alert(1)', '"onx=1']) {
+          const got = await top(`/login?next=${encodeURIComponent(bad)}`);
+          ok(`and never to ${bad}`, got === '/login /signup', got);
+        }
+        const out = await ask('/logout', { as: jar(inn, left.code), method: 'POST' });
+        const gone = out.cookies.find((c) => c.startsWith('hearts_code=')) ?? '';
+        ok('signing out takes the code’s cookie away', !!inn && /expires=Thu, 01 Jan 1970/i.test(gone), gone);
+        const after = await ask('/login', { as: left.code });
+        ok('and forgets the half-done sign-up, even for a kept cookie', after.status === 200 && !after.text.includes('hal@example.com'), `${after.status} ${after.to}`);
+        ok('so the next person can’t finish it', (await j('/api/auth/create', { name: 'Sis', agree: true }, left.code)).status === 400 && !byEmail('hal@example.com'));
+      }
+
       // Guessing.
       mails.length = 0;
       const target = await post('/signup', { intent: 'send', email: 'gwen@example.com' });
@@ -861,8 +883,8 @@ try {
       const burst = await Promise.all([...Array.from({ length: 30 }, () => post('/signup', { intent: 'verify', code: wrong(real) }, target.code)), post('/signup', { intent: 'verify', code: real }, target.code)]);
       ok('30 guesses at once and then the right one: too late', burst.every((r) => r.status === 400) && (await post('/signup', { intent: 'carryOn' }, target.code)).status === 400, burst.map((r) => r.status));
       const crowd = [];
-      for (let i = 0; i < 12; i++) crowd.push((await ask('/signup', { form: { intent: 'send', email: `crowd${i}@example.com` }, headers: { 'fly-client-ip': '203.0.113.253', 'x-forwarded-for': `192.0.2.${i}` } })).status);
-      ok('one place can’t send email to a crowd', crowd.filter((s) => s === 303).length === 10, crowd);
+      for (let i = 0; i < 17; i++) crowd.push((await ask('/signup', { form: { intent: 'send', email: `crowd${i}@example.com` }, headers: { 'fly-client-ip': '203.0.113.253', 'x-forwarded-for': `192.0.2.${i}` } })).status);
+      ok('one place can’t send email to a crowd', crowd.filter((s) => s === 303).length === 15, crowd);
       for (const nasty of ['a@example.com,b@example.com', 'a@example.com\nBcc: b@example.com', ...XSS]) {
         const res = await post('/signup', { intent: 'send', email: nasty });
         ok(`${JSON.stringify(nasty)} is no address, and only text`, res.status === 400 && !planted(res.text).length);

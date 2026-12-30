@@ -184,8 +184,8 @@ const twice = (key: string, soon: number, day: number): AttemptKey[] => [
   { key, limit: soon },
   { key: `${key}:day`, limit: day, windowMs: DAY },
 ];
-/** How often one place can ask for a code, to sign in or to sign up: at most two thirds of either's day. */
-const askedFrom = (ip: string) => twice(`code:ip:${ip}`, 10, 20);
+/** How often one place can ask for a code, to sign in or to sign up: a houseful in one evening, but only two thirds of either's day. */
+const askedFrom = (ip: string) => twice(`code:ip:${ip}`, 15, 20);
 const DAY_FULL = 'We’ve sent all the email we can for today. Use your password, or ask whoever runs the site for a reset link.';
 
 // ---------------------------------------------------------------------------
@@ -350,6 +350,9 @@ export function finishJoining(token: string | undefined, rawName: string, agreed
 /** For somebody with no password, more than 10 minutes after their code. */
 export const NEEDS_CODE =
   'First sign out and back in with a new code, then do this within 10 minutes. If you can’t get into that mailbox any more, stay signed in and ask whoever runs the site for a reset link.';
+/** The same, unless signing out now would leave them with no way back in. */
+export const needsCode = (): string =>
+  emailOn() && roomFor('signin') ? NEEDS_CODE : 'This site can’t email a code just now, so stay signed in and try another day, or ask whoever runs the site for a reset link.';
 
 /**
  * Ask for a code to add an address, or change it. Whoever does this can sign in as you from then on, so it
@@ -367,7 +370,7 @@ export async function askToAdd(
   if (!address) return { error: 'That doesn’t look like an email address.' };
   if (address.key === emailOf(user.id)?.toLowerCase()) return { error: 'That’s already the address on your account.' };
   if (!codeFresh(session)) {
-    if (!hasPassword(user.id)) return { error: NEEDS_CODE };
+    if (!hasPassword(user.id)) return { error: needsCode() };
     const problem = await confirmPassword(user.id, password);
     if (problem) return { error: problem };
   }

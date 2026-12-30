@@ -15,7 +15,7 @@ import {
   updateDisplayName,
 } from '../lib/server/auth';
 import { DISPLAY_NAME_MAX, DISPLAY_NAME_MAX_UNITS, displayNameLength } from '../lib/names';
-import { NEEDS_CODE, emailOf, ownHandle, signInName } from '../lib/server/email';
+import { emailOf, needsCode, ownHandle, signInName } from '../lib/server/email';
 import { publishPlayerChange } from '../lib/server/games';
 import { cameFromHere, readForm } from '../lib/server/http';
 import { emailOn } from '../lib/server/mail';
@@ -158,7 +158,7 @@ const locked = hasPassword(user.id);
                   This is for <strong>{user.displayName}</strong> ({ownHandle(user)}).{' '}
                   {locked
                     ? 'You’ve just come in with a code or a reset link, so you don’t need the old password. This lasts 10 minutes.'
-                    : 'You don’t need one: a code by email always gets you in. You can choose one for 10 minutes after signing in.'}
+                    : 'You don’t need one: a code by email gets you in. You can choose one for 10 minutes after signing in.'}
                 </p>
               ) : (
                 <label class="field">
@@ -180,7 +180,9 @@ const locked = hasPassword(user.id);
         ) : (
           <section class="panel panel-pad stack password" id="password">
             <h2 class="panel-title">Password</h2>
-            <p class="muted small">You don’t have one, and you don’t need one: a code by email always gets you in. Would you like one anyway? {NEEDS_CODE}</p>
+            <p class="muted small">
+              {emailOn() ? 'You don’t have one, and you don’t need one: a code by email gets you in. Would you like one anyway?' : 'You don’t have one.'} {needsCode()}
+            </p>
           </section>
         )
       }

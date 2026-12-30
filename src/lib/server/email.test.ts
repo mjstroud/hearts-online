@@ -267,8 +267,8 @@ describe('how many can be asked for', () => {
 
   it('is limited by where it’s asked from', () => {
     const here = ip();
-    const asked = Array.from({ length: 12 }, (_, i) => 'token' in askToSignIn(`guess${i}@example.com`, here));
-    expect(asked.filter(Boolean)).toHaveLength(10);
+    const asked = Array.from({ length: 17 }, (_, i) => 'token' in askToSignIn(`guess${i}@example.com`, here));
+    expect(asked.filter(Boolean)).toHaveLength(15);
     expect(askToSignIn('one-more@example.com', ip())).toHaveProperty('token');
   });
 
@@ -700,7 +700,7 @@ describe('signing up with an email', () => {
     process.env.SIGNUP_CODE = 'friends';
     try {
       const here = ip();
-      for (let i = 0; i < 9; i++) expect(await email.askToJoin(`invite${i}@example.com`, i ? `guess${i}` : '', here)).toEqual({ error: 'That invite code isn’t right.' });
+      for (let i = 0; i < 14; i++) expect(await email.askToJoin(`invite${i}@example.com`, i ? `guess${i}` : '', here)).toEqual({ error: 'That invite code isn’t right.' });
       expect(sent).toEqual([]);
       expect(await email.askToJoin('invited@example.com', ' friends ', here)).toHaveProperty('token');
       expect(await email.askToJoin('invited2@example.com', 'friends', here)).toEqual({ error: auth.TOO_MANY_ATTEMPTS });
@@ -759,7 +759,7 @@ describe('an account made with an email', () => {
   it('can have a password, for ten minutes after a code or with a reset link', async () => {
     const [dave, lost] = [await joined(), await joined()];
     expect(await auth.changePassword(dave.id, '', PW)).not.toBeNull();
-    expect(await auth.choosePassword(signedIn(dave.id), dave.id, PW)).not.toBeNull();
+    expect(await auth.choosePassword(signedIn(dave.id), dave.id, PW)).toMatch(/with a code\. Sign out/);
     expect(await auth.choosePassword(dave.session, dave.id, PW)).toBeNull();
     expect(await signIn(dave.address, PW, ip())).toMatchObject({ user: { id: dave.id } });
     // Lost the mailbox: a link, then the new address, without another code from the old one.
@@ -773,6 +773,12 @@ describe('an account made with an email', () => {
     const dave = await joined();
     const a = await boss();
     expect(await askToAdd(dave, signedIn(dave.id), 'elsewhere@example.com', '')).toEqual({ error: email.NEEDS_CODE });
+    // Not while signing out would leave them with no way back in.
+    const add = sql("INSERT INTO email_log (at, kind) VALUES (?, 'signin')");
+    for (let i = 0; i < mail.MAIL_A_DAY.signin; i++) add.run(Date.now());
+    expect(email.needsCode()).toMatch(/stay signed in/);
+    sql('DELETE FROM email_log').run();
+    expect(email.needsCode()).toBe(email.NEEDS_CODE);
     expect(await email.removeAddress(dave, dave.session, '')).toMatch(/can’t be taken off/);
     expect(() => admin.removeEmail(a.session, dave.id)).toThrow(/nothing else to sign in with/);
     await auth.choosePassword(dave.session, dave.id, PW);
@@ -1093,7 +1099,7 @@ describe('small things that would matter if they slipped', () => {
     fakeDay();
     let allowed = 0;
     for (let i = 0; i < 60; i++) {
-      if (i % 10 === 0) vi.setSystemTime(Date.now() + 16 * MINUTE);
+      if (i % 15 === 0) vi.setSystemTime(Date.now() + 16 * MINUTE);
       allowed += 'token' in (i % 2 ? askToSignIn(`day${i}@example.com`, here) : await email.askToJoin(`day${i}@example.com`, '', here)) ? 1 : 0;
     }
     expect(allowed).toBe(20);

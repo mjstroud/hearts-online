@@ -134,7 +134,7 @@ async function authenticate(name: string, password: string): Promise<User | 'off
   return still.disabled_at === null ? toUser(still) : 'off';
 }
 
-export const TOO_MANY_ATTEMPTS = 'Too many attempts. Please wait a few minutes and try again.';
+export const TOO_MANY_ATTEMPTS = 'Too many attempts. Wait 15 minutes and try again. If it still says this, try again tomorrow.';
 
 /**
  * Sign-in, limits included. Wrong guesses count against the name from that one address, so a stranger
@@ -244,7 +244,7 @@ export async function changePassword(userId: number, current: string, next: stri
 /** Choose a new password without the old one, just after signing in with an emailed code: that's how a forgotten one is replaced. */
 export async function choosePassword(session: string | null, userId: number, next: string): Promise<string | null> {
   if (next.length < 8 || next.length > 200) return 'Passwords need at least 8 characters.';
-  const late = 'It’s been over 10 minutes since you signed in with a code. Type your current password, or sign out and back in with a new code.';
+  const late = `It’s been over 10 minutes since you signed in with a code. ${hasPassword(userId) ? 'Type your current password, or sign' : 'Sign'} out and back in with a new code.`;
   if (!codeFresh(session)) return late;
   const hash = await hashPassword(next);
   const problem = transaction(() => {

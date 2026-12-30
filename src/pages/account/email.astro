@@ -7,11 +7,11 @@ import {
   CODE_COOKIE,
   LATER_COOKIE,
   LATER_DAYS,
-  NEEDS_CODE,
   addAgain,
   askToAdd,
   confirmAddress,
   emailOf,
+  needsCode,
   removeAddress,
   setCodeCookie,
   signInName,
@@ -59,7 +59,7 @@ if (Astro.request.method === 'POST') {
     // The form had no password box when it was opened, just after a code or a reset link, and that has run out since.
     const late = !again && form.password === undefined && !codeFresh(session);
     const made = late
-      ? { error: locked ? 'It’s been over 10 minutes, so please type your password.' : NEEDS_CODE }
+      ? { error: locked ? 'It’s been over 10 minutes, so please type your password.' : needsCode() }
       : again
         ? await addAgain(user, token)
         : await askToAdd(user, session, typed, form.password ?? '', token);
@@ -111,7 +111,8 @@ const fresh = codeFresh(session);
             {error}
           </p>
         )}
-        {emailOn() && !fresh && !locked && !error && <p class="muted">{NEEDS_CODE}</p>}
+        {!emailOn() && <p class="muted">This site can’t send email at the moment, so the address can’t be changed.</p>}
+        {emailOn() && !fresh && !locked && !error && <p class="muted">{needsCode()}</p>}
         {emailOn() && (fresh || locked) && (
           <form method="post" action="/account/email" class="stack">
             <input type="hidden" name="intent" value="add" />
