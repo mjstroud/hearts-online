@@ -204,23 +204,6 @@ describe('one rule for seats the server is about to play', () => {
     expect(state(id).handsPlayed).toBe(1);
   });
 
-  it('with the option off, waits for the person on turn, until the host switches it back on mid-trick', () => {
-    const { id, host, users } = table(['person', 'person', 'person', 'person'], { autoPlayLast: false, moveTimer: 30 });
-    deal(id, toFinalTrick);
-    const turn = hand(id).turn!;
-    const name = getPlayers(id)[turn].displayName;
-    expect(myView(id, users[turn]).yourTurn).toBe(true);
-    expect(myView(id, users[turn]).moveClock).not.toBeNull();
-    expect(listGamesForUser(users[turn]).find((g) => g.id === id)).toMatchObject({ yourTurn: true, waitingOn: [name] });
-    vi.advanceTimersByTime(5_000);
-    expect(isFinalTrick(hand(id))).toBe(true);
-
-    performAction(id, host, { type: 'settings', settings: { autoPlayLast: true } });
-    expect(myView(id, users[turn]).yourTurn).toBe(false);
-    vi.advanceTimersByTime(LAST_TRICK_MS);
-    expect(state(id).handsPlayed).toBe(1);
-  });
-
   it('leaves a table everyone walked away from alone, final trick included', () => {
     const { id } = table(['person', 'person', 'person', 'person'], { moveTimer: 30 });
     deal(id, toFinalTrick);
@@ -546,17 +529,17 @@ describe('queued cards', () => {
 });
 
 describe('settings', () => {
-  it('lets the host change the pace options mid-game from JSON, while the house rules stay put', async () => {
+  it('lets the host change the pace option mid-game from JSON, while the house rules stay put', async () => {
     const { id, host, users } = table(['person', 'person', 'person', 'person']);
     expect(loadGame(id)!.settings).toMatchObject({ autoPlayLast: true, autoFinish: true });
     performAction(id, host, {
       type: 'settings',
       name: '  Renamed  ',
-      settings: { autoPlayLast: false, autoFinish: false, jackOfDiamonds: false, showWatches: false },
+      settings: { autoFinish: false, jackOfDiamonds: false, showWatches: false },
     });
     expect(loadGame(id)!).toMatchObject({
       name: 'Renamed',
-      settings: { autoPlayLast: false, autoFinish: false, jackOfDiamonds: true, showWatches: false },
+      settings: { autoFinish: false, jackOfDiamonds: true, showWatches: false },
     });
 
     expect(refusal(() => performAction(id, users[1], { type: 'settings', settings: { autoFinish: true } }))).toMatchObject({ status: 403 });
@@ -573,7 +556,7 @@ describe('settings', () => {
       { moveTimer: 45 },
       { moveTimer: '30' },
       { nope: true },
-      { showWatches: true, autoPlayLast: 1 },
+      { showWatches: true, autoFinish: 1 },
     ]) {
       expect(refusal(() => performAction(id, host, { type: 'settings', settings, name: 'Changed' }))).toEqual({ status: 400, message: 'Invalid request.' });
     }
@@ -591,7 +574,7 @@ describe('settings', () => {
       request: new Request('http://localhost/api', { method: 'POST', body: JSON.stringify({ type: 'settings', settings: { autoFinish: true } }) }),
     } as never);
     expect(res.status).toBe(200);
-    expect((await res.json()).settings).toMatchObject({ autoPlayLast: false, autoFinish: true });
+    expect((await res.json()).settings).toMatchObject({ autoFinish: true });
   });
 
   it('lets the host switch restaurant mode on and off mid-game, and nobody else', () => {
@@ -613,9 +596,10 @@ describe('settings', () => {
     expect(settingsFromForm({ watchesForm: '1', paceForm: '1' })).not.toHaveProperty('restaurant');
   });
 
-  it('reads the pace switches from the settings form only when the form had them', () => {
-    expect(settingsFromForm({ paceForm: '1', autoFinish: 'on' })).toEqual({ autoPlayLast: false, autoFinish: true });
-    expect(settingsFromForm({ paceForm: '1', autoPlayLast: 'on', autoFinish: 'on' })).toEqual({ autoPlayLast: true, autoFinish: true });
+  it('reads the pace switch from the settings form only when the form had it', () => {
+    expect(settingsFromForm({ paceForm: '1', autoFinish: 'on' })).toEqual({ autoFinish: true });
+    // A settings page open since before the forced-cards switch went still sends it.
+    expect(settingsFromForm({ paceForm: '1', autoPlayLast: 'on' })).toEqual({ autoFinish: false });
     expect(settingsFromForm({ watchesForm: '1' })).not.toHaveProperty('autoFinish');
   });
 });
@@ -750,17 +734,26 @@ describe('a card that is the only one you can play', () => {
     expect(state(id).autopilot ?? []).not.toContain(true);
   });
 
-  it('waits for its player with the option off, until the host switches it on', () => {
-    const { id, host, users } = table([...people], { autoPlayLast: false });
-    deal(id, single);
-    vi.advanceTimersByTime(60_000);
-    expect(myView(id, users[0]).yourTurn).toBe(true);
-    play(id, users[0], '2C');
-    vi.advanceTimersByTime(60_000);
+  it('still goes down after a pause when it was left waiting on its player, as after a restart', () => {
+    const { id } = table([...people]);
+    // The lead is down but nothing has played the forced 8♣ yet.
+    deal(id, (h) => {
+      single(h);
+      playCard(h, 0, '2C', normalizeSettings({}));
+    });
     expect(hand(id).turn).toBe(1);
-    performAction(id, host, { type: 'settings', settings: { autoPlayLast: true } });
     vi.advanceTimersByTime(900);
-    expect(hand(id).turn).toBe(2);
+    expect(hand(id).current!.plays.map((p) => p.card)).toEqual(['2C', '8C']);
+  });
+
+  it('can’t be switched off, by a request or by what an older game has stored', () => {
+    const { id, host } = table([...people]);
+    expect(refusal(() => performAction(id, host, { type: 'settings', settings: { autoPlayLast: false } } as never))).toMatchObject({ status: 400 });
+    sql('UPDATE games SET settings = ? WHERE id = ?').run(JSON.stringify({ ...loadGame(id)!.settings, autoPlayLast: false }), id);
+    expect(myView(id, host).settings.autoPlayLast).toBe(true);
+    deal(id);
+    vi.advanceTimersByTime(900);
+    expect(hand(id).current!.plays).toHaveLength(1);
   });
 
   it('stays put at a playtest table on manual', () => {

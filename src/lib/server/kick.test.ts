@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { followPlays, queueSuit } from '../engine/hand';
+import type { Card } from '../engine/cards';
+import { followPlays, queueSuit, startHand } from '../engine/hand';
 import type { GameView } from '../types';
 
 // A throwaway database, set before the server modules open it.
@@ -47,10 +48,18 @@ function addUser(): number {
 const state = (id: string) => loadGame(id)!.state!;
 const premoveMap = () => (globalThis as { __heartsPremoves?: Map<string, Map<number, unknown>> }).__heartsPremoves!;
 
+/** Seat 0 leads the 2♣, and nobody after it is down to one card, so nothing plays itself. */
+const DEAL: Card[][] = [
+  ['2C', '3C', '4C', '5C', '6C', '7C', '2D', '3D', '4D', '5D', '6D', '7D'],
+  ['8C', '9C', 'TC', '8D', '9D', 'TD', '2S', '3S', '4S', '5S', '6S', '7S'],
+  ['JD', 'QD', 'KD', 'AD', '8S', '9S', 'TS', 'JS', '2H', '3H', '4H', '5H'],
+  ['JC', 'QC', 'KC', 'AC', 'QS', 'KS', 'AS', '6H', '7H', '8H', '9H', 'TH'],
+];
+
 /** Four people and no cats, dealt and waiting on the first pass. `users` is in seat order. */
-function startTable(autoPlayLast = true) {
+function startTable() {
   const users = [addUser(), addUser(), addUser(), addUser()];
-  const id = createGame(users[0], 'Kick', normalizeSettings({ autoPlayLast }));
+  const id = createGame(users[0], 'Kick', normalizeSettings({}));
   for (const user of users.slice(1)) joinGame(id, user);
   performAction(id, users[0], { type: 'start' });
   return { id, users, host: users[0] };
@@ -102,14 +111,12 @@ describe('removing a player', () => {
   });
 
   it('mid-game, gives the seat to a cat for good, and the hands they finished stay theirs', async () => {
-    // Random hands, so no forced cards: one could go down for the seat about to be removed.
-    const { id, users, host } = startTable(false);
+    const { id, users, host } = startTable();
     playTo(id, 1);
     // Hand 2 under way, with a lead card down so a follower can queue.
-    for (let i = 0; state(id).hand!.phase !== 'playing' || state(id).hand!.current!.plays.length === 0; i++) {
-      if (i > 50) throw new Error('Hand 2 never got going.');
-      step(id);
-    }
+    const next = startHand(2, 4, DEAL.map((cards) => cards.slice()), ['JH', 'QH', 'KH', 'AH'], 0);
+    sql('UPDATE games SET state = ? WHERE id = ?').run(JSON.stringify({ ...state(id), hand: next }), id);
+    step(id);
     const h = state(id).hand!;
     const seat = [0, 1, 2, 3].find((s) => s !== 0 && queueSuit(h.current, h.tricks.length === 0, s, h.turn) !== null)!;
     const target = users[seat];

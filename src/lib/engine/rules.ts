@@ -19,8 +19,11 @@ export interface GameSettings {
   moveTimer: number | null;
   /** Mark a player who could still shoot the Moon or the Sun (worked out from face-up cards only). */
   showWatches: boolean;
-  /** A card plays itself when it's the only one its player could play, the whole final trick included. */
-  autoPlayLast: boolean;
+  /**
+   * Not a choice any more: a card always plays itself when it's the only one its player could play, the
+   * whole final trick included. Still sent, because tabs running older code look for it.
+   */
+  autoPlayLast: true;
   /** End a hand early once nothing left can score, as every player can see from the face-up cards. */
   autoFinish: boolean;
   /** Restaurant mode: everyone at this table sees the diner (its colours, the check, Order up!). */
@@ -35,8 +38,9 @@ export const DEFAULT_SETTINGS: GameSettings = {
   noPointsOnFirstTrick: true,
   moveTimer: null,
   showWatches: true,
-  // On for games already running too: stored settings get them through normalizeSettings.
+  // Always on, whatever a stored game says: normalizeSettings never reads it.
   autoPlayLast: true,
+  // On for games already running too: stored settings get it through normalizeSettings.
   autoFinish: true,
   // Off, so running games stay as they are until their host switches it on.
   restaurant: false,
@@ -47,7 +51,6 @@ export const MID_GAME_SETTINGS: readonly (keyof GameSettings)[] = [
   'scoreLimit',
   'moveTimer',
   'showWatches',
-  'autoPlayLast',
   'autoFinish',
   'restaurant',
 ];
@@ -90,7 +93,6 @@ export function normalizeSettings(input: Partial<Record<keyof GameSettings, unkn
     'shootTheSun',
     'noPointsOnFirstTrick',
     'showWatches',
-    'autoPlayLast',
     'autoFinish',
     'restaurant',
   ] as const;

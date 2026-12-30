@@ -572,7 +572,7 @@
 
   /** The last trick plays itself: every card in it is forced, so the server plays them one at a time after the usual pause. */
   const lastAuto = $derived(
-    t.phase === 'playing' && t.trickNumber === t.totalTricks && !!view.settings.autoPlayLast && !manualBots && me !== null && !onAutopilot,
+    t.phase === 'playing' && t.trickNumber === t.totalTricks && !manualBots && me !== null && !onAutopilot,
   );
   // ----- Queuing a card to play the moment your turn arrives: once the lead suit is known (trick 1's
   // is always clubs), and never in the last trick, which plays itself. Only cards you could play
@@ -582,7 +582,7 @@
   const queueable = $derived(canQueue && qSuit ? followPlays(t.myHand, qSuit, t.trickNumber === 1, view.settings) : []);
   /** The one card you could play: the server plays it for you, so it's marked as queued with no way to cancel. */
   const onlyCard = $derived.by(() => {
-    if (!view.settings.autoPlayLast || manualBots || onAutopilot || lastAuto || finalTrick) return null;
+    if (manualBots || onAutopilot || lastAuto || finalTrick) return null;
     const choices = myTurn ? t.legal : queueable;
     return choices.length === 1 ? choices[0] : null;
   });
