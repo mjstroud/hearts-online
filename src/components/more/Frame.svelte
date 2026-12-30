@@ -978,9 +978,9 @@
       font-size: 12px;
     }
 
-    /* Its own limit too, or a long name stretches it well past what's cut short inside. */
-    .at-row .plaque {
-      max-width: min(102px, 100%);
+    /* Its own limit too, or a long name stretches it well past what's cut short inside, and squeezes the others. */
+    .seat.at-row {
+      max-width: 102px;
     }
 
     .at-row .plaque-text {
@@ -1169,6 +1169,10 @@
       inset-inline: calc(50% - 160px);
       gap: 6px;
       justify-content: center;
+    }
+
+    .seat.at-row {
+      max-width: none;
     }
 
     .at-row .plaque-text {
