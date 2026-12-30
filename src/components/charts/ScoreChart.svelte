@@ -11,7 +11,8 @@
     after: number;
     label: string;
   }
-  let { series, height = 320, marks = [] }: { series: Series[]; height?: number; marks?: Mark[] } = $props();
+  // `highWins`: the highest total leads, as in every game but Hearts.
+  let { series, height = 320, marks = [], highWins = false }: { series: Series[]; height?: number; marks?: Mark[]; highWins?: boolean } = $props();
 
   let width = $state(760);
   let hover = $state<number | null>(null);
@@ -85,7 +86,7 @@
     if (hover === null || !hands) return null;
     const rows = series
       .map((s, i) => ({ name: s.name, color: SERIES_COLORS[i % SERIES_COLORS.length], value: s.totals[hover! - 1], delta: s.totals[hover! - 1] - (s.totals[hover! - 2] ?? 0) }))
-      .sort((a, b) => a.value - b.value);
+      .sort((a, b) => (highWins ? b.value - a.value : a.value - b.value));
     const at = x(hover);
     const w = Math.min(TIP_W, width);
     // Beside the crosshair, on whichever side has room, and never past the chart's edges.

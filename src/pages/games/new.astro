@@ -1,27 +1,38 @@
 ---
+import KindPicker from '../../components/KindPicker.astro';
+import KindSettings from '../../components/KindSettings.astro';
 import MoveTimerField from '../../components/MoveTimerField.astro';
 import RuleSettings from '../../components/RuleSettings.astro';
+import ScoreLimitField from '../../components/ScoreLimitField.astro';
 import Layout from '../../layouts/Layout.astro';
-import { DEFAULT_SETTINGS, normalizeSettings } from '../../lib/engine/rules';
-import { settingsFromForm } from '../../lib/server/forms';
+import { normalizeSettings } from '../../lib/engine/rules';
+import { KINDS, seatsText } from '../../lib/kinds';
+import { engineFor } from '../../lib/server/engines';
+import { rulesFromForm, settingsFromForm } from '../../lib/server/forms';
 import { GAME_NAME_MAX, clipToLength } from '../../lib/names';
 import { createGame } from '../../lib/server/games';
 import { readForm } from '../../lib/server/http';
 import { newTableProblem } from '../../lib/server/limits';
+import { askedKind, usualSettings } from '../../lib/server/new-game';
 
 const user = Astro.locals.user!;
 let error = '';
-const suffix = '’s Hearts';
+const kind = askedKind(Astro.url.searchParams.get('game'));
+const info = KINDS[kind];
+const engine = engineFor(kind);
+const suffix = `’s ${info.name}`;
 let name = clipToLength(user.displayName.split(' ')[0], GAME_NAME_MAX - suffix.length) + suffix;
-let settings = DEFAULT_SETTINGS;
+let settings = usualSettings(kind);
+let rules = engine?.normalizeRules({});
 
 if (Astro.request.method === 'POST') {
   const form = await readForm(Astro.request);
   name = clipToLength(form.name ?? '', GAME_NAME_MAX);
   settings = normalizeSettings(settingsFromForm(form));
+  rules = engine?.normalizeRules(rulesFromForm(kind, form) ?? {});
   error = name ? (newTableProblem(user, 'normal') ?? '') : 'Give your game a name.';
   if (!error) {
-    const id = createGame(user.id, name, settings);
+    const id = createGame(user.id, name, settings, kind, rules);
     return Astro.redirect(`/games/${id}`, 303);
   }
   Astro.response.status = 400;
@@ -34,32 +45,41 @@ if (Astro.request.method === 'POST') {
       <div class="stack" style="--gap: 6px">
         <a class="faint back" href="/games">← Games</a>
         <h1 class="display">Start a new game</h1>
-        <p class="muted">You’ll get a join code to share. Start once 4 or 5 players have sat down.</p>
+        <p class="muted">You’ll get a join code to share. Start once {seatsText(info)} players have sat down.</p>
       </div>
     </div>
+    <KindPicker kind={kind} path="/games/new" />
     <form method="post" class="panel panel-pad stack" style="--gap: 22px">
       {error && <p class="alert" role="alert">{error}</p>}
       <label class="field">
         <span>Game name</span>
         <input class="input" name="name" required maxlength={GAME_NAME_MAX} value={name} />
-        <small class="hint">Something like “Sunday Night Hearts”.</small>
+        <small class="hint">Something like “Sunday Night {info.name}”.</small>
       </label>
-      <label class="field">
-        <span>Score limit <span class="faint">(optional)</span></span>
-        <input
-          class="input"
-          name="scoreLimit"
-          type="number"
-          min="1"
-          inputmode="numeric"
-          placeholder="No limit"
-          value={settings.scoreLimit ?? ''}
-          style="max-width: 220px"
-        />
-        <small class="hint">Leave blank for an open-ended game that you end yourself. You can change this later.</small>
-      </label>
+      {
+        kind !== 'hearts' ? (
+          <ScoreLimitField kind={kind} value={settings.scoreLimit} />
+        ) : (
+          <label class="field">
+            <span>
+              Score limit <span class="faint">(optional)</span>
+            </span>
+            <input
+              class="input"
+              name="scoreLimit"
+              type="number"
+              min="1"
+              inputmode="numeric"
+              placeholder="No limit"
+              value={settings.scoreLimit ?? ''}
+              style="max-width: 220px"
+            />
+            <small class="hint">Leave blank for an open-ended game that you end yourself. You can change this later.</small>
+          </label>
+        )
+      }
       <MoveTimerField value={settings.moveTimer} />
-      <RuleSettings settings={settings} />
+      {kind === 'hearts' ? <RuleSettings settings={settings} /> : <KindSettings kind={kind} rules={rules} settings={settings} />}
       <div class="row" style="justify-content: flex-end">
         <a class="btn btn-ghost" href="/games">Cancel</a>
         <button class="btn btn-primary btn-lg" type="submit">Create game</button>

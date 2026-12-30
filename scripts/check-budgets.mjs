@@ -150,20 +150,25 @@ const fromManifest = (test) => {
   return null;
 };
 
-function findGameEntry() {
+// Every game's table is an island of its own, each on its own page.
+const TABLES = ['game/Game', 'more/Dominoes', 'more/Euchre'];
+
+function findTable(source) {
   // The leading '/' also matches a key stored relative to the project ("src/components/…").
-  const listed = fromManifest((source) => `/${source}`.endsWith('/src/components/game/Game.svelte'));
+  const listed = fromManifest((s) => `/${s}`.endsWith(`/src/components/${source}.svelte`));
   if (listed) return listed;
-  const named = jsFiles.filter((f) => /^Game\.[\w-]+\.m?js$/.test(path.basename(f)));
+  const name = path.basename(source);
+  const named = jsFiles.filter((f) => new RegExp(`^${name}\\.[\\w-]+\\.m?js$`).test(path.basename(f)));
   if (named.length === 1) return named[0];
   fail(
     named.length
-      ? `found more than one game island file (${named.map(label).join(', ')}). Update findGameEntry in scripts/check-budgets.mjs.`
-      : 'couldn’t find the file built from src/components/game/Game.svelte. Update findGameEntry in scripts/check-budgets.mjs.',
+      ? `found more than one ${name} island file (${named.map(label).join(', ')}). Update findTable in scripts/check-budgets.mjs.`
+      : `couldn’t find the file built from src/components/${source}.svelte. Update TABLES in scripts/check-budgets.mjs.`,
   );
 }
 
-const gameEntry = findGameEntry();
+const tables = TABLES.map((source) => ({ source, entry: findTable(source) }));
+const gameEntry = tables[0].entry;
 // The Astro script that hydrates Svelte islands. Every island page loads it, the game page included.
 const islandLoader = fromManifest((source) => source === '@astrojs/svelte/client.js');
 
@@ -270,19 +275,23 @@ const status = (bytes, budget, what, measured = 'gzipped') => {
 
 console.log(`Size budgets, gzipped (1 KB = 1024 bytes), from ${distDir}\n`);
 
-const gamePage = new Set(staticClosure(gameEntry));
-if (islandLoader) for (const f of staticClosure(islandLoader)) gamePage.add(f);
-const gameFiles = [...gamePage].sort(bySize);
-const gameTotal = sum(gameFiles);
-console.log('Game page JS: Game.svelte, everything it imports statically, and the Svelte island loader');
-printTable([
-  ['file', 'raw', 'gzip', ''],
-  ...gameFiles.map((f) => [label(f), kb(rawSize(f)), kb(gzipSize(f)), roles.get(f) ?? '']),
-  ['total', kb(gameFiles.reduce((t, f) => t + rawSize(f), 0)), kb(gameTotal), `budget ${kb(BUDGETS.gamePage)}: ${status(gameTotal, BUDGETS.gamePage, 'Game page JS')}`],
-]);
+for (const { source, entry } of tables) {
+  const page = new Set(staticClosure(entry));
+  if (islandLoader) for (const f of staticClosure(islandLoader)) page.add(f);
+  const files = [...page].sort(bySize);
+  const total = sum(files);
+  const name = `${path.basename(source)}.svelte`;
+  console.log(`Game page JS: ${name}, everything it imports statically, and the Svelte island loader`);
+  printTable([
+    ['file', 'raw', 'gzip', ''],
+    ...files.map((f) => [label(f), kb(rawSize(f)), kb(gzipSize(f)), f === entry ? 'game island' : (roles.get(f) ?? '')]),
+    ['total', kb(files.reduce((t, f) => t + rawSize(f), 0)), kb(total), `budget ${kb(BUDGETS.gamePage)}: ${status(total, BUDGETS.gamePage, `Game page JS (${name})`)}`],
+  ]);
+  console.log('');
+}
 if (!islandLoader) console.log('  (The Svelte island loader wasn’t listed in the server build, so it isn’t counted.)');
 
-console.log(`\nEach JS file: at most ${kb(BUDGETS.chunk)} (the game island and the Svelte runtime are covered above)`);
+console.log(`Each JS file: at most ${kb(BUDGETS.chunk)} (the game island and the Svelte runtime are covered above)`);
 printTable([
   ['file', 'raw', 'gzip', ''],
   ...[...jsFiles].sort(bySize).map((f) => {

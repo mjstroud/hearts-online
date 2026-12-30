@@ -1,0 +1,109 @@
+/** What the browser works out for itself at a Dominoes table: your own tile shown at once, and the line's last tile. */
+import { openPlaces, withTile } from './engine/dominoes/line';
+import type { DominoAct, DominoBoard, DominoMove, DominoRules, DominoSummary, Place, Tile } from './engine/dominoes/types';
+import { type DominoWire, packBoard, unpackBoard } from './engine/dominoes/wire';
+import type { Line } from './say.svelte';
+import type { GameView } from './types';
+
+const rulesOf = (view: GameView) => view.rules as DominoRules;
+
+/** Unpacked once for each board that arrives: the table asks for it many times over. */
+const unpacked = new WeakMap<DominoWire, DominoBoard>();
+export function dominoBoard({ board }: GameView): DominoBoard | null {
+  if (board?.kind !== 'dominoes') return null;
+  let full = unpacked.get(board);
+  if (!full) unpacked.set(board, (full = unpackBoard(board)));
+  return full;
+}
+
+const samePlace = (a: Place, b: Pick<Place, 'on' | 'exit'>) => a.on === b.on && a.exit === b.exit;
+
+/** What playing `tile` there would score. */
+export const wouldScore = (board: DominoBoard, tile: Tile, place: Place, rules: DominoRules): number =>
+  withTile(board.line, board.turn, tile, place, rules.scoring).points;
+
+/** The board with one more tile down, whoever plays it. */
+function laid(board: DominoBoard, seat: number, tile: Tile, place: Place, rules: DominoRules): DominoBoard {
+  const { line, total, points } = withTile(board.line, seat, tile, place, rules.scoring);
+  const act: DominoAct = { type: 'play', seat, tile, on: place.on, exit: place.exit, points, total };
+  return {
+    ...board,
+    line,
+    total,
+    open: openPlaces(line, rules.spinner),
+    myHand: board.myHand.filter((t) => t !== tile),
+    legal: [],
+    stuck: null,
+    drew: [],
+    counts: board.counts.map((c, s) => (s === seat ? c - 1 : c)),
+    points: board.points.map((p, s) => (s === seat ? p + points : p)),
+    recent: [...board.recent, act].slice(-board.counts.length),
+  };
+}
+
+/** Points shown on everyone's plaque: partners share them. */
+const paid = (view: GameView, seat: number, points: number) =>
+  points
+    ? view.players.map((p) => (p.seat === seat || view.teams?.some((t) => t.includes(p.seat) && t.includes(seat)) ? { ...p, score: p.score + points } : p))
+    : view.players;
+
+/** Your own tile, shown the moment it's tapped. A draw can't be guessed: only the server knows the tiles. */
+export function predictDominoes(view: GameView, input: unknown): GameView | null {
+  const board = dominoBoard(view);
+  const move = input as DominoMove;
+  const seat = view.me.seat;
+  if (!board || seat === null || board.turn !== seat || move.type !== 'play') return null;
+  const place = board.legal.find((l) => l.tile === move.tile)?.places.find((p) => samePlace(p, move));
+  if (!place) return null;
+  const next = laid(board, seat, move.tile, place, rulesOf(view));
+  const out = !next.myHand.length;
+  const turn = out ? seat : (seat + 1) % view.players.length;
+  return {
+    ...view,
+    players: paid(view, seat, next.recent.at(-1)!.type === 'play' ? next.points[seat] - board.points[seat] : 0),
+    board: packBoard({ ...next, turn }),
+    // Your last tile ends the hand, so nobody is waited for until the server says what's next.
+    toAct: out ? [] : [turn],
+    yourTurn: false,
+    moveClock: null,
+  };
+}
+
+/** The table as the hand ended, from the last view of it: with the last tile down, if somebody else played it. */
+export function finishDominoes(before: GameView, round: NonNullable<GameView['round']>): GameView | null {
+  const board = dominoBoard(before);
+  if (!board || board.handNumber !== round.number) return null;
+  const { last } = round as DominoSummary;
+  const done = (b: DominoBoard, players = before.players): GameView => ({
+    ...before,
+    players,
+    board: packBoard({ ...b, legal: [], stuck: null }),
+    toAct: [],
+    yourTurn: false,
+    moveClock: null,
+  });
+  if (!last || board.line.some((p) => p.tile === last.tile)) return done(board);
+  // More than one tile behind (a reconnect): the picture would be missing some.
+  if (board.turn !== last.seat) return null;
+  const place = last.on < 0 ? { on: -1, exit: 0, pip: -1 } : board.open.find((p) => samePlace(p, last));
+  if (!place) return null;
+  return done(laid(board, last.seat, last.tile, place, rulesOf(before)), paid(before, last.seat, last.points));
+}
+
+/** What to say about what just happened, from two boards in a row. Newest last. */
+export function dominoLines(prev: DominoBoard | null, next: DominoBoard, nameOf: (seat: number) => string, me: number | null): Line[] {
+  const act = next.recent.at(-1);
+  if (!act || !prev || prev.handNumber !== next.handNumber) return [];
+  const before = prev.recent.at(-1);
+  if (before && JSON.stringify(before) === JSON.stringify(act) && prev.line.length === next.line.length && prev.boneyard === next.boneyard) return [];
+  const you = act.seat === me;
+  const name = nameOf(act.seat);
+  if (act.type === 'play') {
+    const lines: Line[] = [];
+    if (act.points) lines.push({ name, post: ` ${you ? 'score' : 'scores'} ${act.points}${act.points > act.total ? `, double for ${act.total}` : ''}` });
+    if (next.counts[act.seat] === 1) lines.push({ name, post: ` ${you ? 'have' : 'has'} one tile left` });
+    return lines;
+  }
+  if (act.type === 'draw') return [{ name, post: ` ${you ? 'draw' : 'draws'} ${act.count}` }];
+  return [{ name, post: ' can’t go' }];
+}

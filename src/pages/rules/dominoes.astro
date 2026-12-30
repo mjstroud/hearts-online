@@ -1,0 +1,110 @@
+---
+import Domino from '../../components/Domino.astro';
+import RulesDoc from '../../components/RulesDoc.astro';
+import { KINDS } from '../../lib/kinds';
+
+const { limit } = KINDS.dominoes;
+---
+
+<RulesDoc
+  title="How to play Dominoes"
+  description="How we play Threes and Fives: score when the open ends add up to a multiple of three or five, and double for fifteen."
+  heading="Dominoes, house rules"
+  lede="Threes and Fives with a double-six set: match the ends, and score whenever they add up to something good."
+  sections={[
+    { id: 'goal', title: 'The goal' },
+    { id: 'play', title: 'Playing a tile' },
+    { id: 'scoring', title: 'Scoring the ends' },
+    { id: 'doubles', title: 'Doubles and the spinner' },
+    { id: 'ending', title: 'Ending a hand' },
+    { id: 'types', title: 'Other ways to play' },
+    { id: 'online', title: 'Playing online' },
+  ]}
+>
+  <section id="goal" class="panel panel-pad">
+    <h2>The goal</h2>
+    <p>
+      Two to five players share a set of 28 tiles, from the double blank to the double six. You score by making the open ends of
+      the line add up to a multiple of three or five, and by going out first. Unlike Hearts, points are good: the first to{' '}
+      {limit} wins, and if two of you get there in the same hand, the higher total does.
+    </p>
+    <p>Two players start with seven tiles each, three or more with five. The rest go face down to draw from.</p>
+  </section>
+
+  <section id="play" class="panel panel-pad">
+    <h2>Playing a tile</h2>
+    <p>
+      Someone picked at random leads the first hand with any tile. After that, whoever won the last hand leads the next. On your
+      turn, play a tile that matches one of the open ends.
+    </p>
+    <p>
+      If nothing fits, you draw until something does, and then play it. With nothing left to draw, you pass. The table does the
+      drawing and passing for you, since there’s nothing to decide.
+    </p>
+  </section>
+
+  <section id="scoring" class="panel panel-pad">
+    <h2>Scoring the ends</h2>
+    <p>After every tile, add up the open ends. If the total divides by three or by five, that’s your score for the play.</p>
+    <div class="show">
+      <span class="line"><Domino a={4} b={2} /><Domino a={2} b={5} /></span>
+      <p>The ends are 4 and 5. That’s 9, a multiple of three, so whoever played last scores <strong>9</strong>.</p>
+    </div>
+    <p>A multiple of fifteen divides by both, so it pays <strong>double</strong>: 15 scores 30, 30 scores 60, and so on.</p>
+    <div class="show">
+      <span class="line"><Domino a={6} b={6} upright /><Domino a={6} b={3} /></span>
+      <p>A double across the end counts both its halves. 12 and 3 make 15, so this one scores <strong>30</strong>.</p>
+    </div>
+    <p>A total of 0, 1, 2, 4, 7, 8, 11, 13, 14 and so on scores nothing.</p>
+  </section>
+
+  <section id="doubles" class="panel panel-pad">
+    <h2>Doubles and the spinner</h2>
+    <p>
+      Doubles go across the line. The first one played is the <strong>spinner</strong>: once both its long sides are covered, you can
+      also play off its two ends, so the table can have three and then four open ends.
+    </p>
+    <p>
+      A double counts both halves while it’s at the end of a line. Once both its sides are covered it counts nothing, and neither
+      do the spinner’s ends until somebody plays on them.
+    </p>
+  </section>
+
+  <section id="ending" class="panel panel-pad">
+    <h2>Ending a hand</h2>
+    <ul>
+      <li>
+        <strong>Somebody goes out.</strong> Whoever plays their last tile scores every pip left in everyone else’s hands, on top of
+        anything the last tile made.
+      </li>
+      <li>
+        <strong>Nobody can go.</strong> The hand is blocked. The player with the fewest pips left scores everyone else’s, less their
+        own. If two are level for the fewest, nobody scores.
+      </li>
+    </ul>
+    <p>With partners, a pair’s two hands count as one: the pair scores the other pair’s pips, less any it still holds.</p>
+    <p>The hand is always finished before the game ends, even when somebody has passed {limit} along the way.</p>
+  </section>
+
+  <section id="types" class="panel panel-pad">
+    <h2>Other ways to play</h2>
+    <p>The host picks these when starting a game, and the waiting room lists what was picked:</p>
+    <ul>
+      <li><strong>All Fives</strong> or <strong>All Threes</strong>: only multiples of five, or only of three, score.</li>
+      <li><strong>Straight Dominoes</strong>: the ends score nothing. It’s all about going out.</li>
+      <li><strong>Every double opens up</strong>, not just the first, or none of them do.</li>
+      <li><strong>Pass</strong> instead of drawing when nothing fits.</li>
+      <li><strong>Partners</strong> with four players: two pairs sitting opposite, sharing a score.</li>
+      <li>Five, six or seven tiles each.</li>
+    </ul>
+  </section>
+
+  <section id="online" class="panel panel-pad">
+    <h2>Playing online</h2>
+    <p>
+      The table adds up the ends for you and shows what a tile would score before you play it. Tap a tile to pick it, then tap one of
+      the lit spots. If it only goes in one place, tap the tile again.
+    </p>
+    <p>Tiles you’ve just drawn have a green edge. The number beside each player is how many tiles they have left.</p>
+  </section>
+</RulesDoc>

@@ -2,8 +2,12 @@
 import Domino from '../components/Domino.astro';
 import PlayingCard from '../components/PlayingCard.svelte';
 import Layout from '../layouts/Layout.astro';
+import { isOpen } from '../lib/server/new-game';
 
-// Games being built. Nothing here can be played yet: once one can, it's started from /games/new like Hearts.
+// Games being built. On the real site they can't be played yet. Where the dev tools are on they can be started,
+// from /games/new and /playtest like Hearts, so the family can try them first.
+const dominoes = isOpen('dominoes');
+const euchre = isOpen('euchre');
 ---
 
 <Layout title="More games" description="Dominoes and Euchre are on their way to the neighborhood card table.">
@@ -37,6 +41,11 @@ import Layout from '../layouts/Layout.astro';
             Match the ends, and score when they add up to a multiple of three or five. A multiple of fifteen counts double, so
             the 12 and 3 up there are a very good turn.
           </p>
+          <div class="row links">
+            {dominoes && <a class="btn btn-primary btn-sm" href="/games/new?game=dominoes">Start a game</a>}
+            {dominoes && <a class="btn btn-sm" href="/playtest?game=dominoes">Try it alone</a>}
+            <a class="btn btn-ghost btn-sm" href="/rules/dominoes">How we’ll play it</a>
+          </div>
         </div>
       </article>
 
@@ -57,6 +66,11 @@ import Layout from '../layouts/Layout.astro';
             Four players, two teams and a short deck. Name trump, then take most of the tricks with your partner. With hearts as
             trump, the two red Jacks beat even the Ace.
           </p>
+          <div class="row links">
+            {euchre && <a class="btn btn-primary btn-sm" href="/games/new?game=euchre">Start a game</a>}
+            {euchre && <a class="btn btn-sm" href="/playtest?game=euchre">Try it alone</a>}
+            <a class="btn btn-ghost btn-sm" href="/rules/euchre">How we’ll play it</a>
+          </div>
         </div>
       </article>
     </div>

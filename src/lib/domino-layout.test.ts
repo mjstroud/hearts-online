@@ -1,0 +1,222 @@
+import { describe, expect, it } from 'vitest';
+import { type Layout, type Spot, layoutLine } from './domino-layout';
+import type { DominoRules, Place, Placed } from './engine/dominoes/types';
+
+/**
+ * Random lines at every size the felt comes in, judged from nothing but the pixels that come out.
+ * More of them: LAYOUT_LINES=2000 npx vitest run src/lib/domino-layout
+ */
+const LINES = Number(process.env.LAYOUT_LINES ?? 40);
+const TIMEOUT = 10_000 + LINES * 300;
+const SPINNERS: DominoRules['spinner'][] = ['none', 'first', 'every'];
+/** The felt on a small phone, a large phone, a phone held sideways, a laptop and a big screen. */
+const BOXES = [
+  [292, 230],
+  [330, 250],
+  [560, 210],
+  [700, 420],
+  [960, 520],
+] as const;
+
+type Rng = (max: number) => number;
+
+function seeded(seed: number): Rng {
+  let x = (seed * 2654435761) >>> 0 || 1;
+  return (max) => {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    return (x >>> 0) % max;
+  };
+}
+
+const TILES: string[] = [];
+for (let a = 0; a < 7; a++) for (let b = a; b < 7; b++) TILES.push(`${a}${b}`);
+const isDouble = (tile: string) => tile[0] === tile[1];
+
+/** Everywhere a tile can go. A spinner's tips open once both its sides are covered. */
+function openPlaces(line: readonly Placed[], spinner: DominoRules['spinner']): Place[] {
+  const used = line.map((p, i) => new Set(i ? [p.entry] : []));
+  line.forEach((p, i) => i && used[p.on].add(p.exit));
+  const first = line.findIndex((p) => isDouble(p.tile));
+  return line.flatMap((p, on) => {
+    const spins = isDouble(p.tile) && (spinner === 'every' || (spinner === 'first' && on === first));
+    const tips = spins && used[on].has(0) && used[on].has(1);
+    return (tips ? [0, 1, 2, 3] : [0, 1]).filter((exit) => !used[on].has(exit)).map((exit) => ({ on, exit, pip: Number(p.tile[exit & 1]) }));
+  });
+}
+
+function play(line: readonly Placed[], tile: string, { on, exit, pip }: Place): Placed[] {
+  const entry = isDouble(tile) || on < 0 || Number(tile[0]) === pip ? 0 : 1;
+  return [...line, { tile, seat: 0, on, exit, entry, points: 0 }];
+}
+
+const LEAD: Place = { on: -1, exit: 0, pip: -1 };
+
+/** Plays until nothing fits: far longer than most real hands. Half the lines are awkward on purpose. */
+function randomLine(rng: Rng, spinner: DominoRules['spinner'], style: number): Placed[] {
+  const left = [...TILES];
+  const take = (tile: string) => left.splice(left.indexOf(tile), 1)[0];
+  let line = play([], take(style === 3 ? `${rng(7)}`.repeat(2) : left[rng(28)]), LEAD);
+  while (left.length) {
+    let plays = openPlaces(line, spinner).flatMap((o) => left.filter((t) => t.includes(`${o.pip}`)).map((t) => [t, o] as const));
+    if (!plays.length) break;
+    // 1 builds one long arm, 2 plays its doubles as soon as it can.
+    const awkward = plays.filter(([t, o]) => (style === 1 ? o.on === line.length - 1 : style === 2 && isDouble(t)));
+    if (awkward.length && rng(10)) plays = awkward;
+    const [tile, place] = plays[rng(plays.length)];
+    line = play(line, take(tile), place);
+  }
+  return line;
+}
+
+const lines = (spinner: DominoRules['spinner'], count: number, from = 1) =>
+  Array.from({ length: count }, (_, i) => randomLine(seeded(from + i), spinner, i % 4));
+
+type Rect = [left: number, top: number, right: number, bottom: number];
+const rect = ({ x, y, turn }: Spot, unit: number): Rect => {
+  const [w, h] = turn % 180 ? [unit, unit / 2] : [unit / 2, unit];
+  return [x - w, y - h, x + w, y + h];
+};
+/** The gap between two tiles in half tiles, below 0 when they overlap. */
+const gap = (a: Rect, b: Rect, unit: number) => Math.max(a[0] - b[2], b[0] - a[2], a[1] - b[3], b[1] - a[3]) / unit;
+
+const POINTS: Record<number, [number, number]> = { 0: [0, -1], 90: [1, 0], 180: [0, 1], 270: [-1, 0] };
+
+/** Where a way out joins, as the middle of a half: any of a double's side, or the one half (or tip) it names. */
+function joints(tile: string, { x, y, turn }: Spot, exit: number, unit: number): [number, number][] {
+  const [dx, dy] = POINTS[turn];
+  const along = isDouble(tile) && exit < 2 ? [0, 0.5, -0.5] : [exit % 2 ? -0.5 : 0.5];
+  return along.map((s) => [x + dx * s * unit, y + dy * s * unit]);
+}
+
+/** Whether a tile lies against the one it was played on, by the right halves, at least half a half in line. */
+function touches(line: readonly Placed[], i: number, { tiles, unit }: Layout): boolean {
+  const { tile, on, exit, entry } = line[i];
+  if (gap(rect(tiles[i], unit), rect(tiles[on], unit), unit) > 0.13) return false;
+  return joints(line[on].tile, tiles[on], exit, unit).some(([ax, ay]) =>
+    joints(tile, tiles[i], entry, unit).some(([bx, by]) => {
+      const [far, near] = [Math.abs(ax - bx) / unit, Math.abs(ay - by) / unit].sort((a, b) => b - a);
+      return far > 0.98 && far < 1.12 && near < 0.55;
+    }),
+  );
+}
+
+function expectInside(spots: Spot[], unit: number, width: number, height: number) {
+  for (const spot of spots) {
+    const [left, top, right, bottom] = rect(spot, unit);
+    expect(Math.min(left, top, width - right, height - bottom)).toBeGreaterThan(-1e-6);
+  }
+}
+
+describe('a few tiles', () => {
+  it('puts the first tile in the middle, along the long way of the box, and a double across it', () => {
+    const turn = (tile: string, width: number, height: number) => layoutLine(play([], tile, LEAD), [], width, height).tiles;
+    expect(turn('36', 300, 200)).toEqual([{ x: 150, y: 100, turn: 270 }]);
+    expect(turn('36', 200, 300)).toEqual([{ x: 100, y: 150, turn: 0 }]);
+    expect(turn('55', 300, 200)[0].turn % 180).toBe(0);
+    expect(turn('55', 200, 300)[0].turn % 180).toBe(90);
+  });
+
+  it('shows where the lead goes before there is a line', () => {
+    expect(layoutLine([], [LEAD], 300, 200)).toEqual({ unit: 34, tiles: [], open: [{ ...LEAD, x: 150, y: 100, turn: 270 }] });
+    expect(layoutLine([], [], 300, 200)).toEqual({ unit: 34, tiles: [], open: [] });
+  });
+
+  it('runs four arms out of a spinner, each tile facing the right way', () => {
+    let line = play([], '33', LEAD);
+    line = play(line, '13', { on: 0, exit: 0, pip: 3 });
+    line = play(line, '36', { on: 0, exit: 1, pip: 3 });
+    line = play(line, '35', { on: 0, exit: 2, pip: 3 });
+    line = play(line, '23', { on: 0, exit: 3, pip: 3 });
+    line = play(line, '66', { on: 2, exit: 1, pip: 6 });
+    const { tiles, unit } = layoutLine(line, [], 700, 420);
+    const from = tiles.map(({ x, y, turn }) => [Math.round((x - tiles[0].x) / unit), Math.round((y - tiles[0].y) / unit), turn]);
+    expect(from).toEqual([
+      [0, 0, 0],
+      // The 1 points away from the double, the 3 of the 3-6 back at it.
+      [-2, 0, 270],
+      [2, 0, 270],
+      [0, -2, 180],
+      [0, 2, 180],
+      [3, 0, 0],
+    ]);
+  });
+
+  it('goes under the smallest size rather than spill, and copes with a box of no size', () => {
+    const line = lines('every', 1)[0];
+    const small = layoutLine(line, openPlaces(line, 'every'), 120, 90);
+    expect(small.unit).toBeLessThan(11);
+    expectInside([...small.tiles, ...small.open], small.unit, 120, 90);
+    for (const [width, height] of [[0, 0], [5, 900], [4000, 30]]) {
+      for (const { x, y } of layoutLine(line, [], width, height).tiles) expect(Number.isFinite(x + y)).toBe(true);
+    }
+  });
+});
+
+describe.each(SPINNERS)('random lines, spinner: %s', (spinner) => {
+  it.each(BOXES)('%i by %i: nothing overlaps or spills, and every tile lies against its own', (width, height) => {
+    let tiles = 0;
+    let apart = 0;
+    let close = 0;
+    for (const line of lines(spinner, LINES)) {
+      const open = openPlaces(line, spinner);
+      const layout = layoutLine(line, open, width, height);
+      const { unit } = layout;
+      expect(unit).toBeLessThanOrEqual(34);
+      expect(layout.tiles).toHaveLength(line.length);
+      expect(layout.open.map(({ on, exit, pip }) => ({ on, exit, pip }))).toEqual(open);
+      expectInside([...layout.tiles, ...layout.open], unit, width, height);
+
+      const down = layout.tiles.map((t) => rect(t, unit));
+      const nearest = (at: Rect, skip: number, all: Rect[]) =>
+        Math.min(...all.filter((_, j) => j !== skip).map((other) => gap(at, other, unit)));
+      for (let i = 1; i < line.length; i++) {
+        tiles++;
+        if (!touches(line, i, layout)) apart++;
+        const before = down.slice(0, i);
+        expect(nearest(down[i], -1, before)).toBeGreaterThan(0.03);
+        if (nearest(down[i], line[i].on, before) < 0.35) close++;
+      }
+      // Somewhere to go is never on top of a tile.
+      for (const o of layout.open) expect(nearest(rect(o, unit), -1, down)).toBeGreaterThan(0.03);
+    }
+    // Both are for an arm that got walled in. With every double a spinner that's a lot of arms.
+    expect(apart / tiles).toBeLessThan(spinner === 'every' ? 0.015 : 0.003);
+    expect(close / tiles).toBeLessThan(spinner === 'every' ? 0.05 : 0.02);
+  }, TIMEOUT);
+
+  it('never moves a tile that is down, and puts the next one where its place was shown', () => {
+    for (const [width, height] of BOXES) {
+      for (const line of lines(spinner, Math.ceil(LINES / 10), 500)) {
+        let before: Layout | null = null;
+        for (let n = 1; n <= line.length; n++) {
+          const now = layoutLine(line.slice(0, n), openPlaces(line.slice(0, n), spinner), width, height);
+          const place = ({ x, y }: Spot, { tiles, unit }: Layout) => [(x - tiles[0].x) / unit, (y - tiles[0].y) / unit];
+          if (before) {
+            const last = line[n - 1];
+            const shown = before.open.find((o) => o.on === last.on && o.exit === last.exit)!;
+            const was = isDouble(last.tile) ? before.tiles : [...before.tiles, shown];
+            for (let i = 0; i < was.length; i++) {
+              const [x, y] = place(was[i], before);
+              const [nowX, nowY] = place(now.tiles[i], now);
+              expect(Math.abs(x - nowX) + Math.abs(y - nowY)).toBeLessThan(1e-6);
+              expect(Math.abs(was[i].turn - now.tiles[i].turn) % (i < n - 1 ? 360 : 180)).toBe(0);
+            }
+          }
+          before = now;
+        }
+      }
+    }
+  }, TIMEOUT);
+});
+
+it('gives the same answer every time, quickly enough to run on every update', () => {
+  const all = lines('first', 60, 900);
+  const run = () => all.map((line) => layoutLine(line, openPlaces(line, 'first'), 330, 250));
+  const once = run();
+  const start = performance.now();
+  expect(run()).toEqual(once);
+  // About 1 ms each. The room to spare is for a busy machine.
+  expect((performance.now() - start) / all.length).toBeLessThan(15);
+});

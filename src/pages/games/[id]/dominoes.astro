@@ -1,0 +1,15 @@
+---
+import Dominoes from '../../../components/more/Dominoes.svelte';
+import Layout from '../../../layouts/Layout.astro';
+import { getGameView } from '../../../lib/server/games';
+
+// The table itself, shown at /games/[id] (index.astro checks who's asking and what they're told).
+// It also tells an out-of-date copy of the site that it doesn’t know a game (kind null).
+const view = getGameView(Astro.params.id!, Astro.locals.user!.id);
+if (!view || (view.kind !== 'dominoes' && view.kind !== null)) return Astro.redirect(`/games/${Astro.params.id}`);
+Astro.response.headers.set('Cache-Control', 'no-store');
+---
+
+<Layout title={view.name} full>
+  <Dominoes client:load initial={view} />
+</Layout>
