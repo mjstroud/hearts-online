@@ -50,6 +50,8 @@ const ROUTES: Record<string, Partial<Record<Method, { who: Who; body?: unknown }
   'admin/status.ts': { GET: { who: 'admin' } },
   'admin/unlock.ts': { POST: { who: 'unlock', body: { password: 'wrong' } }, DELETE: { who: 'self' } },
   'auth/code.ts': { POST: { who: 'anyone', body: { email: 'nobody@example.com' } } },
+  'auth/create.ts': { POST: { who: 'anyone', body: { name: 'Sneaky', agree: true } } },
+  'auth/signup.ts': { POST: { who: 'anyone', body: { email: 'nobody@example.com' } } },
   'auth/verify.ts': { POST: { who: 'anyone', body: { code: '123456' } } },
   'games/[id]/action.ts': { POST: { who: 'member', body: { type: 'shuffleSeats' } } },
   'games/[id]/chat.ts': { GET: { who: 'member' }, POST: { who: 'member', body: { text: 'hello' } } },
@@ -197,10 +199,10 @@ describe('every API route', () => {
   });
 });
 
-describe('the two calls that work signed out', () => {
+describe('the calls that work signed out', () => {
   it('are the only ones, by their whole address, and give nothing away', async () => {
     const signedOut = Object.keys(ROUTES).filter((file) => ROUTES[file].POST?.who === 'anyone');
-    expect(signedOut).toEqual(['auth/code.ts', 'auth/verify.ts']);
+    expect(signedOut).toEqual(['auth/code.ts', 'auth/create.ts', 'auth/signup.ts', 'auth/verify.ts']);
     for (const where of ['/api/auth', '/api/auth/', '/api/auth/code/', '/api/auth/code/x', '/api/auth/CODE', '/api/authx', '/api/auth/codes']) {
       const url = new URL(`http://localhost${where}`);
       const request = new Request(url, { method: 'POST', headers: { host: 'localhost', origin: 'http://localhost' } });
@@ -210,6 +212,12 @@ describe('the two calls that work signed out', () => {
     const res = await ask('auth/code.ts', 'POST', null, { body: { email: 'nobody@example.com' } });
     expect([res.status, res.text, res.headers.get('cache-control')]).toEqual([200, '{"sent":true}', 'no-store']);
     expect((await ask('auth/verify.ts', 'POST', null, { body: { code: '123456' } })).status).toBe(400);
+    // Making an account takes a code first, whatever is sent.
+    const people = sql('SELECT COUNT(*) AS n FROM users').get();
+    for (const body of [{ name: 'Sneaky', agree: true }, { carryOn: true }, { name: 'Sneaky', agree: true, email: 'nobody@example.com', code: '' }]) {
+      expect((await ask('auth/create.ts', 'POST', null, { body })).status).toBe(400);
+    }
+    expect(sql('SELECT COUNT(*) AS n FROM users').get()).toEqual(people);
     for (const body of ['', '[]', '{"email":1}', '{"email":["a@example.com"]}', '{"email":{"a":1}}', '{"code":123456}']) {
       for (const file of signedOut) expect((await ask(file, 'POST', null, { body })).status, body).toBe(400);
     }

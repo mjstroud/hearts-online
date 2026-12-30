@@ -22,7 +22,7 @@ const mailto = contactHref();
       <section class="panel panel-pad">
         <h2>The short version</h2>
         <ul>
-          <li>An email address is up to you, and only for getting into your account. We never send newsletters or ads.</li>
+          <li>Your email address is only for getting into your account. We never send newsletters or ads.</li>
           <li>We never ask for your real name, phone number or payment details.</li>
           <li>No ads, no analytics, no tracking cookies.</li>
           <li>We don’t sell or rent your data, or share it with anyone beyond what it takes to run the site.</li>
@@ -35,22 +35,26 @@ const mailto = contactHref();
         <dl>
           <dt>Your account</dt>
           <dd>
-            Your username, your display name, when you signed up, and which version of the Terms and this policy you agreed
-            to, and when. Your password is stored only as a salted scrypt hash, so nobody, us included, can read it back.
+            Your display name, when you signed up, and which version of the Terms and this policy you agreed to, and when. Your
+            username, if you chose one; if you signed up with an email, the site makes up a random one instead, which picks the colour of
+            your picture and nothing else. Your password, if you have one, is stored only as a salted scrypt hash, so nobody, us included, can
+            read it back.
             We also keep whether you’re a site admin, and whether your account has been switched off and when.
           </dd>
 
-          <dt>Your email address, if you add one</dt>
+          <dt>Your email address</dt>
           <dd>
             The address, and when you showed it’s yours by typing a code we sent to it. We use it to send you codes for signing
-            in, and to tell you when your password or address is changed. That’s all. You can change it or take it off on the
-            <a href="/account">Account</a> page.
+            in, and to tell you when your password or address is changed. That’s all. You can change it on
+            the <a href="/account">Account</a> page. If you have a username, an address is up to you, and you can take it off there too. If you signed up
+            with an email, it’s how you sign in, so it stays for as long as your account does.
           </dd>
 
           <dt>Codes and emails</dt>
           <dd>
             When you ask for a code, we keep the address or username you typed and a hash of the code for the 10 minutes it
-            works. It’s deleted once it’s used, or within a day of running out. For 30 days we also keep a note of each email we send: what
+            works. If you’re signing up, we keep the address for up to 30 minutes more while you choose a name. It’s all deleted once it’s used,
+            or within a day of running out, so if you never finish signing up, nothing is left. For 30 days we also keep a note of each email we send: what
             kind it was, whose account it was for, when, and whether it went. The code and the address aren’t in it.
           </dd>
 
@@ -123,8 +127,8 @@ const mailto = contactHref();
         <h2>Who can see what</h2>
         <ul>
           <li>
-            <strong>Players at your tables</strong> see your display name, username and photo, your plays and scores, and
-            whether you have the game open. They never see the cards in your hand: the server only sends each player their own.
+            <strong>Players at your tables</strong> see your display name, username (if you chose one) and photo, your plays and scores, and
+            whether you have the game open. They never see your email address, or the cards in your hand: the server only sends each player their own.
           </li>
           <li>
             <strong>The players seated at a game</strong> can read its chat, and no other player can. Someone the host takes out of a
@@ -163,7 +167,7 @@ const mailto = contactHref();
           <dt><code>hearts_session</code></dt>
           <dd>Keeps you signed in, for up to 60 days. The page’s scripts can’t read it.</dd>
           <dt><code>hearts_code</code></dt>
-          <dd>Only while you’re waiting for an emailed code: it ties the code to this browser. It goes after 10 minutes.</dd>
+          <dd>Only while you’re waiting for an emailed code: it ties the code to this browser. It goes after 10 minutes, or 30 once you’re choosing a name to sign up with.</dd>
           <dt><code>hearts_email_later</code></dt>
           <dd>Only if you tap “Not now” when asked to add your email, so you aren’t asked again for 30 days.</dd>
           <dt><code>hearts_deck</code></dt>
@@ -209,7 +213,7 @@ const mailto = contactHref();
         <h2>Your choices</h2>
         <ul>
           <li>
-            Change your display name and password, add, change or remove your email address, add or remove your photo, or change your colours or reset them to Color
+            Change your display name, your password and your email address (or remove it, if you have a username to sign in with), add or remove your photo, or change your colours or reset them to Color
             Block, on the <a href="/account">Account</a> page.
           </li>
           <li>

@@ -6,8 +6,8 @@ import { TERMS_VERSION } from '../terms';
 import { type Theme, checkTheme, parseTheme } from '../themes';
 import { now, sql, transaction } from './db';
 import { closeStreams } from './hub';
-import { sendNotice } from './mail';
-import { clearAttempts, takeAttempt } from './rate-limit';
+import { emailOn, sendNotice } from './mail';
+import { clearAttempts, peekLimit, takeAttempt } from './rate-limit';
 
 const scryptAsync = promisify(scrypt) as (pw: string, salt: Buffer, keylen: number, opts: object) => Promise<Buffer>;
 
@@ -134,7 +134,7 @@ async function authenticate(name: string, password: string): Promise<User | 'off
   return still.disabled_at === null ? toUser(still) : 'off';
 }
 
-export const TOO_MANY_ATTEMPTS = 'Too many attempts. Please wait a few minutes and try again.';
+export const TOO_MANY_ATTEMPTS = 'Too many attempts. Wait 15 minutes and try again. If it still says this, try again tomorrow.';
 
 /**
  * Sign-in, limits included. Wrong guesses count against the name from that one address, so a stranger
@@ -244,7 +244,7 @@ export async function changePassword(userId: number, current: string, next: stri
 /** Choose a new password without the old one, just after signing in with an emailed code: that's how a forgotten one is replaced. */
 export async function choosePassword(session: string | null, userId: number, next: string): Promise<string | null> {
   if (next.length < 8 || next.length > 200) return 'Passwords need at least 8 characters.';
-  const late = 'It’s been over 10 minutes since you signed in with a code. Type your current password, or sign out and back in with a new code.';
+  const late = `It’s been over 10 minutes since you signed in with a code. ${hasPassword(userId) ? 'Type your current password, or sign' : 'Sign'} out and back in with a new code.`;
   if (!codeFresh(session)) return late;
   const hash = await hashPassword(next);
   const problem = transaction(() => {
@@ -259,11 +259,19 @@ export async function choosePassword(session: string | null, userId: number, nex
   return problem;
 }
 
-/** A reset link or a code that's still out there would undo a change to someone's account, so each change cancels them all. */
+/**
+ * A reset link or a code that's still out there would undo a change to someone's account, so each change cancels
+ * them all. A code from the sign-up page isn't tied to an account, but it opens the one with that address: so call
+ * this while the account still has it.
+ */
 export function cancelWaysIn(userId: number): void {
   sql('DELETE FROM password_resets WHERE user_id = ?').run(userId);
   sql('DELETE FROM email_codes WHERE user_id = ?').run(userId);
+  sql("DELETE FROM email_codes WHERE purpose IN ('signup', 'new') AND lower(typed) = (SELECT email_key FROM users WHERE id = ?)").run(userId);
 }
+
+/** Someone who joined with an email may never have chosen a password. A code always works for them. */
+export const hasPassword = (userId: number): boolean => !!sql('SELECT 1 FROM users WHERE id = ? AND password_hash IS NOT NULL').get(userId);
 
 /** Their password has changed: tell them by email, if they've added one, in case it wasn't them. */
 const tellOwner = (userId: number) =>
@@ -372,6 +380,31 @@ export const signupsPaused = (): boolean => !!sql("SELECT 1 FROM site_settings W
 /** New accounts in a day: from one address (a whole house joining at once is fine), and on the whole site. */
 const NEW_ACCOUNTS_PER_IP = 10;
 const NEW_ACCOUNTS_A_DAY = 30;
+export const ACCOUNTS_FULL = 'That’s a lot of new accounts for one day. Please try again tomorrow.';
+const newToday = () => (sql('SELECT COUNT(*) AS n FROM users WHERE is_bot = 0 AND created_at > ?').get(now() - DAY) as { n: number }).n;
+const newAccountKeys = (ip: string) => [
+  { key: `signup:new:${ip}`, limit: NEW_ACCOUNTS_PER_IP, windowMs: DAY },
+  { key: 'signup:new', limit: NEW_ACCOUNTS_A_DAY, windowMs: DAY },
+];
+/** Whether another account can be made today, without counting one: so nobody gets a code for nothing. */
+export const roomForAccount = (ip: string): boolean => newToday() < NEW_ACCOUNTS_A_DAY && peekLimit(newAccountKeys(ip)).ok;
+/** Count one more, or false if that's too many. In memory as well, so a burst all at once can't slip past. */
+export const takeAccount = (ip: string): boolean => newToday() < NEW_ACCOUNTS_A_DAY && takeAttempt(newAccountKeys(ip));
+
+/**
+ * Whether /signup is the form with a username and a password. It's for a site that can't send email, and for a new
+ * database's first account, which may need a name from ADMIN_USERNAMES. Everybody else joins by email (email.ts).
+ */
+export const usernameSignup = (): boolean => !emailOn() || !sql('SELECT 1 FROM users WHERE is_bot = 0').get();
+/** Inside the caller's transaction, once a code has shown the address is theirs and nobody else has it. */
+export function addEmailAccount(email: string, key: string, displayName: string): User {
+  const t = now();
+  const { lastInsertRowid } = sql(
+    `INSERT INTO users (username, display_name, password_hash, created_at, terms_version, terms_accepted_at, email, email_key, email_at)
+       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
+  ).run(`new:${randomBytes(8).toString('hex')}`, displayName, t, TERMS_VERSION, t, email, key, t);
+  return getUser(Number(lastInsertRowid))!;
+}
 
 /**
  * An admin's name, on a site that already has accounts, with nobody using it: whoever signed up with it
@@ -387,6 +420,7 @@ const reservedForAdmin = (username: string) =>
  */
 export async function signUp(form: SignupForm, ip: string): Promise<{ user: User } | { error: string }> {
   if (signupsPaused()) return { error: SIGNUPS_PAUSED };
+  if (!usernameSignup()) return { error: 'New accounts are made with an email address now.' };
   const fieldError = validateSignup(form.username, form.displayName, form.password);
   if (fieldError) return { error: fieldError };
   if (form.password !== form.confirmPassword) return { error: 'Those passwords don’t match.' };
@@ -397,15 +431,8 @@ export async function signUp(form: SignupForm, ip: string): Promise<{ user: User
   if (!signupCodeValid(form.signupCode)) return { error: 'That invite code isn’t right.' };
   const taken = { error: 'That username is already taken.' };
   if (reservedForAdmin(form.username) || sql('SELECT 1 FROM users WHERE username = ?').get(form.username)) return taken;
-  const { n } = sql('SELECT COUNT(*) AS n FROM users WHERE is_bot = 0 AND created_at > ?').get(now() - DAY) as { n: number };
-  // Counted in memory as well, before the slow password work, so a burst all at once can't slip past.
-  const allowed = takeAttempt([
-    { key: `signup:new:${ip}`, limit: NEW_ACCOUNTS_PER_IP, windowMs: DAY },
-    { key: 'signup:new', limit: NEW_ACCOUNTS_A_DAY, windowMs: DAY },
-  ]);
-  if (n >= NEW_ACCOUNTS_A_DAY || !allowed) {
-    return { error: 'That’s a lot of new accounts for one day. Please try again tomorrow.' };
-  }
+  // Before the slow password work.
+  if (!takeAccount(ip)) return { error: ACCOUNTS_FULL };
   const user = await createUser(form.username, form.displayName, form.password, TERMS_VERSION);
   if (!user) return taken;
   // A new database's first account, if it's an admin's name.

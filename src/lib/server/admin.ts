@@ -1,4 +1,5 @@
 import type { GameStatus } from '../types';
+import { adminHandle, hasUsername } from '../usernames';
 import {
   OFF_MARK,
   PROOF_MINUTES,
@@ -8,6 +9,7 @@ import {
   endSessions,
   findCat,
   getUser,
+  hasPassword,
   isAdmin,
   provenUntil,
   sessionLive,
@@ -163,6 +165,9 @@ export function removeEmail(session: string | null, userId: number): void {
     const p = person(userId);
     const old = emailOf(p.id);
     if (!old) throw new AdminError(`${p.display_name} hasn’t added an email address.`);
+    if (!hasUsername(p.username)) {
+      throw new AdminError(`${p.display_name} joined by email and has nothing else to sign in with, so it can’t be taken off. With a reset link they can change it.`);
+    }
     clearAddress(p.id);
     return old;
   });
@@ -211,6 +216,8 @@ export function setAdmin(session: string | null, userId: number, on: boolean): v
     const p = person(userId);
     if (p.id === admin.id) throw new AdminError('You can’t change your own role. Another admin has to.');
     if (p.disabled_at !== null) throw new AdminError('This account is switched off. Switch it back on first.');
+    // Changing anything here asks for a password, and one chosen after an emailed code would prove only the mailbox.
+    if (on && !hasPassword(p.id)) throw new AdminError(`${p.display_name} hasn’t chosen a password yet. They need one before they can be an admin.`);
     if (!!p.is_admin === on) throw new AdminError(on ? 'They’re already an admin.' : 'They aren’t an admin.');
     sql('UPDATE users SET is_admin = ? WHERE id = ?').run(on ? 1 : 0, p.id);
     if (on) return;
@@ -224,13 +231,19 @@ export function setAdmin(session: string | null, userId: number, on: boolean): v
  * Delete an account: everything about the person goes, and the empty row stays because games point at it.
  * It never writes to games, seats or hands, so everybody else's scores and stats are untouched, and a seat
  * they still have reads "Former player" until the host gives it to a cat. A game's own name stays too, even
- * one with their name in it, and so does the date of the deletion. `confirm` is their username, typed.
+ * one with their name in it, and so does the date of the deletion. `confirm` is their username, typed, or
+ * #42 for somebody who joined by email.
  */
 export function deleteAccount(session: string | null, userId: number, confirm: string): void {
   act(session, 'delete', { userId }, () => {
     const p = person(userId);
     notAdmin(p, 'deleted');
-    if (confirm.trim().toLowerCase() !== p.username.toLowerCase()) throw new AdminError(`Type ${p.username} to confirm.`);
+    const word = hasUsername(p.username) ? p.username.toLowerCase() : `#${p.id}`;
+    if (![word, word.replace('#', '')].includes(confirm.trim().toLowerCase())) {
+      throw new AdminError(`Type ${hasUsername(p.username) ? p.username : word} to confirm.`);
+    }
+    // While the account still has its address: a code from the sign-up page goes by that.
+    cancelWaysIn(p.id);
     for (const table of ['sessions', 'password_resets', 'email_codes', 'avatars', 'chat_messages']) {
       sql(`DELETE FROM ${table} WHERE user_id = ?`).run(p.id);
     }
@@ -346,8 +359,9 @@ export function listAccounts(search = ''): { accounts: AccountSummary[]; total: 
   const t = now();
   // instr, not LIKE: a % or _ in the search is just that character.
   const text = search.trim().toLowerCase().slice(0, 64);
-  const match = ` AND (? = '' OR instr(lower(u.username), ?) OR instr(lower(u.display_name), ?) OR instr(u.email_key, ?))`;
-  const rows = sql(`${ACCOUNTS}${match} ORDER BY u.created_at DESC, u.id DESC LIMIT ?`).all(t, t, text, text, text, text, ACCOUNTS_SHOWN);
+  // A made-up username means nothing to anyone, so it isn't searched. #42 finds that account.
+  const match = ` AND (? = '' OR (instr(u.username, ':') = 0 AND instr(lower(u.username), ?)) OR '#' || u.id = ? OR instr(lower(u.display_name), ?) OR instr(u.email_key, ?))`;
+  const rows = sql(`${ACCOUNTS}${match} ORDER BY u.created_at DESC, u.id DESC LIMIT ?`).all(t, t, text, text, text, text, text, ACCOUNTS_SHOWN);
   const { n, e } = sql('SELECT COUNT(*) AS n, COUNT(email) AS e FROM users WHERE is_bot = 0 AND deleted_at IS NULL').get() as { n: number; e: number };
   return { accounts: (rows as unknown as AccountRow[]).map(toSummary), total: n, withEmail: e };
 }
@@ -394,12 +408,12 @@ export function unfinishedGames(userId: number): HostedGame[] {
   }));
 }
 
-/** Someone in the record, as they are now. A name can be anything, so the username is what tells people apart. */
+/** Someone in the record, as they are now. A name can be anything, so the handle is what tells people apart. */
 export interface RecordName {
   id: number;
   name: string;
-  /** Null once the account has been deleted. */
-  username: string | null;
+  /** "@gran", or "#42" for somebody who joined by email. Null once the account has been deleted. */
+  handle: string | null;
   isBot: boolean;
 }
 export interface AdminActionRecord {
@@ -433,7 +447,7 @@ export function recentActions(before: string | null = null): { actions: AdminAct
   const who = (r: Record<string, never>, as: 'w' | 'u'): RecordName => ({
     id: r[`${as}_id`],
     name: r[`${as}_name`],
-    username: r[`${as}_deleted`] === null ? r[`${as}_username`] : null,
+    handle: r[`${as}_deleted`] === null ? adminHandle({ id: r[`${as}_id`], username: r[`${as}_username`] }) : null,
     isBot: !!r[`${as}_bot`],
   });
   const actions = rows.slice(0, ACTIONS_SHOWN).map((r) => ({
@@ -486,7 +500,7 @@ export function changeAccount(session: string | null, userId: number, input: Rec
       return { done: 'Account switched off.' };
     case 'enable':
       enable(session, userId);
-      return { done: 'Account switched back on. They can sign in with the password they had.' };
+      return { done: 'Account switched back on. They can sign in as they did before.' };
     case 'giveAdmin':
       setAdmin(session, userId, true);
       return { done: 'They’re an admin now.' };

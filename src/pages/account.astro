@@ -4,12 +4,22 @@ import DeckToggle from '../components/DeckToggle.svelte';
 import PlayingCard from '../components/PlayingCard.svelte';
 import Layout from '../layouts/Layout.astro';
 import { avatarSrc } from '../lib/avatars';
-import { SESSION_COOKIE, changePassword, choosePassword, codeFresh, deleteOtherSessions, mayTryPassword, updateDisplayName } from '../lib/server/auth';
+import {
+  SESSION_COOKIE,
+  changePassword,
+  choosePassword,
+  codeFresh,
+  deleteOtherSessions,
+  hasPassword,
+  mayTryPassword,
+  updateDisplayName,
+} from '../lib/server/auth';
 import { DISPLAY_NAME_MAX, DISPLAY_NAME_MAX_UNITS, displayNameLength } from '../lib/names';
-import { emailOf } from '../lib/server/email';
+import { emailOf, needsCode, ownHandle, signInName } from '../lib/server/email';
 import { publishPlayerChange } from '../lib/server/games';
 import { cameFromHere, readForm } from '../lib/server/http';
 import { emailOn } from '../lib/server/mail';
+import { hasUsername } from '../lib/usernames';
 
 const user = Astro.locals.user!;
 let error = '';
@@ -39,7 +49,7 @@ if (Astro.request.method === 'POST') {
       if (!error) {
         deleteOtherSessions(user.id, Astro.cookies.get(SESSION_COOKIE)?.value);
         const to = emailOf(user.id);
-        saved = `Password changed. Any other devices have been signed out.${to ? ` Codes for signing in go to ${to}. If that isn’t yours, change it below, under Email.` : ''}`;
+        saved = `Password saved. Any other devices have been signed out.${to ? ` Codes for signing in go to ${to}. If that isn’t yours, change it below, under Email.` : ''}`;
       }
     }
   }
@@ -56,13 +66,16 @@ if (Astro.request.method === 'POST') {
 }
 const address = emailOf(user.id);
 const byCode = codeFresh(Astro.locals.session);
+/** Joined by email: the address is how they sign in, and a password is optional. */
+const named = hasUsername(user.username);
+const locked = hasPassword(user.id);
 ---
 
 <Layout title="Account">
   <div class="container page" style="max-width: 620px">
     <div class="page-head">
       <div class="stack" style="--gap: 6px">
-        <span class="eyebrow">@{user.username}</span>
+        {named ? <span class="eyebrow">@{user.username}</span> : <span class="muted address">{address}</span>}
         <h1 class="display">Account</h1>
       </div>
     </div>
@@ -99,7 +112,7 @@ const byCode = codeFresh(Astro.locals.session);
             <p class="muted small address">
               {address ? (
                 <>
-                  <strong>{address}</strong> is on your account{emailOn() && ', so we can email you a code if you ever forget your password'}.
+                  <strong>{address}</strong> {named ? `is on your account${emailOn() ? ', so we can email you a code if you ever forget your password' : ''}.` : 'is how you sign in.'}
                 </>
               ) : (
                 'Add one and a forgotten password can’t lock you out: we’ll email you a code instead. You don’t have to.'
@@ -107,7 +120,7 @@ const byCode = codeFresh(Astro.locals.session);
             </p>
             <div>
               <a class="btn" href="/account/email">
-                {address ? 'Change or remove it' : 'Add your email'}
+                {address ? (named ? 'Change or remove it' : 'Change it') : 'Add your email'}
               </a>
             </div>
           </section>
@@ -133,33 +146,46 @@ const byCode = codeFresh(Astro.locals.session);
         <div><a class="btn" href="/account/theme">{user.theme ? 'Change your colours' : 'Choose colours'}</a></div>
       </section>
 
-      <form method="post" action="/account" class="panel panel-pad stack password" id="password">
-        <input type="hidden" name="intent" value="password" />
-        <h2 class="panel-title">Change password</h2>
-        <input type="text" name="username" value={user.username} autocomplete="username" hidden />
-        {
-          byCode ? (
-            <p class="muted small address">
-              This is for <strong>{user.displayName}</strong> (@{user.username}). You’ve just come in with a code or a reset link, so you don’t
-              need the old password. This lasts 10 minutes.
-            </p>
-          ) : (
+      {
+        locked || byCode ? (
+          <form method="post" action="/account" class="panel panel-pad stack password" id="password">
+            <input type="hidden" name="intent" value="password" />
+            <h2 class="panel-title">{locked ? 'Change password' : 'Choose a password, if you’d like one'}</h2>
+            <input type="text" name="username" value={signInName(user)} autocomplete="username" hidden />
+            {
+              byCode ? (
+                <p class="muted small address">
+                  This is for <strong>{user.displayName}</strong> ({ownHandle(user)}).{' '}
+                  {locked
+                    ? 'You’ve just come in with a code or a reset link, so you don’t need the old password. This lasts 10 minutes.'
+                    : 'You don’t need one: a code by email gets you in. You can choose one for 10 minutes after signing in.'}
+                </p>
+              ) : (
+                <label class="field">
+                  <span>Current password</span>
+                  <input class="input" name="currentPassword" type="password" autocomplete="current-password" required />
+                </label>
+              )
+            }
             <label class="field">
-              <span>Current password</span>
-              <input class="input" name="currentPassword" type="password" autocomplete="current-password" required />
+              <span>New password</span>
+              <input class="input" name="newPassword" type="password" autocomplete="new-password" minlength="8" required />
             </label>
-          )
-        }
-        <label class="field">
-          <span>New password</span>
-          <input class="input" name="newPassword" type="password" autocomplete="new-password" minlength="8" required />
-        </label>
-        <label class="field">
-          <span>Confirm new password</span>
-          <input class="input" name="confirmPassword" type="password" autocomplete="new-password" minlength="8" required />
-        </label>
-        <div><button class="btn" type="submit">Change password</button></div>
-      </form>
+            <label class="field">
+              <span>Confirm new password</span>
+              <input class="input" name="confirmPassword" type="password" autocomplete="new-password" minlength="8" required />
+            </label>
+            <div><button class="btn" type="submit">{locked ? 'Change password' : 'Save password'}</button></div>
+          </form>
+        ) : (
+          <section class="panel panel-pad stack password" id="password">
+            <h2 class="panel-title">Password</h2>
+            <p class="muted small">
+              {emailOn() ? 'You don’t have one, and you don’t need one: a code by email gets you in. Would you like one anyway?' : 'You don’t have one.'} {needsCode()}
+            </p>
+          </section>
+        )
+      }
     </div>
   </div>
 </Layout>

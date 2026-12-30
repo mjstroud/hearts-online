@@ -72,11 +72,22 @@ const sections: { key: string; title: string; items: string[] }[] = [
     key: 'email',
     title: 'Email',
     items: [
-      '(Ask whoever runs the site to put your address on the dev site’s list first.) Games → Add your email → Add it. Type your address and your password. An email with six digits comes within a minute, and not to your spam folder.',
+      '(Ask whoever runs the site to put your address on the dev site’s list first. This part is for somebody with a username.) Games → Add your email → Add it. Type your address and your password. An email with six digits comes within a minute, and not to your spam folder.',
       'Go to your Mail or Gmail app, copy or remember the code, and come back. The box for the code is still there. Type it: the page says your email is saved.',
       'Menu → Sign out. Tap Sign in, type your email address, leave the password empty and tap “Email me a code instead”. Go to your mail and back, and type the code: you’re in, and your games are all there.',
       'Do that once more in the app on your home screen. If it opens again from the start on the way back, it still goes straight to the box for the code.',
       'Sign out, then sign in with your old username and password. That still works too.',
+    ],
+  },
+  {
+    key: 'join',
+    title: 'Signing up',
+    items: [
+      '(Your address has to be on the dev site’s list, as above. To sign up again and again with the same mailbox, put a plus and a word before the @: you+friend@example.com.) In a game’s waiting room, tap Copy invite link, then sign out and open the link. Tap “I’m new here”.',
+      'Type your address (and the invite code, if it asks). Go to your Mail or Gmail app for the six digits and come back: the box for them is still there. Type them.',
+      'Choose a name, tick the box and tap Create account. You’re at the table’s invitation, not your list of games. Take the seat: the others see your name and “joined by email”, never your address.',
+      'Sign out. Tap Sign in, type the address and tap “Email me a code instead”. You’re back in the same account.',
+      'Sign out once more and sign up again with the same address. It says you’ve been here before and whose account it is, and doesn’t make a second one.',
     ],
   },
   {
@@ -125,7 +136,7 @@ const sections: { key: string; title: string; items: string[] }[] = [
           ) : (
             <p>
               <a href="/login?next=/dev/checklist">Sign in to the test site</a> first. It has its own accounts, so you may need to sign
-              up: ask for the sign-up code.
+              up: ask for the invite code, and to have your address put on its list.
             </p>
           )
         }

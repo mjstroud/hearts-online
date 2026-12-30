@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-auth-test-'));
 process.env.DATABASE_PATH = path.join(dir, 'test.db');
@@ -110,6 +110,10 @@ describe('sign-up names', () => {
 });
 
 describe('terms and privacy', () => {
+  // The form with a username and a password is only for a site that can't send email: a key, and nobody to send as.
+  beforeAll(() => void (process.env.RESEND_API_KEY = 'x'));
+  afterAll(() => void delete process.env.RESEND_API_KEY);
+
   const form = (over: Partial<Parameters<typeof signUp>[0]> = {}) => ({
     username: 'agreeable',
     displayName: 'Agreeable',

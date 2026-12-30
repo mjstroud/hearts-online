@@ -6,8 +6,9 @@ import geistLatin from '../assets/fonts/geist-latin.woff2?url';
 import Avatar from '../components/Avatar.astro';
 import { avatarSrc } from '../lib/avatars';
 import { isAdmin } from '../lib/server/auth';
+import { ownHandle } from '../lib/server/email';
 import { isDevSite } from '../lib/server/env';
-import { previewUrl } from '../lib/server/http';
+import { previewUrl, safeNext } from '../lib/server/http';
 import { themeColor, themeStyle } from '../lib/themes';
 import { DECK_COOKIE, SITE_NAME } from '../lib/ui';
 
@@ -21,6 +22,12 @@ interface Props {
 const { title, description = 'Your friendly neighborhood Hearts table, with house rules and games that run all year.', full = false } = Astro.props;
 const user = Astro.locals.user;
 const path = Astro.url.pathname;
+// Signed out on the way to a table, the buttons at the top keep the way there. From the sign-up page, /login by
+// itself would come straight back to a sign-up that's half done.
+const next = safeNext(Astro.url.searchParams.get('next'));
+const onward = next === '/games' ? [] : [`next=${encodeURIComponent(next)}`];
+const signInHref = ['/login', [...(path === '/signup' ? ['password'] : []), ...onward].join('&')].filter(Boolean).join('?');
+const signUpHref = ['/signup', ...onward].join('?');
 // The dev site wears a DEV badge and a "Dev ·" tab title, so nobody plays the season game there by mistake.
 const devSite = isDevSite();
 const pageTitle = `${devSite ? 'Dev · ' : ''}${title ? `${title} · ${SITE_NAME}` : SITE_NAME}`;
@@ -126,7 +133,7 @@ const style = themeStyle(theme) || undefined;
                 <div class="menu panel">
                   <div class="menu-head">
                     <strong>{user.displayName}</strong>
-                    <span class="faint">@{user.username}</span>
+                    <span class="faint">{ownHandle(user)}</span>
                   </div>
                   <a href="/account">Account</a>
                   <a class="browser-only" href="/app">Get the app</a>
@@ -138,8 +145,8 @@ const style = themeStyle(theme) || undefined;
               </details>
             ) : (
               <>
-                <a class="btn btn-ghost btn-sm" href="/login">Sign in</a>
-                <a class="btn btn-primary btn-sm" href="/signup">Get started</a>
+                <a class="btn btn-ghost btn-sm" href={signInHref}>Sign in</a>
+                <a class="btn btn-primary btn-sm" href={signUpHref}>Get started</a>
               </>
             )
           }

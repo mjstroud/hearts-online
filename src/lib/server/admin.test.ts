@@ -178,12 +178,14 @@ describe('who can change anything', () => {
     try {
       expect(ensureAdmin()).toBe(false); // somebody already runs this site
       expect(refusal(() => admin.rename(signedIn(p.id), p.id, 'Me')).status).toBe(404);
+      process.env.RESEND_API_KEY = 'x'; // and nobody to send as, so this site can't send email
       const res = await auth.signUp(
         { username: 'sneaky', displayName: 'Sneaky', password: PW, confirmPassword: PW, signupCode: '', agreedToTerms: true, isAdmin: true, is_admin: 1 } as never,
         'ip:sneaky',
       );
       expect(res).toMatchObject({ user: { isAdmin: false } });
     } finally {
+      delete process.env.RESEND_API_KEY;
       delete process.env.ADMIN_USERNAMES;
     }
   });
@@ -751,7 +753,12 @@ describe('pausing new accounts', () => {
     expect(await auth.signUp({ ...form, username: '' }, 'ip:late')).toEqual({ error: auth.SIGNUPS_PAUSED });
     expect(sql("SELECT 1 FROM users WHERE username = 'latecomer'").get()).toBeUndefined();
     admin.pauseSignups(a.session, false);
-    expect(await auth.signUp(form, 'ip:late')).toHaveProperty('user');
+    process.env.RESEND_API_KEY = 'x'; // and nobody to send as, so this site can't send email
+    try {
+      expect(await auth.signUp(form, 'ip:late')).toHaveProperty('user');
+    } finally {
+      delete process.env.RESEND_API_KEY;
+    }
   });
 });
 
@@ -777,8 +784,8 @@ describe('the record of what admins did', () => {
     // Deleting the account changes the name the record shows, too.
     admin.deleteAccount(a.session, p.id, p.username);
     const shown = admin.recentActions().actions.slice(0, 4);
-    expect(shown.map((r) => r.person)).toEqual(Array(4).fill({ id: p.id, name: 'Former player', username: null, isBot: false }));
-    expect(shown[0]).toMatchObject({ action: 'delete', admin: { id: a.id, name: 'Boss', username: a.username } });
+    expect(shown.map((r) => r.person)).toEqual(Array(4).fill({ id: p.id, name: 'Former player', handle: null, isBot: false }));
+    expect(shown[0]).toMatchObject({ action: 'delete', admin: { id: a.id, name: 'Boss', handle: `@${a.username}` } });
   });
 
   it('says which game, who made a link, and which cat', async () => {
@@ -820,7 +827,7 @@ describe('the record of what admins did', () => {
     expect(seen.some((r) => r.action === 'resetLink')).toBe(false);
     while (page.older !== null) seen.push(...(page = admin.recentActions(String(page.older))).actions);
     expect(seen.map((r) => r.id)).toEqual((sql('SELECT id FROM admin_actions ORDER BY id DESC').all() as { id: number }[]).map((r) => r.id));
-    expect(seen.find((r) => r.action === 'resetLink')!.person).toEqual({ id: p.id, name: 'Person', username: p.username, isBot: false });
+    expect(seen.find((r) => r.action === 'resetLink')!.person).toEqual({ id: p.id, name: 'Person', handle: `@${p.username}`, isBot: false });
     for (const odd of ['', 'x', '-1', '1e3', '1 OR 1=1', '9'.repeat(40)]) expect(admin.recentActions(odd).actions[0].id, odd).toBe(seen[0].id);
   });
 

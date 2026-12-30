@@ -11,7 +11,7 @@ import { isDevSite } from './env';
  * somebody else. An address or a code is never logged.
  */
 
-export type MailKind = 'signin' | 'add' | 'notice';
+export type MailKind = 'signin' | 'signup' | 'add' | 'notice';
 export interface Mail {
   to: string;
   subject: string;
@@ -25,7 +25,7 @@ export interface Mail {
  * How many of each kind are sent in 24 hours, inside Resend's free 100 a day. Apart, so signing in still
  * works when somebody has used up the others.
  */
-export const MAIL_A_DAY: Record<MailKind, number> = { signin: 40, add: 40, notice: 10 };
+export const MAIL_A_DAY: Record<MailKind, number> = { signin: 30, signup: 30, add: 20, notice: 10 };
 const DAY = 24 * 60 * 60 * 1000;
 
 /** Local development has no key, so it prints instead of sending. Anywhere else without one, email is off. */
@@ -43,11 +43,15 @@ const SENDING = 'sending';
 const apiUrl = () => process.env.EMAIL_API_URL || 'https://api.resend.com/emails';
 export const mailIsReal = (): boolean => !printed() && !process.env.EMAIL_API_URL;
 
-/** The dev site shares Resend's daily limit and its list of bad addresses with the real one, so it only writes to these. */
+/**
+ * The dev site shares Resend's daily limit and its list of bad addresses with the real one, so it only writes to
+ * these. With you@example.com on the list, you+anything@example.com is fine too, for trying out new accounts.
+ */
 function onDevList(to: string): boolean {
   if (!isDevSite()) return true;
   const list = (process.env.EMAIL_ALLOW ?? '').split(',').map((s) => s.trim().toLowerCase());
-  return list.includes(to.toLowerCase());
+  const address = to.toLowerCase();
+  return list.includes(address) || list.includes(address.replace(/\+[^@]*@/, '@'));
 }
 
 const escape = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -129,12 +133,18 @@ export async function sendMail(kind: MailKind, userId: number | null, mail: Mail
 
 const IGNORE = 'If you didn’t ask for this, you can ignore it. Nothing happens unless the code is typed in.';
 
-export const codeMail = (to: string, code: string, kind: 'signin' | 'add'): Mail => ({
+const FOR = {
+  signin: `signing in to ${SITE_NAME}`,
+  // It goes to whatever address was typed, and signs in whoever has an account with it. So it says so to everybody.
+  signup: `joining ${SITE_NAME}, or signing in if you already have an account`,
+  add: `adding this address to your ${SITE_NAME} account`,
+};
+export const codeMail = (to: string, code: string, kind: keyof typeof FOR): Mail => ({
   to,
   code,
   subject: `${code} is your ${SITE_NAME} code`,
   lines: [
-    kind === 'signin' ? `Here’s your code for signing in to ${SITE_NAME}:` : `Here’s your code for adding this address to your ${SITE_NAME} account:`,
+    `Here’s your code for ${FOR[kind]}:`,
     'Type it on the page where you asked for it, in the same app or browser. It works for 10 minutes.',
     'We’ll never ask you for this code. Don’t give it to anyone.',
     IGNORE,
@@ -142,7 +152,7 @@ export const codeMail = (to: string, code: string, kind: 'signin' | 'add'): Mail
 });
 
 const NOTICES = {
-  password: `The password on your ${SITE_NAME} account was just changed.`,
+  password: `A new password was just set on your ${SITE_NAME} account.`,
   moved: `The email address on your ${SITE_NAME} account was just changed, so this one can’t be used to sign in any more.`,
   removed: `This email address was just taken off your ${SITE_NAME} account, so it can’t be used to sign in any more.`,
 };

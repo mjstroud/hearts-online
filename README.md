@@ -6,7 +6,7 @@ Built with [Astro](https://astro.build) (server-rendered), [Svelte](https://svel
 
 ## Features
 
-- **Accounts and private games.** Sign in with a password and a username or, once you've added one, an email. A 6-digit code by email works instead of the password, so a forgotten one can't lock you out. Each game has a 6-character join code and invite link, and only seated players can see it. On a phone, Share invite in the waiting room opens the share sheet with the link. Leave and come back from any device. The host can hand a game to someone else at the table. Site admins run the site from `/admin`: see [Site admins](#site-admins).
+- **Accounts and private games.** Join with an email address: type the 6-digit code it's sent and choose a name. A code gets you back in, and a password is optional. Accounts from before that keep their username and password, and can add an email so a forgotten password can't lock them out. Each game has a 6-character join code and invite link, and only seated players can see it. On a phone, Share invite in the waiting room opens the share sheet with the link. Leave and come back from any device. The host can hand a game to someone else at the table. Site admins run the site from `/admin`: see [Site admins](#site-admins).
 - **Profile photos.** Upload one from the Account page and it replaces your initials wherever players are shown. The browser crops it to a 256px square before uploading. It's stored in the SQLite file with camera and location metadata stripped. The cats get theirs from a site admin on `/admin` (`POST` or `DELETE /api/admin/cats/:username/avatar`, and `GET /api/admin/cats` lists them), so photos of the real cats stay out of this public repo; a cat without one shows 🐱.
 - **Live or at your own pace.** Moves sync instantly over Server-Sent Events. A game can also sit idle for days and resume where it left off. Optional browser alerts tell you when it's your turn, through a small service worker so they work on Android too. A tab left open across a deploy shows a "New version, tap to refresh" pill.
 - **Phone-first.** Built for phones: no zooming on text boxes or quick taps, notch-safe padding, an action bar that doesn't move the hand, and full reduced-motion support. Turned sideways, the table fills the screen with your cards along its bottom edge, and the page opens scrolled past the header to it. Add it to your home screen for an app-style icon and full-screen window. The Get the app page (`/app`, linked from the account menu, the footer and a dismissible card on /games on phones) shows a one-tap Install button when the browser offers one, and step-by-step instructions for iPhone, Android and computers when it doesn't.
@@ -88,7 +88,7 @@ npm install
 npm run dev        # http://localhost:4321
 ```
 
-The database is created at `./data/hearts.db` on first run. To try things out by yourself, sign up and open **⚗ Playtest** on the Games page.
+The database is created at `./data/hearts.db` on first run. To try things out by yourself, sign up (the first account on a new database has a username and a password; after that, each code for signing up is printed in the terminal) and open **⚗ Playtest** on the Games page.
 
 Other scripts:
 
@@ -116,11 +116,11 @@ Set these as environment variables, or in a `.env` file (see `.env.example`):
 | Variable        | Default             | Purpose                                                                 |
 | --------------- | ------------------- | ----------------------------------------------------------------------- |
 | `DATABASE_PATH` | `./data/hearts.db`  | SQLite file location. Put it on a persistent disk in production.        |
-| `SIGNUP_CODE`   | _(unset)_           | If set, new accounts must enter this code. Keeps sign-ups family-only.  |
+| `SIGNUP_CODE`   | _(unset)_           | If set, new accounts must enter this code, so only people you've given it to can join. |
 | `ADMIN_USERNAMES` | _(unset)_         | Comma-separated usernames, used only while nobody has the admin role: a new database, or one from before v11. After that the role is in the database and this gives it to nobody. Nobody can sign up with one of these names, except as the first account on a new database. |
 | `SITE_URL`      | _(unset)_           | The one public address (`https://shootthesun.com`). Other hosts redirect there, and reset links use it. |
 | `RESEND_API_KEY`, `EMAIL_FROM` | _(unset)_ | For sending email: a send-only key, and who it's from. See [Email](#email). Without both, email is off. |
-| `EMAIL_ALLOW`   | _(unset)_           | The dev site only: comma-separated addresses it may write to. |
+| `EMAIL_ALLOW`   | _(unset)_           | The dev site only: comma-separated addresses it may write to. With `you@example.com` on it, `you+anything@example.com` works too, for trying out new accounts. |
 | `SITE_ENV`      | _(unset)_           | `dev` only on the dev site: DEV badge, "Dev ·" titles, noindex, and the `/dev` tools. Leave unset everywhere else. |
 | `HOST` / `PORT` | `localhost` / `4321`| Address the production server listens on.                               |
 
@@ -143,7 +143,7 @@ A `fly.toml` is included. GitHub Actions does the deploying, so no machine needs
 
 1. Pick a unique app name and set `app` in `fly.toml`.
 2. In the Fly dashboard, create an org token for your `personal` organization. Add it to the GitHub repo as the secret `FLY_ORG_TOKEN`.
-3. Optional: add a `SIGNUP_CODE` repo secret to keep sign-up family-only.
+3. Optional: add a `SIGNUP_CODE` repo secret, so only people who have the code can sign up. Without it, anyone with an email address can. `/admin` can pause sign-ups at any time.
 4. In GitHub, go to Actions → **Fly launch** → Run workflow. It creates the app, the `hearts_data` volume, and the secret, then deploys.
 5. In the Fly dashboard, create a deploy token for the new app. Add it as the secret `FLY_API_TOKEN`, then delete `FLY_ORG_TOKEN` from GitHub and revoke it in Fly.
 
@@ -176,9 +176,13 @@ Some things are never possible: switching off or deleting an admin (take the rol
 
 ### Email
 
-People can add an email address to their account. Then a 6-digit code sent to it gets them in when they've forgotten their password. Nobody has to: a username and password always work, and so does an admin's reset link. Everyone without one sees **Add your email** on the games page, and "Not now" puts it away for 30 days on that device. `/admin` counts who has added one and marks who hasn't.
+**New people** join at `/signup` with an email address: a 6-digit code, then a name and the Terms. They have no username and don't need a password, though they can choose one for 10 minutes after using a code. Nothing is stored about them until the end, except the address, which works for up to 40 minutes and is deleted within a day after that. If the address already has an account, the right code says whose and offers to carry on as them: it never makes a second one. The form with a username and a password is still there on a site that can't send email, and for a new database's first account, which may need a name from `ADMIN_USERNAMES`.
 
-It goes through [Resend](https://resend.com), from one file (`src/lib/server/mail.ts`), so changing service means rewriting one function. The free plan allows 100 emails a day, shared by the real site and the dev site. Each site stops itself at 90, counting only its own: 40 codes for signing in, 40 for adding an address and 10 notices that something was changed (at most 3 for one person).
+In the database, their username is `new:` and random letters. Nobody is shown it: a table says "joined by email", and `/admin` says `#42`, which you can search for and which is what you type to delete them. Their address can be changed but never taken off, because it's all they sign in with. To be an admin they need a password first.
+
+**People who joined before that** can add an address to their account. Then a code gets them in when they've forgotten their password. Nobody has to: a username and password always work, and so does an admin's reset link. Everyone without one sees **Add your email** on the games page, and "Not now" puts it away for 30 days on that device. `/admin` counts who has added one and marks who hasn't.
+
+It goes through [Resend](https://resend.com), from one file (`src/lib/server/mail.ts`), so changing service means rewriting one function. The free plan allows 100 emails a day, shared by the real site and the dev site. Each site stops itself at 90, counting only its own: 30 codes for signing in, 30 for signing up, 20 for adding an address and 10 notices that something was changed (at most 3 for one person).
 
 **To set it up** for one site:
 
@@ -188,7 +192,9 @@ It goes through [Resend](https://resend.com), from one file (`src/lib/server/mai
 4. In the Fly dashboard, set the app's secrets `RESEND_API_KEY` and `EMAIL_FROM` (`Shoot the Sun <hello@mail.shootthesun.com>`). The dev site needs `EMAIL_ALLOW` too. Never put a key in this repo. Do this before releasing: everyone is asked to agree to a privacy page that says they can add an email, so there has to be somewhere to do it.
 5. Add your own address on the site, then look at `/admin`: it should say one was sent and none failed.
 
-**"It never came."** Look at the account on `/admin`: is the address right? Then find it in Resend's list of sent emails. **Delivered** means it's in their spam folder. **Bounced** means the address is wrong, and Resend won't write to it again until you take it off its blocked list. In the meantime, a reset link gets them in. If `/admin` says some **failed**, Resend turned them down, so they aren't in its list: the reason is in the app's logs in the Fly dashboard, on a line starting "An email".
+**Two accounts by mistake.** Somebody with a username may sign up again with their email and wonder where their games are. Delete the new account on `/admin` (it says `#` and a number), which frees the address. Then they sign in with their username and add it there. If they've forgotten the password, make them a reset link on the old account.
+
+**"It never came."** Look at the account on `/admin`: is the address right? Then find it in Resend's list of sent emails. **Delivered** means it's in their spam folder. **Bounced** means the address is wrong, and Resend won't write to it again until you take it off its blocked list. In the meantime, a reset link gets them in, and from there they can change the address. Somebody still signing up has no account to look at: check Resend's list for the address they say they typed. If `/admin` says some **failed**, Resend turned them down, so they aren't in its list: the reason is in the app's logs in the Fly dashboard, on a line starting "An email".
 
 Whoever can read somebody's email can get into their account, as on most sites. For an admin that means everything on `/admin`, so an admin's mailbox needs two-step sign-in.
 
@@ -302,8 +308,8 @@ src/
 
 - Passwords are hashed with scrypt. Sessions use random tokens, stored only as SHA-256 hashes, in `HttpOnly`, `SameSite=Lax` cookies.
 - State-changing requests must come from the same origin. The check works behind a TLS proxy.
-- Sign-in and sign-up attempts are rate-limited. Wrong passwords count against a username from one address at a time (an IPv6 /64 counts as one), so one person can't easily lock someone else out from elsewhere. A name also has a higher limit of its own, over all addresses. Changing your password signs out your other devices, cancels any reset link or code, and tells you by email if you've added one.
-- An emailed code is 6 digits, works once, for 10 minutes and 5 tries, and only in the browser that asked for it. Only hashes are stored. One address can be sent 3 in 15 minutes and 10 a day, whoever asks. Someone signed out gets the same answer whether or not an address has an account. (Enough wrong passwords do show that an address and a username belong together, to somebody who had both already.) An address is saved to an account only once its code has been typed, and adding one takes the password.
+- Sign-in and sign-up attempts are rate-limited. Wrong passwords count against a username from one address at a time (an IPv6 /64 counts as one), so one person can't easily lock someone else out from elsewhere. A name also has a higher limit of its own, over all addresses. Changing your password signs out your other devices, cancels any reset link or code (one for signing up with your address included), and tells you by email if you've added one.
+- An emailed code is 6 digits, works once, for 10 minutes and 5 tries, and only in the browser that asked for it. Only hashes are stored. For signing in, one address can be asked for 3 times in 15 minutes and 8 times a day from one place, and 15 a day in all, so a stranger can't easily use up somebody else's. For signing up and adding an address, one address is sent at most 5 a day, whoever asks. One place can ask 15 times in 15 minutes and 20 a day. Someone signed out gets the same answer whether or not an address has an account, and signing up sends every address the same email: only typing its code says whether there's an account. (Enough wrong passwords do show that an address and a username belong together, to somebody who had both already.) An address is saved to an account only once its code has been typed, and adding one takes the password or a code used in the last 10 minutes.
 - One person can try 20 wrong join codes in 15 minutes. Once a game has started or is full, its code shows nothing about it.
 - Accounts have limits far above ordinary use (`src/lib/server/limits.ts`): 10 unfinished games started (whoever hosts them now), 5 playtest tables, 20 new tables a day (rematches included) and 20 live streams. There can be 30 new accounts a day, 10 of them from one address.
 - Every page sends a small Content-Security-Policy (no plugins or `<base>`, forms post only to this site, and no other site can frame it), plus HSTS over https.
