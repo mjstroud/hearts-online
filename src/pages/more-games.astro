@@ -1,0 +1,106 @@
+---
+import Domino from '../components/Domino.astro';
+import PlayingCard from '../components/PlayingCard.svelte';
+import Layout from '../layouts/Layout.astro';
+
+// Games being built. Nothing here can be played yet: once one can, it's started from /games/new like Hearts.
+---
+
+<Layout title="More games" description="Dominoes and Euchre are on their way to the neighborhood card table.">
+  <div class="container page">
+    <div class="page-head">
+      <div class="stack" style="--gap: 8px">
+        <span class="eyebrow">More games</span>
+        <h1 class="display">Room for more than Hearts</h1>
+        <p class="muted lede">
+          Two more games are being built. The idea is the same table you know, with your friends, the cats, chat and taunts, and
+          a different game on it.
+        </p>
+      </div>
+    </div>
+
+    <div class="grid">
+      <article class="panel game">
+        <div class="art">
+          {/* Really touching: a double across one end, and the 6s together. */}
+          <div class="row line">
+            <Domino a={6} b={6} upright />
+            <Domino a={6} b={3} />
+          </div>
+        </div>
+        <div class="stack words" style="--gap: 10px">
+          <div class="spread">
+            <h2 class="display">Dominoes</h2>
+            <span class="badge gold">Under construction</span>
+          </div>
+          <p class="muted">
+            Match the ends, and score when they add up to a multiple of three or five. A multiple of fifteen counts double, so
+            the 12 and 3 up there are a very good turn.
+          </p>
+        </div>
+      </article>
+
+      <article class="panel game">
+        <div class="art">
+          <div class="row cards">
+            <PlayingCard card="JH" width={64} />
+            <PlayingCard card="JD" width={64} showValue={false} />
+            <PlayingCard card="AH" width={64} />
+          </div>
+        </div>
+        <div class="stack words" style="--gap: 10px">
+          <div class="spread">
+            <h2 class="display">Euchre</h2>
+            <span class="badge gold">Under construction</span>
+          </div>
+          <p class="muted">
+            Four players, two teams and a short deck. Name trump, then take most of the tricks with your partner. With hearts as
+            trump, the two red Jacks beat even the Ace.
+          </p>
+        </div>
+      </article>
+    </div>
+  </div>
+</Layout>
+
+<style>
+  .lede {
+    max-width: 620px;
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+    gap: 16px;
+  }
+
+  .game {
+    overflow: hidden;
+  }
+
+  /* The table's own paper, so each game is already on it. */
+  .art {
+    height: 168px;
+    display: grid;
+    place-items: center;
+    background: var(--felt-bg);
+  }
+
+  .line {
+    --gap: 2px;
+    flex-wrap: nowrap;
+  }
+
+  .cards {
+    --gap: 8px;
+    flex-wrap: nowrap;
+  }
+
+  .words {
+    padding: 18px 20px 22px;
+  }
+
+  h2 {
+    font-size: 22px;
+  }
+</style>

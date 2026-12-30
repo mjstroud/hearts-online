@@ -237,6 +237,7 @@ try {
     'login/code.astro': ['/login/code', 200, 302],
     'logout.ts': ['/logout', 404, 404],
     'manifest.webmanifest.ts': ['/manifest.webmanifest', 200, 200],
+    'more-games.astro': ['/more-games', 200, 200],
     'playtest.astro': ['/playtest', 302, 200],
     'privacy.astro': ['/privacy', 200, 200],
     'reset/[token].astro': ['/reset/nope', 200, 200],

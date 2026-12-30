@@ -79,6 +79,7 @@ Built with [Astro](https://astro.build) (server-rendered), [Svelte](https://svel
   - fun superlatives
 - **Computer players.** The host can fill empty seats with simple bots.
 - **How to play** page covering the house rules.
+- **More games** page (`/more-games`) with the games being built, Dominoes and Euchre, marked as under construction. Neither can be played yet.
 
 ## Running locally
 
