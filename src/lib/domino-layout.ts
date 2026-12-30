@@ -66,8 +66,6 @@ interface Way {
   next: number;
   cost: number;
   bend: boolean;
-  /** Joins the side of the end square, so only an ordinary tile's end will do. */
-  side: boolean;
   /** 1: half a square out of line, only when nothing else fits. 2: a double along its arm, only when that doesn't either. */
   spare: number;
 }
@@ -84,20 +82,29 @@ const PITCH = 1.04;
  */
 const AREA = 155;
 /** How far ahead to look for room, in tiles, and how many places to try on the way. */
-const AHEAD = 4;
-const TRIES = 8;
+const AHEAD = 5;
+const TRIES = 12;
 
-/** Every way for a tile, by whether it's a double and then which way the arm is heading. The plainest come first. */
-const WAYS: Way[][][] = [false, true].map((double) =>
+/** What kind of play it is: an ordinary tile on another's end, a double, an ordinary tile on a double's side or its tip. */
+const END = 0;
+const DOUBLE = 1;
+const SIDE = 2;
+const TIP = 3;
+/** Every way for a tile, by the kind of play and then which way the arm is heading. The plainest come first. */
+const WAYS: Way[][][] = [
+  // How far ahead of the end square and to its side, in half squares; whether the arm bends; and the cost.
+  [[3, 0, 0, 0], [2, 1, 1, 3.5], [0, 3, 1, 0.4], [3, 1, 0, 1], [2, 2, 1, 4], [1, 3, 1, 4]],
+  [[2, 0, 0, 0], [2, 1, 0, 8.5], [1, 2, 1, 15], [2, 2, 0, 9], [0, 2, 1, 25], [3, 0, 0, 0], [2, 1, 1, 0], [0, 3, 1, 0]],
+  // A corner on a double's side goes past the double's end, or the wrong half would lie against it too.
+  [[3, 0, 0, 0], [2, 2, 1, 5], [3, 1, 0, 1], [2, 3, 1, 5], [2, 1, 1, 8]],
+  [[3, 0, 0, 0], [2, 1, 1, 3.5], [3, 1, 0, 1], [2, 2, 1, 4]],
+].map((ways, kind) =>
   [0, 1, 2, 3].map((d) =>
-    // How far ahead of the end square and to its side, in half squares; whether the arm bends; and the cost.
-    (double
-      ? [[2, 0, 0, 0], [2, 1, 0, 8.5], [0, 2, 1, 25], [2, 2, 0, 9], [1, 2, 1, 25], [3, 0, 0, 0], [2, 1, 1, 0], [0, 3, 1, 0]]
-      : [[3, 0, 0, 0], [2, 1, 1, 3.5], [0, 3, 1, 0.4], [3, 1, 0, 1], [2, 2, 1, 4], [1, 3, 1, 4]]
-    ).flatMap(([ahead, aside, bend, cost], i) =>
+    ways.flatMap(([ahead, aside, bend, cost], i) =>
       (aside ? [1, 3] : [1]).map((s) => {
         const across = STEP[(d + s) & 3];
         const dir = bend ? (d + s) & 3 : d;
+        const double = kind === DOUBLE;
         const along = double && i > 4;
         const w = (dir & 1) === +(double && !along) ? 2 : 1;
         return {
@@ -105,12 +112,11 @@ const WAYS: Way[][][] = [false, true].map((double) =>
           dir,
           w,
           h: 3 - w,
-          next: along ? STEP[dir] : double && !bend && aside ? -across : 0,
+          next: double && !bend && aside ? -across : 0,
           // Bending right for choice keeps the arms winding the same way round, out of each other's way.
           cost: cost + (s > 1 ? 0.75 : 0),
           bend: !!bend,
-          side: ahead < 2,
-          spare: along ? 2 : +(i > 2),
+          spare: along ? 2 : +(i > (kind < SIDE ? 2 : 1)),
         };
       }),
     ),
@@ -131,7 +137,7 @@ export function layoutLine(
 ): Layout {
   const roomX = Math.max(1, width - 2 * margin);
   const roomY = Math.max(1, height - 2 * margin);
-  // The board to stay inside, in half squares. It's in whole squares, so a few pixels either way change nothing.
+  // The board to stay inside, in half squares. In whole squares, so a pixel or two either way seldom matters.
   const aim = PITCH * Math.min(maxUnit, Math.max(minUnit, Math.sqrt((roomX * roomY) / AREA)));
   const [cols, rows] = [roomX, roomY].map((room) => 2 * Math.min(48, Math.max(2, Math.round(room / aim))));
 
@@ -185,24 +191,24 @@ export function layoutLine(
     return before;
   }
 
-  /** The way out of a tile: the middle of the square it leaves from, and its heading. */
-  function wayOut(i: number, exit: number): [number, number] {
+  /** The way out of a tile: the middle of the square it leaves from, its heading, the kind of play, and what a corner is measured from. */
+  function wayOut(i: number, exit: number): [number, number, number, number] {
     const { at, dir, double, next, along } = tiles[i];
-    if (double && exit === 1) return [next, dir];
     // Only the opening tile can be left backwards.
     const out = exit > 1 ? (dir + (exit === 2 ? 3 : 1)) & 3 : exit || i ? dir : dir ^ 2;
-    return [double && (!exit || along) ? at : at + STEP[out], out];
+    // Along its arm, a double's sides and tips change places.
+    if (double && along === exit > 1) return [exit === 1 ? next : at, out, SIDE, at];
+    return [at + STEP[out], out, double ? TIP : END, at + STEP[out]];
   }
 
   let tries = 0;
   const path: number[] = [];
   /** How many more ordinary tiles could follow on from here, up to `most`. */
-  function reach(from: number, dir: number, joins: number, end: boolean, most: number): number {
+  function reach(from: number, dir: number, joins: number, kind: number, most: number, corner = from): number {
     let best = 0;
-    for (const way of WAYS[0][dir]) {
+    for (const way of WAYS[kind][dir]) {
       if (way.spare || tries <= 0) break;
-      if (way.side && !end) continue;
-      const at = from + way.to;
+      const at = (way.bend ? corner : from) + way.to;
       const { w, h } = way;
       if (!inside(at, w, h) || !clear(at, w, h, joins)) continue;
       let crosses = false;
@@ -214,7 +220,7 @@ export function layoutLine(
       tries--;
       if (most < 2) return 1;
       path.push(at, w, h);
-      best = Math.max(best, 1 + reach(at + STEP[way.dir], way.dir, 0, true, most - 1));
+      best = Math.max(best, 1 + reach(at + STEP[way.dir], way.dir, 0, END, most - 1));
       path.length -= 3;
       if (best >= most) break;
     }
@@ -222,16 +228,15 @@ export function layoutLine(
   }
 
   /** Whether an ordinary tile could go here at all, even if only just. */
-  const possible = (from: number, dir: number, joins: number, end: boolean, tight: boolean) =>
-    WAYS[0][dir].some((way) => (tight || !way.spare) && (end || !way.side) && clear(from + way.to, way.w, way.h, joins, tight));
+  const possible = (from: number, dir: number, joins: number, kind: number, tight: boolean, corner = from) =>
+    WAYS[kind][dir].some((way) => (tight || !way.spare) && clear((way.bend ? corner : from) + way.to, way.w, way.h, joins, tight));
 
   /** How badly off one way out is: 0 with plenty of room for whatever comes, 200 and more with none at all. */
   function cramped(i: number, exit: number): number {
-    const [from, dir] = wayOut(i, exit);
-    const end = !tiles[i].double;
+    const [from, dir, kind, corner] = wayOut(i, exit);
     if (exit > 1 && i !== spinner && !every) {
       // Perhaps nobody may play here at all, so it's enough that a tile would fit.
-      return possible(from, dir, i + 1, end, false) ? 0 : possible(from, dir, i + 1, end, true) ? 1 : 16;
+      return possible(from, dir, i + 1, kind, false, corner) ? 0 : possible(from, dir, i + 1, kind, true, corner) ? 1 : 16;
     }
     const was = limit;
     let worst = Infinity;
@@ -240,25 +245,25 @@ export function layoutLine(
       if (worst <= more) break;
       if (more) limit = [was[0] - 2, was[1] - 2, was[2] + 2, was[3] + 2];
       tries = TRIES;
-      const ahead = reach(from, dir, i + 1, end, AHEAD);
+      const ahead = reach(from, dir, i + 1, kind, AHEAD, corner);
       let cost = more + 3.2 ** (AHEAD - ahead) - 1 + (ahead ? 0 : 60);
-      if (ahead && cost < worst) {
+      if (kind === END && ahead && cost < worst) {
         // A double needs more width, and then somewhere to go on to.
-        const fits = WAYS[1][dir].some((way) => {
+        const fits = WAYS[DOUBLE][dir].some((way) => {
           const at = from + way.to;
           if (way.spare || way.bend || !inside(at, way.w, way.h) || !clear(at, way.w, way.h, i + 1)) return false;
           path.push(at, way.w, way.h);
           tries = 3;
-          const goes = reach(at + way.next, dir, 0, false, 3) > 2;
+          const goes = reach(at + way.next, dir, 0, SIDE, 3, at) > 2;
           path.length = 0;
           return goes;
         });
-        if (!fits) cost += 10;
+        if (!fits) cost += 20;
       }
       worst = Math.min(worst, cost);
     }
     limit = was;
-    if (worst > 60 && !possible(from, dir, i + 1, end, true)) worst += 140;
+    if (worst > 60 && !possible(from, dir, i + 1, kind, true, corner)) worst += 140;
     // There may be no spinner in this game, so its tips matter less until they're played on.
     return exit > 1 && i === spinner ? worst / 7 : worst;
   }
@@ -266,15 +271,16 @@ export function layoutLine(
   /** The best place for a tile played against `on`, going out of its `exit`. */
   function choose(on: number, exit: number, double: boolean): Tile {
     const parent = tiles[on];
-    const [from, dir] = wayOut(on, exit);
+    const [from, dir, kind, corner] = wayOut(on, exit);
+    const ways = WAYS[double ? DOUBLE : kind][dir];
     let best: Tile | undefined;
     // In line and clear of every other tile; then half a square out of line; then as close to the others as it takes.
     for (let pass = 0; pass < 5 && !best; pass++) {
       let least = Infinity;
-      for (const way of WAYS[+double][dir]) {
+      for (const way of ways) {
         const { dir: heading, w, h, bend } = way;
-        const at = from + way.to;
-        if (way.spare !== (pass > 3 ? 2 : pass % 2) || (way.side && parent.double)) continue;
+        const at = (bend ? corner : from) + way.to;
+        if (way.spare !== (pass > 3 ? 2 : pass % 2)) continue;
         if (!clear(at, w, h, on + 1, pass > 1)) continue;
         const t: Tile = { at, dir: heading, double, w, h, next: at + way.next, used: 0, bend, along: way.spare > 1 };
         const e = grown(edge, t);
@@ -306,7 +312,7 @@ export function layoutLine(
     // Walled in, which a real hand hardly ever is: the nearest free spot, so no tile ever covers another. One
     // that's clear of the rest and can be built on is worth going a little further for.
     let least = Infinity;
-    let nearest = tile(from + WAYS[+double][dir][0].to, dir, double);
+    let nearest = tile(from + ways[0].to, dir, double);
     const { at } = nearest;
     for (let turn = 0; turn < 4; turn++) {
       for (let y = -20; y <= 20; y++) {
@@ -315,7 +321,7 @@ export function layoutLine(
           let cost = x * x + y * y + (turn ? 9 : 0);
           if (cost >= least || !clear(t.at, t.w, t.h, on + 1, true)) continue;
           if (!clear(t.at, t.w, t.h, on + 1)) cost += 40;
-          if (!possible(double ? t.at : t.at + STEP[t.dir], t.dir, 0, !double, true)) cost += 200;
+          if (!possible(double ? t.at : t.at + STEP[t.dir], t.dir, 0, double ? SIDE : END, true)) cost += 200;
           if (cost < least) {
             least = cost;
             nearest = t;

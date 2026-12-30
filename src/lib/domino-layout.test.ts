@@ -102,6 +102,21 @@ function touches(line: readonly Placed[], i: number, { tiles, unit }: Layout): b
   );
 }
 
+/** Whether one half of a tile lies against a half of the one it was played on with another number, as if they matched. */
+function misleads(line: readonly Placed[], i: number, { tiles, unit }: Layout): boolean {
+  const halves = (j: number) =>
+    [0.5, -0.5].map((s, half) => {
+      const [dx, dy] = POINTS[tiles[j].turn];
+      return { x: tiles[j].x / unit + dx * s, y: tiles[j].y / unit + dy * s, pip: line[j].tile[half] };
+    });
+  return halves(i).some((a) =>
+    halves(line[i].on).some((b) => {
+      const [far, near] = [Math.abs(a.x - b.x), Math.abs(a.y - b.y)].sort((p, q) => q - p);
+      return a.pip !== b.pip && far < 1.2 && near < 0.9;
+    }),
+  );
+}
+
 function expectInside(spots: Spot[], unit: number, width: number, height: number) {
   for (const spot of spots) {
     const [left, top, right, bottom] = rect(spot, unit);
@@ -143,6 +158,19 @@ describe('a few tiles', () => {
     ]);
   });
 
+  it('turns a corner past the end of a double, so only the half that matches lies against it', () => {
+    let line = play([], '24', LEAD);
+    const arm = [['22', 0, 2], ['12', 1, 2], ['13', 0, 1], ['33', 1, 3], ['36', 1, 3], ['66', 1, 6], ['16', 1, 6]] as const;
+    for (const [tile, exit, pip] of arm) {
+      line = play(line, tile, { on: line.length - 1, exit, pip });
+    }
+    const layout = layoutLine(line, [], 330, 250);
+    // Side by side with the double: the arm turned here.
+    expect(layout.tiles[7].turn % 180).toBe(layout.tiles[6].turn % 180);
+    expect(touches(line, 7, layout)).toBe(true);
+    expect(misleads(line, 7, layout)).toBe(false);
+  });
+
   it('goes under the smallest size rather than spill, and copes with a box of no size', () => {
     const line = lines('every', 1)[0];
     const small = layoutLine(line, openPlaces(line, 'every'), 120, 90);
@@ -159,6 +187,7 @@ describe.each(SPINNERS)('random lines, spinner: %s', (spinner) => {
     let tiles = 0;
     let apart = 0;
     let close = 0;
+    let misleading = 0;
     for (const line of lines(spinner, LINES)) {
       const open = openPlaces(line, spinner);
       const layout = layoutLine(line, open, width, height);
@@ -174,6 +203,7 @@ describe.each(SPINNERS)('random lines, spinner: %s', (spinner) => {
       for (let i = 1; i < line.length; i++) {
         tiles++;
         if (!touches(line, i, layout)) apart++;
+        if (misleads(line, i, layout)) misleading++;
         const before = down.slice(0, i);
         expect(nearest(down[i], -1, before)).toBeGreaterThan(0.03);
         if (nearest(down[i], line[i].on, before) < 0.35) close++;
@@ -181,9 +211,10 @@ describe.each(SPINNERS)('random lines, spinner: %s', (spinner) => {
       // Somewhere to go is never on top of a tile.
       for (const o of layout.open) expect(nearest(rect(o, unit), -1, down)).toBeGreaterThan(0.03);
     }
-    // Both are for an arm that got walled in. With every double a spinner that's a lot of arms.
+    // All three are for an arm that got walled in. With every double a spinner that's a lot of arms.
     expect(apart / tiles).toBeLessThan(spinner === 'every' ? 0.015 : 0.003);
     expect(close / tiles).toBeLessThan(spinner === 'every' ? 0.05 : 0.02);
+    expect(misleading / tiles).toBeLessThan(0.01);
   }, TIMEOUT);
 
   it('never moves a tile that is down, and puts the next one where its place was shown', () => {

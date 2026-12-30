@@ -15,7 +15,9 @@
   const bonusLine = $derived.by(() => {
     const mine = s.winner === me;
     if (view.teams) return `${mine ? 'Your' : `${names[s.winner!]}’s`} pair scores ${s.bonus} for the pips the other pair has left, less its own.`;
-    const from = s.how === 'out' ? 'in everyone else’s hands' : `in the other hands, less ${mine ? 'your' : 'their'} own`;
+    const less = s.how === 'out' ? '' : `, less ${mine ? 'your' : 'their'} own`;
+    const other = 1 - s.winner!;
+    const from = names.length > 2 ? `in everyone else’s hands${less}` : `in ${other === me ? 'your' : `${names[other]}’s`} hand${less}`;
     return `${who(s.winner!)} ${mine ? 'score' : 'scores'} ${s.bonus} for the pips left ${from}.`;
   });
 </script>
