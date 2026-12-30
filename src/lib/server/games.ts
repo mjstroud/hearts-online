@@ -17,25 +17,26 @@ import { PRESETS, type PresetId, parseCardList, presetSpec } from '../engine/pre
 import {
   DEFAULT_SETTINGS,
   type GameSettings,
-  MAX_PLAYERS,
   MID_GAME_SETTINGS,
-  MIN_PLAYERS,
   MOVE_TIMER_OPTIONS,
   normalizeSettings,
   passCycle,
   passLabel,
 } from '../engine/rules';
 import type { HandRecord } from '../engine/scoring';
+import type { MoveContext, MoveResult, RoundRecord, TableState } from '../engine/table';
 import { type TableEvent, faceUpMark, tableEvents } from '../engine/table-events';
 import { summarizeHand, tableViewFor } from '../engine/view';
 import type { DevSettings, DevView, GameAction, GameListItem, GameMode, GameStatus, GameView } from '../types';
 import { avatarSrc } from '../avatars';
+import { type GameKind, KINDS, isKind, leadersOf } from '../kinds';
 import { GAME_NAME_MAX, clipToLength } from '../names';
 import { getUser } from './auth';
 import { isBirthday } from './birthday';
 import { CAT_NAMES } from './cats';
 import { catsReact, clearCatReaction } from './chatter';
 import { now, sql, transaction } from './db';
+import { engineFor } from './engines';
 import { type Subscriber, onlineUsers, sendTo, subscribers } from './hub';
 import { tooManyToday } from './limits';
 
@@ -55,9 +56,15 @@ export interface GameRecord {
   joinCode: string;
   status: GameStatus;
   mode: GameMode;
+  /** null: a game this build doesn't know (a newer release made it). It's shown as unavailable and never played. */
+  kind: GameKind | null;
   settings: GameSettings;
   dev: DevSettings;
+  /** Hearts only. */
   state: GameState | null;
+  /** Any other game's house rules, and its saved game. Both null for Hearts. */
+  rules: unknown;
+  play: TableState | null;
   version: number;
   createdAt: number;
   updatedAt: number;
@@ -85,9 +92,12 @@ interface GameRow {
   join_code: string;
   status: GameStatus;
   mode: string;
+  kind: string;
   settings: string;
   dev: string | null;
   state: string | null;
+  rules: string | null;
+  play: string | null;
   version: number;
   created_at: number;
   updated_at: number;
@@ -104,22 +114,48 @@ function normalizeDev(raw: Partial<Record<keyof DevSettings, unknown>> | null | 
   };
 }
 
-const toRecord = (r: GameRow): GameRecord => ({
-  id: r.id,
-  name: r.name,
-  ownerId: r.owner_id,
-  joinCode: r.join_code,
-  status: r.status,
-  mode: r.mode === 'playtest' ? 'playtest' : 'normal',
-  settings: normalizeSettings(JSON.parse(r.settings)),
-  dev: normalizeDev(r.dev ? JSON.parse(r.dev) : null),
-  state: r.state ? (JSON.parse(r.state) as GameState) : null,
-  version: r.version,
-  createdAt: r.created_at,
-  updatedAt: r.updated_at,
-  startedAt: r.started_at,
-  finishedAt: r.finished_at,
-});
+/** A row with Hearts cards in it is Hearts, whatever it says: an older release may have dealt Hearts in another game's waiting room. */
+const kindOf = (r: Pick<GameRow, 'kind' | 'state'>): GameKind | null => (r.state ? 'hearts' : isKind(r.kind) ? r.kind : null);
+
+function toRecord(r: GameRow): GameRecord {
+  const kind = kindOf(r);
+  const engine = engineFor(kind);
+  return {
+    id: r.id,
+    name: r.name,
+    ownerId: r.owner_id,
+    joinCode: r.join_code,
+    status: r.status,
+    mode: r.mode === 'playtest' ? 'playtest' : 'normal',
+    kind: kind === 'hearts' || engine ? kind : null,
+    settings: normalizeSettings(JSON.parse(r.settings)),
+    dev: normalizeDev(r.dev ? JSON.parse(r.dev) : null),
+    state: r.state ? (JSON.parse(r.state) as GameState) : null,
+    rules: engine ? engine.normalizeRules(r.rules ? JSON.parse(r.rules) : null) : null,
+    play: engine && r.play ? (JSON.parse(r.play) as TableState) : null,
+    version: r.version,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    startedAt: r.started_at,
+    finishedAt: r.finished_at,
+  };
+}
+
+/**
+ * The saved game, whichever game it is. Hearts keeps the column it always had, and the others have one of
+ * their own (`play`), so a release from before they existed finds nothing in them to play or to trip over.
+ */
+export const savedGame = (game: GameRecord): TableState | null => game.state ?? game.play;
+
+/** Seats the game is waiting on, whichever game it is. */
+function onTurn(game: GameRecord): number[] {
+  if (game.state) return seatsToAct(game.state);
+  return game.play ? engineFor(game.kind)!.seatsToAct(game.play) : [];
+}
+
+const moveContext = (game: GameRecord): MoveContext<unknown> => ({ rules: game.rules, scoreLimit: game.settings.scoreLimit, rng: secureRng });
+
+const NOT_THIS_BUILD = 'This game needs a newer version of the site. Please try again later.';
 
 function randomString(alphabet: string, length: number): string {
   let out = '';
@@ -151,9 +187,10 @@ export function getPlayers(gameId: string): SeatedPlayer[] {
 }
 
 /** Restart the move timer whenever the turn moves on (or when `force` is set). */
-function touchClock(state: GameState | null, force = false) {
+function touchClock(game: GameRecord, force = false) {
+  const state = savedGame(game);
   if (!state) return;
-  const key = turnKey(state);
+  const key = game.state ? turnKey(game.state) : engineFor(game.kind)!.turnKey(state);
   if (force || state.turnKey !== key || state.turnSince === undefined) {
     state.turnKey = key;
     state.turnSince = now();
@@ -166,14 +203,16 @@ function touchClock(state: GameState | null, force = false) {
  * the computer players all follow it. Only while someone is still at the table, so a table
  * everyone has walked away from pauses instead of playing itself forever, final trick included.
  * At a playtest table on manual the owner drives every seat, so the server plays none.
+ * Other games say for themselves when a move is forced (their engine's `forced`), one seat at a time.
  */
 function serverPlays(game: GameRecord, players: SeatedPlayer[]): (seat: number) => boolean {
   if (game.mode === 'playtest' && game.dev.botMode === 'manual') return () => false;
-  const autopilot = game.state?.autopilot ?? [];
+  const autopilot = savedGame(game)?.autopilot ?? [];
   const someoneHere = players.some((p) => !p.isBot && !autopilot[p.seat]);
   const hand = game.state?.hand;
   const lastTrick = someoneHere && !!hand && isFinalTrick(hand);
-  return (seat) => !!players[seat]?.isBot || (!!autopilot[seat] && someoneHere) || lastTrick;
+  const forced = someoneHere && !!game.play?.hand && !!engineFor(game.kind)!.forced(game.play, game.rules) ? onTurn(game) : [];
+  return (seat) => !!players[seat]?.isBot || (!!autopilot[seat] && someoneHere) || lastTrick || forced.includes(seat);
 }
 
 /**
@@ -195,21 +234,21 @@ function onlyPlay(game: GameRecord, players: SeatedPlayer[]): Card | null {
 /** People the move timer runs for: at the table themselves, and not about to be played for. */
 function clocked(game: GameRecord, players: SeatedPlayer[]): (seat: number) => boolean {
   const plays = serverPlays(game, players);
-  return (seat) => !!players[seat] && !players[seat].isBot && !game.state?.autopilot?.[seat] && !plays(seat);
+  return (seat) => !!players[seat] && !players[seat].isBot && !savedGame(game)?.autopilot?.[seat] && !plays(seat);
 }
 
 /** When the move timer runs out for the seats on turn (null if there's no timer running). */
 function moveDeadline(game: GameRecord, players: SeatedPlayer[]): number | null {
-  const state = game.state;
+  const state = savedGame(game);
   if (!game.settings.moveTimer || game.status !== 'active' || !state?.hand || state.turnSince === undefined) return null;
   // At a playtest table with the computer players on manual, the owner drives every seat: no clock.
   if (game.mode === 'playtest' && game.dev.botMode === 'manual') return null;
-  if (!seatsToAct(state).some(clocked(game, players))) return null;
+  if (!onTurn(game).some(clocked(game, players))) return null;
   return state.turnSince + game.settings.moveTimer * 1000;
 }
 
 function setAutopilot(game: GameRecord, seat: number, on: boolean) {
-  const state = game.state;
+  const state = savedGame(game);
   if (!state) return;
   const list = state.autopilot ?? Array.from({ length: state.numPlayers }, () => false);
   list[seat] = on;
@@ -217,10 +256,12 @@ function setAutopilot(game: GameRecord, seat: number, on: boolean) {
 }
 
 function saveGame(game: GameRecord) {
-  touchClock(game.state);
+  // Its cards can't be read here, so they can't be written back either.
+  if (!game.kind) throw new GameError(NOT_THIS_BUILD);
+  touchClock(game);
   game.updatedAt = now();
   sql(
-    `UPDATE games SET name = ?, status = ?, settings = ?, dev = ?, state = ?, version = version + 1,
+    `UPDATE games SET name = ?, status = ?, settings = ?, dev = ?, state = ?, rules = ?, play = ?, version = version + 1,
        updated_at = ?, started_at = ?, finished_at = ? WHERE id = ?`,
   ).run(
     game.name,
@@ -228,12 +269,21 @@ function saveGame(game: GameRecord) {
     JSON.stringify(game.settings),
     JSON.stringify(game.dev),
     game.state ? JSON.stringify(game.state) : null,
+    game.rules ? JSON.stringify(game.rules) : null,
+    game.play ? JSON.stringify(game.play) : null,
     game.updatedAt,
     game.startedAt,
     game.finishedAt,
     game.id,
   );
   game.version += 1;
+}
+
+/** Write just the saved game back, leaving updated_at alone so the games list keeps its order. */
+function storeSaved(game: GameRecord) {
+  const text = JSON.stringify(savedGame(game));
+  if (game.state) sql('UPDATE games SET state = ?, version = version + 1 WHERE id = ?').run(text, game.id);
+  else sql('UPDATE games SET play = ?, version = version + 1 WHERE id = ?').run(text, game.id);
 }
 
 export function isMember(gameId: string, userId: number): boolean {
@@ -293,34 +343,63 @@ export function occupants(seated: SeatedPlayer[], removed: RemovedPlayer[]): Occ
 }
 
 /** Insert a game row with its owner in seat 0. Call inside a transaction. */
-function insertGame(ownerId: number, name: string, settings: GameSettings, mode: GameMode): string {
+function insertGame(ownerId: number, name: string, settings: GameSettings, mode: GameMode, kind: GameKind, rules: unknown): string {
   const id = newGameId();
   let code = newJoinCode();
   while (sql('SELECT 1 FROM games WHERE join_code = ?').get(code)) code = newJoinCode();
   const t = now();
   sql(
-    'INSERT INTO games (id, name, owner_id, created_by, join_code, status, mode, settings, dev, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-  ).run(id, name, ownerId, ownerId, code, 'lobby', mode, JSON.stringify(settings), JSON.stringify(DEFAULT_DEV), t, t);
+    'INSERT INTO games (id, name, owner_id, created_by, join_code, status, mode, kind, settings, rules, dev, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    id,
+    name,
+    ownerId,
+    ownerId,
+    code,
+    'lobby',
+    mode,
+    kind,
+    JSON.stringify(settings),
+    kind === 'hearts' ? null : JSON.stringify(engineFor(kind)!.normalizeRules(rules)),
+    JSON.stringify(DEFAULT_DEV),
+    t,
+    t,
+  );
   sql('INSERT INTO game_players (game_id, user_id, seat, joined_at) VALUES (?, ?, 0, ?)').run(id, ownerId, t);
   return id;
 }
 
-export function createGame(ownerId: number, name: string, settings: GameSettings): string {
-  return transaction(() => insertGame(ownerId, name, settings, 'normal'));
+export function createGame(ownerId: number, name: string, settings: GameSettings, kind: GameKind = 'hearts', rules: unknown = null): string {
+  return transaction(() => insertGame(ownerId, name, settings, 'normal', kind, rules));
+}
+
+/** Deal a game's first hand. */
+function begin(game: GameRecord, numPlayers: number) {
+  const engine = engineFor(game.kind);
+  if (engine) game.play = engine.newGame(numPlayers, game.rules, secureRng);
+  else game.state = newGame(numPlayers);
+  game.status = 'active';
+  game.startedAt = now();
 }
 
 /** A solo sandbox: the owner plus computer players, dealt and started right away. */
-export function createPlaytest(ownerId: number, name: string, settings: GameSettings, playerCount: number): string {
-  const count = playerCount === 5 ? 5 : 4;
+export function createPlaytest(
+  ownerId: number,
+  name: string,
+  settings: GameSettings,
+  playerCount: number,
+  kind: GameKind = 'hearts',
+  rules: unknown = null,
+): string {
+  const { min, max } = KINDS[kind];
+  const count = Number.isInteger(playerCount) && playerCount >= min && playerCount <= max ? playerCount : Math.min(4, max);
   return transaction(() => {
-    const id = insertGame(ownerId, name, settings, 'playtest');
+    const id = insertGame(ownerId, name, settings, 'playtest', kind, rules);
     availableCats([])
       .slice(0, count - 1)
       .forEach((botId, i) => sql('INSERT INTO game_players (game_id, user_id, seat, joined_at) VALUES (?, ?, ?, ?)').run(id, botId, i + 1, now()));
     const game = loadGame(id)!;
-    game.state = newGame(count);
-    game.status = 'active';
-    game.startedAt = now();
+    begin(game, count);
     saveGame(game);
     return id;
   });
@@ -338,8 +417,10 @@ export function joinGame(gameId: string, userId: number): void {
     if (isMember(gameId, userId)) return;
     if (game.mode === 'playtest') throw new GameError('Playtest tables are just for their owner and the computer players.');
     if (game.status !== 'lobby') throw new GameError('This game has already started, so new players can’t join.');
+    if (!game.kind) throw new GameError(NOT_THIS_BUILD);
     const players = getPlayers(gameId);
-    if (players.length >= MAX_PLAYERS) throw new GameError('This table is full (5 players max).');
+    const { max } = KINDS[game.kind];
+    if (players.length >= max) throw new GameError(`This table is full (${max} players max).`);
     sql('INSERT INTO game_players (game_id, user_id, seat, joined_at) VALUES (?, ?, ?, ?)').run(gameId, userId, players.length, now());
     saveGame(game);
   });
@@ -394,8 +475,9 @@ const g = globalThis as typeof globalThis & {
 const undoStacks: Map<string, Snapshot[]> = (g.__heartsUndo ??= new Map());
 
 function snapshot(game: GameRecord, by: Snapshot['by']): Snapshot | null {
-  if (game.mode !== 'playtest' || !game.state) return null;
-  return { state: JSON.stringify(game.state), status: game.status, finishedAt: game.finishedAt, by };
+  const saved = savedGame(game);
+  if (game.mode !== 'playtest' || !saved) return null;
+  return { state: JSON.stringify(saved), status: game.status, finishedAt: game.finishedAt, by };
 }
 
 /** About two hands' worth. Each step is a whole saved game, kept in memory. */
@@ -471,14 +553,41 @@ function devView(game: GameRecord): DevView {
  * which keeps the live update small.
  */
 function lastHandNames(game: GameRecord, players: SeatedPlayer[]): string[] | undefined {
-  const last = game.status === 'lobby' ? null : game.state?.lastHand;
+  const last = game.status === 'lobby' ? null : savedGame(game)?.lastHand;
   if (!last) return undefined;
   const removed = removedPlayers(game.id);
   if (!removed.some((r) => r.throughHand >= last.number)) return undefined;
   // The stored record says who sat where.
-  const record = getHandRecord(game.id, last.number) ?? last;
+  const record = (game.state ? getHandRecord(game.id, last.number) : getRoundRecord(game.id, last.number)) ?? last;
   const occupant = occupants(players, removed);
   return Array.from({ length: last.numPlayers }, (_, seat) => occupant(record, seat)?.displayName ?? '');
+}
+
+/** Seats that share a score, or null when it's everyone for themselves (Hearts always is). */
+const teamsOf = (game: GameRecord, players: SeatedPlayer[]) => engineFor(game.kind)?.teams(game.rules, players.length) ?? null;
+
+/** Totals by seat as the table sees them now, or null in the waiting room. */
+function totalsOf(game: GameRecord): number[] | null {
+  if (game.status === 'lobby') return null;
+  return game.play ? engineFor(game.kind)!.totals(game.play) : (game.state?.scores ?? null);
+}
+
+/** What a view adds for any game but Hearts. Hearts' own updates stay exactly as they were. */
+function otherView(game: GameRecord, players: SeatedPlayer[], seat: number | null, isOwner: boolean, lastNames?: string[]): Partial<GameView> {
+  if (game.kind === 'hearts') return {};
+  const engine = engineFor(game.kind);
+  if (!engine) return { kind: null };
+  const play = game.status === 'lobby' ? null : game.play;
+  const last = play?.lastHand ? (engine.summary(play.lastHand) as NonNullable<GameView['round']>) : null;
+  return {
+    kind: game.kind,
+    rules: game.rules as GameView['rules'],
+    teams: teamsOf(game, players),
+    board: play && game.status === 'active' ? (engine.board(play, seat, game.rules) as GameView['board']) : null,
+    round: last && lastNames ? { ...last, names: lastNames } : last,
+    // Everyone's hand only ever goes to the owner of a solo playtest table.
+    tools: game.mode === 'playtest' && isOwner && play ? { ...game.dev, hands: engine.reveal(play), canUndo: canUndo(game.id) } : null,
+  };
 }
 
 export function buildView(
@@ -492,12 +601,13 @@ export function buildView(
   const me = players.find((p) => p.userId === userId);
   const seat = me?.seat ?? null;
   const state = game.status === 'lobby' ? null : game.state;
-  const scores = state?.scores ?? players.map(() => 0);
+  const saved = game.status === 'lobby' ? null : savedGame(game);
+  const scores = totalsOf(game) ?? players.map(() => 0);
   const isOwner = game.ownerId === userId;
-  const active = !!state && game.status === 'active';
+  const active = !!saved && game.status === 'active';
   const deadline = active ? moveDeadline(game, players) : null;
-  const yourTurn =
-    active && seat !== null && seatsToAct(state).includes(seat) && !serverPlays(game, players)(seat) && !onlyPlay(game, players);
+  const toAct = active ? onTurn(game) : [];
+  const yourTurn = seat !== null && toAct.includes(seat) && !serverPlays(game, players)(seat) && !onlyPlay(game, players);
   const lastHand = state?.lastHand ? summarizeHand(state.lastHand) : null;
   if (lastHand && lastNames) lastHand.names = lastNames;
   return {
@@ -508,7 +618,7 @@ export function buildView(
     ownerId: game.ownerId,
     joinCode: game.joinCode,
     settings: game.settings,
-    handsPlayed: state?.handsPlayed ?? 0,
+    handsPlayed: saved?.handsPlayed ?? 0,
     players: players.map((p) => ({
       seat: p.seat,
       userId: p.userId,
@@ -517,16 +627,16 @@ export function buildView(
       isBot: p.isBot,
       score: scores[p.seat] ?? 0,
       online: p.isBot || online.has(p.userId),
-      autopilot: active && !p.isBot && !!state?.autopilot?.[p.seat],
+      autopilot: active && !p.isBot && !!saved?.autopilot?.[p.seat],
       avatar: playerAvatar(p),
       ...(isBirthday(p.username) && { birthday: true as const }),
     })),
     me: { userId, seat, isOwner },
     table: state && game.status === 'active' ? tableViewFor(state, seat, game.settings) : null,
     lastHand,
-    toAct: state && game.status === 'active' ? seatsToAct(state) : [],
-    leaders: state && state.handsPlayed > 0 ? leaders(state.scores) : [],
-    endAfterHand: !!state?.endAfterHand && game.status === 'active',
+    toAct,
+    leaders: saved && saved.handsPlayed > 0 ? (state ? leaders(state.scores) : leadersOf(scores, 'high')) : [],
+    endAfterHand: !!saved?.endAfterHand && game.status === 'active',
     moveClock: deadline !== null ? { endsIn: Math.max(0, deadline - now()), seconds: game.settings.moveTimer! } : null,
     // Full information only ever goes to the owner of a solo playtest table.
     dev: game.mode === 'playtest' && isOwner && state ? devView(game) : null,
@@ -537,6 +647,7 @@ export function buildView(
     yourTurn,
     // Only ever your own: nobody else may learn that you queued a card.
     premove: active ? premoveFor(game, seat, userId) : null,
+    ...otherView(game, players, seat, isOwner, lastNames),
   };
 }
 
@@ -646,7 +757,7 @@ export function publishPlayerChange(userId: number): void {
  */
 function rematchFor(game: GameRecord): { id: string; seated: Set<number> } | null {
   // No query for waiting rooms or games in progress, the season game included.
-  const id = game.status === 'finished' ? game.state?.rematchId : undefined;
+  const id = game.status === 'finished' ? savedGame(game)?.rematchId : undefined;
   if (!id) return null;
   const rows = sql('SELECT user_id FROM game_players WHERE game_id = ?').all(id) as { user_id: number }[];
   return rows.length ? { id, seated: new Set(rows.map((r) => r.user_id)) } : null;
@@ -658,7 +769,7 @@ function rematchFor(game: GameRecord): { id: string; seated: Set<number> } | nul
  */
 function publishRematchSource(rematchId: string) {
   try {
-    const row = sql("SELECT id FROM games WHERE status = 'finished' AND json_extract(state, '$.rematchId') = ?").get(rematchId) as
+    const row = sql("SELECT id FROM games WHERE status = 'finished' AND json_extract(COALESCE(state, play), '$.rematchId') = ?").get(rematchId) as
       | { id: string }
       | undefined;
     if (row) publish(row.id);
@@ -693,9 +804,9 @@ function insertRematch(game: GameRecord, everyone: SeatedPlayer[]): string {
   const players = everyone.filter((p) => p.isBot || usable.has(p.userId));
   // The limit the game first finished with, from before any "Keep playing". Check the length rather
   // than using `??`: when the first limit was "no limit", `from` is null.
-  const extensions = game.state?.extensions;
+  const extensions = savedGame(game)?.extensions;
   const scoreLimit = extensions?.length ? extensions[0].from : game.settings.scoreLimit;
-  const id = insertGame(game.ownerId, rematchName(game.name), { ...game.settings, scoreLimit }, game.mode);
+  const id = insertGame(game.ownerId, rematchName(game.name), { ...game.settings, scoreLimit }, game.mode, game.kind!, game.rules);
   const t = now();
   players
     .filter((p) => p.userId !== game.ownerId)
@@ -706,9 +817,7 @@ function insertRematch(game: GameRecord, everyone: SeatedPlayer[]): string {
     // A playtest has no waiting room, so it's dealt straight away, as createPlaytest does.
     const rematch = loadGame(id)!;
     rematch.dev = game.dev;
-    rematch.state = newGame(players.length);
-    rematch.status = 'active';
-    rematch.startedAt = now();
+    begin(rematch, players.length);
     saveGame(rematch);
   }
   return id;
@@ -725,7 +834,7 @@ export function rematchGame(gameId: string, userId: number): string {
     const players = getPlayers(gameId);
     if (!players.some((p) => p.userId === userId)) throw new GameError('You are not in this game.', 403);
     if (game.ownerId !== userId) throw new GameError('Only the game’s owner can do that.', 403);
-    const state = game.state;
+    const state = savedGame(game);
     if (game.status !== 'finished' || !state) throw new GameError('Only a finished game can have a rematch.');
     const existing = rematchFor(game);
     if (existing) return { id: existing.id, made: null };
@@ -735,7 +844,7 @@ export function rematchGame(gameId: string, userId: number): string {
     const id = insertRematch(game, players);
     state.rematchId = id;
     // Only the link changes: updated_at and finished_at stay put, so the old game keeps its place on /games and /stats.
-    sql('UPDATE games SET state = ?, version = version + 1 WHERE id = ?').run(JSON.stringify(state), gameId);
+    storeSaved(game);
     return { id, made: game.mode };
   });
   if (made) {
@@ -758,6 +867,39 @@ function recordHand(gameId: string, record: HandRecord, players: SeatedPlayer[])
     JSON.stringify({ ...record, players: ids }),
     now(),
   );
+}
+
+/** The same for every other game. Never in `hands`, which Hearts' stats read as Hearts. */
+function recordRound(gameId: string, record: RoundRecord, players: SeatedPlayer[]) {
+  const ids: number[] = [];
+  for (const p of players) ids[p.seat] = p.userId;
+  sql('INSERT INTO rounds (game_id, number, record, completed_at) VALUES (?, ?, ?, ?)').run(
+    gameId,
+    record.number,
+    JSON.stringify({ ...record, players: ids }),
+    now(),
+  );
+}
+
+/** Make one move at a game that isn't Hearts, then record the hand and end the game as needed. */
+function otherMove(game: GameRecord, seat: number, move: unknown, players: SeatedPlayer[]): MoveResult {
+  const result = engineFor(game.kind)!.move(game.play!, seat, move, moveContext(game));
+  if (result.completed) recordRound(game.id, result.completed, players);
+  if (result.gameOver) {
+    game.status = 'finished';
+    game.finishedAt = now();
+  }
+  return result;
+}
+
+/** The computer's move for whoever's on turn, if `allowed` accepts them. A cat sees only what its seat may see. */
+function otherStep(game: GameRecord, players: SeatedPlayer[], allowed: (seat: number) => boolean = () => true): MoveResult | null {
+  const engine = engineFor(game.kind)!;
+  const play = game.play!;
+  const seat = onTurn(game).find(allowed);
+  if (seat === undefined) return null;
+  const move = engine.forced(play, game.rules) ?? engine.botMove(engine.board(play, seat, game.rules), game.rules, secureRng);
+  return otherMove(game, seat, move, players);
 }
 
 /** Record a finished hand and end the game if it's over. */
@@ -872,9 +1014,8 @@ function lateTap(game: GameRecord, seat: number, card: Card): boolean {
 
 /** Take a seat back from the computer. If the table is waiting on you, your clock starts fresh. */
 function resume(game: GameRecord, seat: number) {
-  const state = game.state!;
   setAutopilot(game, seat, false);
-  if (seatsToAct(state).includes(seat)) touchClock(state, true);
+  if (onTurn(game).includes(seat)) touchClock(game, true);
 }
 
 /**
@@ -883,7 +1024,7 @@ function resume(game: GameRecord, seat: number) {
  * moved to the cat rather than deleted, so every seat keeps its number.
  */
 function removeMidGame(game: GameRecord, players: SeatedPlayer[], targetId: number) {
-  const state = game.state!;
+  const state = savedGame(game)!;
   const target = players.find((p) => p.userId === targetId);
   if (!target) throw new GameError('That player isn’t at this table.');
   if (target.isBot) throw new GameError('A cat is already playing that seat.');
@@ -944,13 +1085,18 @@ function devDeal(game: GameRecord, players: SeatedPlayer[], mySeat: number, acti
   redealHand(state, secureRng, { spec, passOffset });
 }
 
+/** The settings every game has. */
+const SHARED_SETTINGS: readonly (keyof GameSettings)[] = ['scoreLimit', 'moveTimer', 'restaurant'];
+
 /**
  * A settings change sent as JSON, checked strictly. normalizeSettings quietly turns anything odd
  * into the default, which would switch an option off (or the limit away) on a typo.
  */
-function validSettings(input: unknown): input is Partial<GameSettings> {
+function validSettings(input: unknown, kind: GameKind | null): input is Partial<GameSettings> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return false;
   return Object.entries(input).every(([key, value]) => {
+    // The rest are Hearts' own rules. Another game's are sent apart, as `rules`.
+    if (kind !== 'hearts' && !SHARED_SETTINGS.includes(key as keyof GameSettings)) return false;
     if (key === 'scoreLimit') return value === null || (Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 1_000_000);
     if (key === 'moveTimer') return value === null || MOVE_TIMER_OPTIONS.includes(value as number);
     // Forced cards always play themselves now.
@@ -967,21 +1113,27 @@ export function performAction(gameId: string, userId: number, action: GameAction
   if (action?.type === 'makeHost') return makeHost(gameId, userId, action.userId);
   // The JSON twin of the settings page.
   if (action?.type === 'settings') {
-    const { settings, name } = action;
-    if (!validSettings(settings) || (name !== undefined && typeof name !== 'string')) throw new GameError('Invalid request.');
-    return void updateSettings(gameId, userId, (name ?? '').trim(), settings);
+    const { settings, name, rules } = action;
+    const row = sql('SELECT kind, state IS NOT NULL AS dealt FROM games WHERE id = ?').get(gameId) as { kind: string; dealt: number } | undefined;
+    const kind = !row || row.dealt ? 'hearts' : isKind(row.kind) ? row.kind : null;
+    if (!validSettings(settings, kind) || (name !== undefined && typeof name !== 'string')) throw new GameError('Invalid request.');
+    if (rules !== undefined && !engineFor(kind)?.checkRules(rules)) throw new GameError('Invalid request.');
+    return void updateSettings(gameId, userId, (name ?? '').trim(), settings, rules);
   }
   // False when nothing anyone else can see has changed: a late tap, or a card queued or cancelled.
   // Then there's no save, no update for the table and no change to the computer players' timing.
   let changed = true;
   // What the table watched happen, for the cats' chatter.
   let events: TableEvent[] = [];
+  let teams: number[][] | null = null;
   transaction(() => {
     const game = loadGame(gameId);
     if (!game) throw new GameError('That game no longer exists.', 404);
     const players = getPlayers(gameId);
     const me = players.find((p) => p.userId === userId);
     if (!me) throw new GameError('You are not in this game.', 403);
+    if (!game.kind) throw new GameError(NOT_THIS_BUILD);
+    const { min, max } = KINDS[game.kind];
     const isOwner = game.ownerId === userId;
     const ownerOnly = () => {
       if (!isOwner) throw new GameError('Only the game’s owner can do that.', 403);
@@ -992,6 +1144,11 @@ export function performAction(gameId: string, userId: number, action: GameAction
     const inProgress = () => {
       if (game.status !== 'active' || !game.state) throw new GameError('The game is not in progress.');
       return game.state;
+    };
+    /** Any game but Hearts. */
+    const otherInProgress = () => {
+      if (game.status !== 'active' || !game.play) throw new GameError('The game is not in progress.');
+      return game.play;
     };
     const devOnly = () => {
       if (game.mode !== 'playtest' || !isOwner) throw new GameError('Playtest tools are only available at your own playtest table.', 403);
@@ -1046,8 +1203,16 @@ export function performAction(gameId: string, userId: number, action: GameAction
         applyResult(game, result, players);
         break;
       }
+      case 'move': {
+        const play = otherInProgress();
+        const result = otherMove(game, me.seat, action.move, players);
+        undoable();
+        if (play.autopilot?.[me.seat]) setAutopilot(game, me.seat, false);
+        events = result.events;
+        break;
+      }
       case 'resume': {
-        const state = inProgress();
+        const state = game.play ? otherInProgress() : inProgress();
         if (!state.autopilot?.[me.seat]) break;
         resume(game, me.seat);
         break;
@@ -1055,16 +1220,16 @@ export function performAction(gameId: string, userId: number, action: GameAction
       case 'start': {
         ownerOnly();
         lobbyOnly();
-        if (players.length < MIN_PLAYERS) throw new GameError(`You need at least ${MIN_PLAYERS} players to start.`);
-        game.state = newGame(players.length);
-        game.status = 'active';
-        game.startedAt = now();
+        if (players.length < min) throw new GameError(`You need at least ${min} players to start.`);
+        // An older release may have let one too many sit down.
+        if (players.length > max) throw new GameError(`${KINDS[game.kind].name} seats ${max} at most. Remove someone first.`);
+        begin(game, players.length);
         break;
       }
       case 'addBot': {
         ownerOnly();
         lobbyOnly();
-        if (players.length >= MAX_PLAYERS) throw new GameError('The table is full.');
+        if (players.length >= max) throw new GameError('The table is full.');
         const botId = availableCats(players)[0];
         if (botId === undefined) throw new GameError('All the cats are already at the table.');
         sql('INSERT INTO game_players (game_id, user_id, seat, joined_at) VALUES (?, ?, ?, ?)').run(gameId, botId, players.length, now());
@@ -1076,7 +1241,7 @@ export function performAction(gameId: string, userId: number, action: GameAction
         if (action.type === 'removePlayer' && game.status !== 'lobby') {
           ownerOnly();
           if (target === game.ownerId) throw new GameError('The owner can’t leave their own game (delete it instead).');
-          if (game.status !== 'active' || !game.state) throw new GameError('This game is over. Tap Keep playing first to remove someone.');
+          if (game.status !== 'active' || !savedGame(game)) throw new GameError('This game is over. Tap Keep playing first to remove someone.');
           removeMidGame(game, players, target);
           break;
         }
@@ -1101,17 +1266,26 @@ export function performAction(gameId: string, userId: number, action: GameAction
         reseat(gameId, ids);
         break;
       }
+      case 'nextPartners': {
+        ownerOnly();
+        lobbyOnly();
+        const ids = players.map((p) => p.userId);
+        if (ids.length !== 4 || !engineFor(game.kind)?.teams(game.rules, 4)) throw new GameError('Partners need four players.');
+        // Partners sit opposite. Turning the last three seats round goes through all three ways to pair four people.
+        reseat(gameId, [ids[0], ids[2], ids[3], ids[1]]);
+        break;
+      }
       case 'extend': {
         // "Keep playing": the same game deals on, with the totals, hand numbers and pass rotation carried over.
         ownerOnly();
         if (game.status === 'active') throw new GameError('This game is already back in play.');
-        const state = game.state;
+        const state = savedGame(game);
         if (game.status !== 'finished' || !state) throw new GameError('Only a finished game can be continued.');
         const shown = action.handsPlayed;
         if (shown !== undefined && !Number.isInteger(shown)) throw new GameError('Invalid request.');
         if (shown !== undefined && shown !== state.handsPlayed) throw new GameError('This game has moved on. Reload and try again.', 409);
         if (rematchFor(game)) throw new GameError('This game already has a rematch. Delete the rematch to keep playing this one.', 409);
-        // Hearts ends on the highest total, so a limit at or below it would end the game again at once.
+        // Every game ends on the highest total, so a limit at or below it would end the game again at once.
         // Checked here, not with normalizeSettings, which quietly turns anything odd into "no limit".
         const top = Math.max(...state.scores);
         const limit = action.scoreLimit === undefined ? game.settings.scoreLimit : action.scoreLimit;
@@ -1120,13 +1294,14 @@ export function performAction(gameId: string, userId: number, action: GameAction
         }
         state.extensions = [...(state.extensions ?? []), { afterHand: state.handsPlayed, from: game.settings.scoreLimit, to: limit, at: now() }];
         game.settings = { ...game.settings, scoreLimit: limit };
-        continueGame(state);
+        if (game.state) continueGame(game.state);
+        else engineFor(game.kind)!.dealOn(state, game.rules, secureRng);
         // Everyone is back in their own seat. With a move timer, anyone away goes back on autopilot after one allowance.
         delete state.autopilot;
         // A link still here points at a rematch that has been deleted.
         delete state.rematchId;
         premoves.delete(gameId);
-        touchClock(state, true);
+        touchClock(game, true);
         game.status = 'active';
         game.finishedAt = null;
         undoable();
@@ -1136,10 +1311,16 @@ export function performAction(gameId: string, userId: number, action: GameAction
       // ----- Playtest tools
       case 'dev:act': {
         devOnly();
-        const state = inProgress();
         const seat = Number(action.seat);
         if (!Number.isInteger(seat) || seat < 0 || seat >= players.length) throw new GameError('Unknown seat.');
         const move = action.move;
+        if (game.play) {
+          otherInProgress();
+          events = otherMove(game, seat, move, players).events;
+          undoable();
+          break;
+        }
+        const state = inProgress();
         if (move?.type === 'pass') gamePass(state, seat, parseCards(move.cards));
         else if (move?.type === 'play') {
           if (!isCard(move.card)) throw new GameError('Invalid card.');
@@ -1152,6 +1333,18 @@ export function performAction(gameId: string, userId: number, action: GameAction
       }
       case 'dev:ai': {
         devOnly();
+        if (game.play) {
+          if (!['move', 'trick', 'hand'].includes(action.scope)) throw new GameError('Unknown scope.');
+          const hand = otherInProgress().hand;
+          undoable();
+          // Far more moves than any hand has: an engine's mistake must never hold up every other table.
+          for (let i = 0; i < 500; i++) {
+            const result = otherStep(game, players);
+            if (!result || game.status !== 'active' || action.scope === 'move' || game.play.hand?.number !== hand?.number) break;
+            if (action.scope === 'trick' && engineFor(game.kind)!.pace(game.play) !== 'move') break;
+          }
+          break;
+        }
         const state = inProgress();
         const hand = state.hand!;
         if (action.scope === 'move') {
@@ -1180,7 +1373,7 @@ export function performAction(gameId: string, userId: number, action: GameAction
         game.dev = normalizeDev({ ...game.dev, ...action });
         if (game.dev.botMode === 'manual') clearBotTimer(gameId);
         // Back on auto: start a fresh allowance rather than one that ran down while on manual.
-        else if (wasManual) touchClock(game.state, true);
+        else if (wasManual) touchClock(game, true);
         break;
       }
       case 'dev:undo': {
@@ -1199,17 +1392,20 @@ export function performAction(gameId: string, userId: number, action: GameAction
         // A cat waiting to answer a move that's now taken back says nothing.
         clearCatReaction(gameId);
         premoves.delete(gameId);
-        const current = game.state;
-        game.state = JSON.parse(target.state) as GameState;
+        const current = savedGame(game);
+        const back = JSON.parse(target.state) as TableState;
+        if (game.play) game.play = back;
+        else game.state = back as GameState;
         // Settings aren't in the snapshots: undoing past a "Keep playing" puts the old limit back.
-        const dropped = current?.extensions?.[game.state.extensions?.length ?? 0];
+        const dropped = current?.extensions?.[back.extensions?.length ?? 0];
         if (dropped) game.settings = { ...game.settings, scoreLimit: dropped.from };
         // A rematch isn't undone, so its link stays (and a second one can't be made).
-        if (current?.rematchId) game.state.rematchId = current.rematchId;
+        if (current?.rematchId) back.rematchId = current.rematchId;
         game.status = target.status;
         game.finishedAt = target.finishedAt;
-        sql('DELETE FROM hands WHERE game_id = ? AND number > ?').run(gameId, game.state.handsPlayed);
-        touchClock(game.state, true);
+        if (game.play) sql('DELETE FROM rounds WHERE game_id = ? AND number > ?').run(gameId, back.handsPlayed);
+        else sql('DELETE FROM hands WHERE game_id = ? AND number > ?').run(gameId, back.handsPlayed);
+        touchClock(game, true);
         break;
       }
       case 'dev:deal': {
@@ -1219,7 +1415,7 @@ export function performAction(gameId: string, userId: number, action: GameAction
         // A cat waiting to answer a card from the deal just thrown away says nothing.
         clearCatReaction(gameId);
         premoves.delete(gameId);
-        touchClock(game.state, true);
+        touchClock(game, true);
         undoable();
         break;
       }
@@ -1229,7 +1425,9 @@ export function performAction(gameId: string, userId: number, action: GameAction
     saveGame(game);
     // An undo or a scenario deal swaps the hand for another with the same number, which the mark's
     // counts can't tell from play (an undo past a redeal brings the old tricks back), so they tell nothing.
-    events = action.type === 'dev:undo' || action.type === 'dev:deal' ? [] : tableEvents(mark, game.state, game.settings);
+    // Another game's engine says what its own moves showed.
+    if (game.kind === 'hearts') events = action.type === 'dev:undo' || action.type === 'dev:deal' ? [] : tableEvents(mark, game.state, game.settings);
+    teams = teamsOf(game, players);
   });
   if (!changed) {
     // Your other tabs show what you queued; nobody else hears a thing.
@@ -1237,7 +1435,7 @@ export function performAction(gameId: string, userId: number, action: GameAction
     return;
   }
   publish(gameId);
-  catsReact(gameId, events);
+  catsReact(gameId, events, teams);
   if (action.type === 'leave' || action.type === 'removePlayer') publishRematchSource(gameId);
   rescheduleBots(gameId);
 }
@@ -1250,7 +1448,8 @@ export function toGameError(err: unknown): GameError {
   return new GameError('Something went wrong.', 500);
 }
 
-export function updateSettings(gameId: string, userId: number, name: string, input: Record<string, unknown>) {
+/** `rules`: house rules of a game that isn't Hearts (part of them will do). Like Hearts' own, they stay put once a hand is dealt. */
+export function updateSettings(gameId: string, userId: number, name: string, input: Record<string, unknown>, rules?: unknown) {
   transaction(() => {
     const game = loadGame(gameId);
     if (!game) throw new GameError('That game no longer exists.', 404);
@@ -1262,10 +1461,13 @@ export function updateSettings(gameId: string, userId: number, name: string, inp
     // Once cards are dealt the house rules stay put, except at a playtest table.
     if (game.status === 'lobby' || game.mode === 'playtest') game.settings = next;
     else game.settings = { ...game.settings, ...Object.fromEntries(MID_GAME_SETTINGS.map((key) => [key, next[key]])) };
-    if (timerChanged && game.state) {
+    // Even at a playtest table: another game's hand in progress was dealt for the rules it has.
+    if (rules && game.status === 'lobby') game.rules = engineFor(game.kind)?.normalizeRules({ ...(game.rules as object), ...rules }) ?? null;
+    const saved = savedGame(game);
+    if (timerChanged && saved) {
       // A new allowance starts now. With the timer off, the table goes back to waiting for everyone.
-      touchClock(game.state, true);
-      if (!game.settings.moveTimer) delete game.state.autopilot;
+      touchClock(game, true);
+      if (!game.settings.moveTimer) delete saved.autopilot;
     }
     saveGame(game);
   });
@@ -1324,8 +1526,8 @@ export function endGame(gameId: string, userId: number, mode: EndMode, forHand?:
     const game = loadGame(gameId);
     if (!game) throw new GameError('That game no longer exists.', 404);
     if (game.ownerId !== userId) throw new GameError('Only the game’s owner can end the game.', 403);
-    if (game.status !== 'active' || !game.state) throw new GameError('The game is not in progress.');
-    const state = game.state;
+    const state = savedGame(game);
+    if (game.status !== 'active' || !state) throw new GameError('The game is not in progress.');
     const current = state.hand?.number;
     const stale = forHand !== undefined && Number.isInteger(forHand) && current !== undefined && forHand < current;
     const finish = () => {
@@ -1339,7 +1541,10 @@ export function endGame(gameId: string, userId: number, mode: EndMode, forHand?:
       if (stale) throw new GameError(`Hand ${forHand} is already over and hand ${current} has been dealt. Reload the page and try again.`);
       finish();
     } else if (mode === 'after-hand' && stale) {
-      const fresh = !!state.hand && state.hand.tricks.length === 0 && (state.hand.current?.plays.length ?? 0) === 0;
+      const hand = game.state?.hand;
+      const fresh = game.play
+        ? !engineFor(game.kind)!.started(game.play)
+        : !!hand && hand.tricks.length === 0 && (hand.current?.plays.length ?? 0) === 0;
       if (!fresh)
         throw new GameError(
           `Hand ${forHand} already finished and hand ${current} is under way. To stop with the scores so far, use “End now” below.`,
@@ -1374,33 +1579,47 @@ export function listGamesForUser(userId: number): GameListItem[] {
      WHERE gp.user_id = ? ORDER BY g.updated_at DESC`,
   ).all(userId) as unknown as GameRow[];
   return rows.map((row) => {
-    const game = toRecord(row);
-    const players = getPlayers(game.id);
-    const scores = game.state?.scores ?? [];
-    // Only the people the table is really waiting on: not seats the server is about to play.
-    const plays = serverPlays(game, players);
-    const toAct = game.status === 'active' && game.state ? seatsToAct(game.state).filter((s) => !players[s]?.isBot && !plays(s)) : [];
-    const mySeat = players.find((p) => p.userId === userId)?.seat;
-    return {
-      id: game.id,
-      name: game.name,
-      status: game.status,
-      mode: game.mode,
-      isOwner: game.ownerId === userId,
-      joinCode: game.joinCode,
-      handsPlayed: game.state?.handsPlayed ?? 0,
-      players: players.map((p) => ({
-        name: p.displayName,
-        isBot: p.isBot,
-        score: scores[p.seat] ?? 0,
-        isMe: p.userId === userId,
-        avatar: playerAvatar(p),
-      })),
-      yourTurn: mySeat !== undefined && toAct.includes(mySeat),
-      waitingOn: toAct.map((s) => players[s]?.displayName).filter(Boolean),
-      updatedAt: game.updatedAt,
-    };
+    try {
+      return listItem(row, userId);
+    } catch (err) {
+      // One table of a newer game that can't be read mustn't take the whole list down with it, the season game included.
+      if (kindOf(row) === 'hearts') throw err;
+      console.error(`Failed to list game ${row.id}`, err);
+      return listItem({ ...row, kind: '', play: null }, userId);
+    }
   });
+}
+
+function listItem(row: GameRow, userId: number): GameListItem {
+  const game = toRecord(row);
+  const players = getPlayers(game.id);
+  const scores = totalsOf(game) ?? [];
+  // Only the people the table is really waiting on: not seats the server is about to play.
+  const plays = serverPlays(game, players);
+  const toAct = game.status === 'active' ? onTurn(game).filter((s) => !players[s]?.isBot && !plays(s)) : [];
+  const mySeat = players.find((p) => p.userId === userId)?.seat;
+  const teams = teamsOf(game, players);
+  return {
+    id: game.id,
+    name: game.name,
+    status: game.status,
+    mode: game.mode,
+    ...(game.kind !== 'hearts' && { kind: game.kind }),
+    ...(teams && { teams }),
+    isOwner: game.ownerId === userId,
+    joinCode: game.joinCode,
+    handsPlayed: savedGame(game)?.handsPlayed ?? 0,
+    players: players.map((p) => ({
+      name: p.displayName,
+      isBot: p.isBot,
+      score: scores[p.seat] ?? 0,
+      isMe: p.userId === userId,
+      avatar: playerAvatar(p),
+    })),
+    yourTurn: mySeat !== undefined && toAct.includes(mySeat),
+    waitingOn: toAct.map((s) => players[s]?.displayName).filter(Boolean),
+    updatedAt: game.updatedAt,
+  };
 }
 
 export function getHandRecords(gameId: string): HandRecord[] {
@@ -1415,6 +1634,19 @@ export function getHandRecord(gameId: string, number: number): HandRecord | null
   return row ? (JSON.parse(row.record) as HandRecord) : null;
 }
 
+/** The same for any other game's hand. */
+export function getRoundRecord(gameId: string, number: number): RoundRecord | null {
+  const row = sql('SELECT record FROM rounds WHERE game_id = ? AND number = ?').get(gameId, number) as { record: string } | undefined;
+  return row ? (JSON.parse(row.record) as RoundRecord) : null;
+}
+
+/** Every finished hand of a game that isn't Hearts, oldest first. */
+export function getRoundRecords(gameId: string): RoundRecord[] {
+  return (sql('SELECT record FROM rounds WHERE game_id = ? ORDER BY number').all(gameId) as { record: string }[]).map(
+    (r) => JSON.parse(r.record) as RoundRecord,
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Computer players
 
@@ -1427,12 +1659,16 @@ function clearBotTimer(gameId: string) {
   botTimers.delete(gameId);
 }
 
-/** Pause before a bot moves: [normal move, right after a trick closes]. */
-const BOT_DELAYS: Record<DevSettings['speed'], [number, number]> = {
-  fast: [120, 450],
-  normal: [900, 1700],
-  slow: [2000, 3000],
+/**
+ * Pause before a bot moves: [normal move, right after a trick closes, right after another game's new deal].
+ * The last is for reading the hand just finished: those games have no passing to wait for.
+ */
+const BOT_DELAYS: Record<DevSettings['speed'], [number, number, number]> = {
+  fast: [120, 450, 1500],
+  normal: [900, 1700, 6500],
+  slow: [2000, 3000, 9000],
 };
+const PACES = { move: 0, closed: 1, dealt: 2 } as const;
 
 /** Cancel any pending computer move or move-timer check, then plan the next one. */
 function rescheduleBots(gameId: string) {
@@ -1444,15 +1680,16 @@ export function scheduleBots(gameId: string, retryDelay?: number) {
   try {
     if (botTimers.has(gameId)) return;
     const game = loadGame(gameId);
-    if (!game || game.status !== 'active' || !game.state?.hand) return;
+    if (!game || game.status !== 'active' || !savedGame(game)?.hand) return;
     if (game.mode === 'playtest' && game.dev.botMode === 'manual') return;
     const players = getPlayers(gameId);
     let delay: number;
-    if (seatsToAct(game.state).some(serverPlays(game, players)) || onlyPlay(game, players)) {
+    if (onTurn(game).some(serverPlays(game, players)) || onlyPlay(game, players)) {
       // Linger a bit longer right after a trick closes so people can see it (the final trick waits the same).
-      const hand = game.state.hand;
-      const [moveDelay, trickDelay] = BOT_DELAYS[game.mode === 'playtest' ? game.dev.speed : 'normal'];
-      delay = retryDelay ?? (hand.phase === 'playing' && hand.current?.plays.length === 0 && hand.tricks.length > 0 ? trickDelay : moveDelay);
+      const hand = game.state?.hand;
+      const closed = hand?.phase === 'playing' && hand.current?.plays.length === 0 && hand.tricks.length > 0;
+      const pace = game.play ? engineFor(game.kind)!.pace(game.play) : closed ? 'closed' : 'move';
+      delay = retryDelay ?? BOT_DELAYS[game.mode === 'playtest' ? game.dev.speed : 'normal'][PACES[pace]];
     } else {
       // Waiting on people: wake up when the move timer runs out (if there is one).
       const deadline = moveDeadline(game, players);
@@ -1474,8 +1711,9 @@ export function scheduleBots(gameId: string, retryDelay?: number) {
 function runBots(gameId: string) {
   let changed: boolean;
   let events: TableEvent[];
+  let teams: number[][] | null;
   try {
-    ({ changed, events } = botTurn(gameId));
+    ({ changed, events, teams } = botTurn(gameId));
     botFailures.delete(gameId);
   } catch (err) {
     // Don't let one bad move stall the table forever: retry with backoff (up to 5 minutes).
@@ -1487,7 +1725,7 @@ function runBots(gameId: string) {
     return;
   }
   if (changed) publish(gameId);
-  catsReact(gameId, events);
+  catsReact(gameId, events, teams);
   scheduleBots(gameId);
 }
 
@@ -1497,15 +1735,15 @@ function runBots(gameId: string) {
  * too, at the cats' pace, so the table can see who played what. Says whether anything changed,
  * and what the table watched happen.
  */
-function botTurn(gameId: string): { changed: boolean; events: TableEvent[] } {
+function botTurn(gameId: string): { changed: boolean; events: TableEvent[]; teams: number[][] | null } {
   return transaction(() => {
     const game = loadGame(gameId);
-    const none = { changed: false, events: [] };
-    if (!game || game.status !== 'active' || !game.state?.hand) return none;
+    const none = { changed: false, events: [], teams: null };
+    if (!game || game.status !== 'active' || !savedGame(game)?.hand) return none;
     if (game.mode === 'playtest' && game.dev.botMode === 'manual') return none;
     const players = getPlayers(gameId);
-    const state = game.state;
-    const mark = faceUpMark(state);
+    const mark = faceUpMark(game.state);
+    let events: TableEvent[] = [];
     let changed = false;
 
     // A forced lead, or a forced card left waiting by a restart or an undo.
@@ -1513,21 +1751,31 @@ function botTurn(gameId: string): { changed: boolean; events: TableEvent[] } {
     const deadline = moveDeadline(game, players);
     if (!forced && deadline !== null && now() >= deadline) {
       const timedOut = clocked(game, players);
-      for (const seat of seatsToAct(state)) if (timedOut(seat)) setAutopilot(game, seat, true);
+      for (const seat of onTurn(game)) if (timedOut(seat)) setAutopilot(game, seat, true);
       changed = true;
     }
 
     const before = snapshot(game, 'bot');
-    const result = aiStep(state, game.settings, forced ? undefined : serverPlays(game, players));
-    if (result) {
-      // Below any queued card that fires in applyResult, so undo takes that back first.
-      remember(gameId, before);
-      applyResult(game, result, players);
-      changed = true;
+    if (game.state) {
+      const result = aiStep(game.state, game.settings, forced ? undefined : serverPlays(game, players));
+      if (result) {
+        // Below any queued card that fires in applyResult, so undo takes that back first.
+        remember(gameId, before);
+        applyResult(game, result, players);
+        changed = true;
+      }
+    } else {
+      const result = otherStep(game, players, serverPlays(game, players));
+      if (result) {
+        remember(gameId, before);
+        events = result.events;
+        changed = true;
+      }
     }
     if (!changed) return none;
     saveGame(game);
-    return { changed: true, events: tableEvents(mark, game.state, game.settings) };
+    if (game.kind === 'hearts') events = tableEvents(mark, game.state, game.settings);
+    return { changed: true, events, teams: teamsOf(game, players) };
   });
 }
 
@@ -1541,11 +1789,11 @@ export function resumeBots() {
     try {
       transaction(() => {
         const game = loadGame(r.id);
-        if (!game?.settings.moveTimer || !game.state) return;
-        touchClock(game.state, true);
+        if (!game?.settings.moveTimer || !savedGame(game)) return;
+        touchClock(game, true);
         // Only the clock changes: leave updated_at alone so the games list doesn't show every
         // timed game as "just now" after a deploy.
-        sql('UPDATE games SET state = ?, version = version + 1 WHERE id = ?').run(JSON.stringify(game.state), game.id);
+        storeSaved(game);
       });
     } catch (err) {
       console.error(`Failed to restart the move timer for game ${r.id}`, err);

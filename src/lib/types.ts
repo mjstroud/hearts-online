@@ -1,7 +1,10 @@
 import type { Card } from './engine/cards';
+import type { DominoBoard, DominoRules, DominoSummary } from './engine/dominoes/types';
+import type { EuchreBoard, EuchreRules, EuchreSummary } from './engine/euchre/types';
 import type { PresetId } from './engine/presets';
 import type { GameSettings } from './engine/rules';
 import type { HandSummary, TableView } from './engine/view';
+import type { GameKind } from './kinds';
 
 export type GameStatus = 'lobby' | 'active' | 'finished';
 /** `playtest` tables are solo sandboxes: just the owner and computer players, with dev tools. */
@@ -41,6 +44,12 @@ export interface DevView extends DevSettings {
   passOptions: { offset: number; label: string }[];
 }
 
+/** The playtest owner's tools at any game but Hearts: everyone's hand, as that game writes its cards or tiles. */
+export interface ToolsView extends DevSettings {
+  hands: string[][];
+  canUndo: boolean;
+}
+
 /** Everything one user's browser knows about a game. */
 export interface GameView {
   id: string;
@@ -72,6 +81,18 @@ export interface GameView {
   yourTurn: boolean;
   /** Your queued card for the trick in progress. Only ever in your own view. */
   premove: Card | null;
+  // The rest is for every game but Hearts, which leaves them all out (and those games leave `table`,
+  // `lastHand` and `dev` null).
+  /** Which game this is. null: one this version of the site can't play. */
+  kind?: GameKind | null;
+  rules?: DominoRules | EuchreRules;
+  /** Seats that share a score, or null when it's everyone for themselves. */
+  teams?: number[][] | null;
+  /** What your seat may see of the hand in progress. */
+  board?: DominoBoard | EuchreBoard | null;
+  /** The last finished hand. `names` is by seat, only when somebody who played it has since been removed. */
+  round?: ((DominoSummary | EuchreSummary) & { names?: string[] }) | null;
+  tools?: ToolsView | null;
 }
 
 export type DevMove = { type: 'pass'; cards: Card[] } | { type: 'play'; card: Card };
@@ -79,11 +100,15 @@ export type DevMove = { type: 'pass'; cards: Card[] } | { type: 'play'; card: Ca
 export type GameAction =
   | { type: 'pass'; cards: Card[] }
   | { type: 'play'; card: Card }
+  /** Your move at any game but Hearts (DominoMove or EuchreMove). Its own rules check it. */
+  | { type: 'move'; move: unknown }
   | { type: 'start' }
   | { type: 'addBot' }
   | { type: 'removePlayer'; userId: number }
   | { type: 'leave' }
   | { type: 'shuffleSeats' }
+  /** Host, in the waiting room of a game played in pairs: the next of the three ways to pair four people. */
+  | { type: 'nextPartners' }
   /** Host only: hand the game to another person seated at it. Answers with the view, where you're no longer the host. */
   | { type: 'makeHost'; userId: number }
   /** Take your seat back from the computer player sitting in for you. */
@@ -100,9 +125,13 @@ export type GameAction =
    * `hand` (the hand number) and `trick` (1-based) are required: the trick your screen showed.
    */
   | { type: 'premove'; card: Card | null; hand?: number; trick?: number }
-  /** Host only: change the game's settings, like the settings page form. Answers with the view. */
-  | { type: 'settings'; settings: Partial<Record<keyof GameSettings, unknown>>; name?: string }
+  /**
+   * Host only: change the game's settings, like the settings page form. Answers with the view. `rules` are the
+   * house rules of a game that isn't Hearts, and only count before the first deal.
+   */
+  | { type: 'settings'; settings: Partial<Record<keyof GameSettings, unknown>>; name?: string; rules?: unknown }
   // Playtest tools (owner of a playtest table only)
+  /** `move` is that game's own move at any game but Hearts. */
   | { type: 'dev:act'; seat: number; move: DevMove }
   | { type: 'dev:ai'; scope: 'move' | 'trick' | 'hand'; /** For a single move: which seat (default: bots first). */ seat?: number }
   | { type: 'dev:bots'; botMode?: BotMode; speed?: BotSpeed }
@@ -122,6 +151,10 @@ export interface GameListItem {
   name: string;
   status: GameStatus;
   mode: GameMode;
+  /** Left out for Hearts. null: a game this version of the site can't play. */
+  kind?: GameKind | null;
+  /** Seats that share a score, when it's played in pairs. */
+  teams?: number[][];
   isOwner: boolean;
   joinCode: string;
   handsPlayed: number;

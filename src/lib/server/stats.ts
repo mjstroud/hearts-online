@@ -288,7 +288,7 @@ export function userOverview(userId: number, displayName: string): UserOverview 
        g.updated_at, rp.through_hand, rp.removed_at FROM games g
      LEFT JOIN removed_players rp ON rp.game_id = g.id AND rp.user_id = ?
      WHERE g.id IN (SELECT game_id FROM game_players WHERE user_id = ? UNION SELECT game_id FROM removed_players WHERE user_id = ?)
-       AND g.status != 'lobby' AND g.mode = 'normal'
+       AND g.status != 'lobby' AND g.mode = 'normal' AND g.kind = 'hearts'
      ORDER BY COALESCE(rp.removed_at, g.updated_at) DESC`,
   ).all(userId, userId, userId) as {
     id: string;
