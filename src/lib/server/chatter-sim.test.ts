@@ -107,6 +107,7 @@ describe('the cats over many hands, before cooldowns', () => {
       expect(crowded.table).toBeLessThan(5);
       // The mild and the timid say less than the aggressive one.
       for (const username of ['bot-2', 'bot-5']) expect(perHand(mixed.tally.get(username)!)).toBeLessThan(perHand(mixed.tally.get('bot-3')!));
-    });
+      // Under a second by itself, but the suite plays thousands of games at once.
+    }, 20_000);
   }
 });
