@@ -86,6 +86,10 @@ describe('the deal', () => {
 });
 
 describe('house rules', () => {
+  it('start as the family plays: the first double only, no drawing, and the pips left over count', () => {
+    expect(dominoes.normalizeRules(null)).toEqual({ scoring: 'both', spinner: 'first', draw: false, tiles: 'auto', leftovers: true, teams: false });
+  });
+
   it('keeps what makes sense and puts the default for the rest', () => {
     const all: DominoRules = { scoring: 'fives', spinner: 'every', draw: true, tiles: 6, leftovers: false, teams: true };
     expect(dominoes.normalizeRules(all)).toEqual(all);
