@@ -126,7 +126,7 @@ const fresh = codeFresh(session);
               <label class="field">
                 <span>Your password</span>
                 <input class="input" name="password" type="password" autocomplete="current-password" required />
-                <small class="hint">So nobody else can do this on your phone. Forgotten it? Ask whoever runs the site for a reset link.</small>
+                <small class="hint">So nobody else can do this on your phone. Forgotten it? {current ? 'Sign out and back in with a code, and you won’t need it for 10 minutes.' : 'Ask whoever runs the site for a reset link.'}</small>
               </label>
             )}
             <button class="btn btn-primary btn-lg btn-block" type="submit">

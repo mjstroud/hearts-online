@@ -514,7 +514,7 @@ async function proven(address: string) {
 }
 async function joined(address = `new${made + 1}@example.com`, name = 'Dave') {
   made++;
-  const { user } = ok(email.finishJoining(await proven(address), name, true, ip()));
+  const { user } = ok(await email.finishJoining(await proven(address), name, true, ip()));
   return { ...user, address, session: signedIn(user.id, { code: true }) };
 }
 const row = (id: number) => sql('SELECT * FROM users WHERE id = ?').get(id) as Record<string, unknown>;
@@ -530,7 +530,7 @@ describe('signing up with an email', () => {
     expect(sent.map((m) => m.to)).toEqual(['Dave@Example.com']);
     expect(email.joinStep(asked.token)).toEqual({ step: 'code', email: 'Dave@Example.com', tooSoon: true });
     const code = codeIn(sent[0]);
-    expect(email.finishJoining(asked.token, 'Dave', true, ip())).toHaveProperty('error');
+    expect(await email.finishJoining(asked.token, 'Dave', true, ip())).toHaveProperty('error');
     expect(email.checkJoinCode(asked.token, wrong(code), ip())).toMatchObject({ over: false });
     const now = Date.now();
     const next = ok(email.checkJoinCode(asked.token, code, ip()));
@@ -538,17 +538,17 @@ describe('signing up with an email', () => {
     expect(next.token).toBe(asked.token);
     expect(Math.round((next.expires.getTime() - now) / MINUTE)).toBe(30);
     expect(email.joinStep(next.token)).toEqual({ step: 'name', email: 'Dave@Example.com' });
-    expect(email.finishJoining(next.token, '  ', true, ip())).toHaveProperty('error');
-    expect(email.finishJoining(next.token, 'Dave', false, ip())).toEqual({ error: auth.TERMS_REQUIRED });
+    expect(await email.finishJoining(next.token, '  ', true, ip())).toHaveProperty('error');
+    expect(await email.finishJoining(next.token, 'Dave', false, ip())).toEqual({ error: auth.TERMS_REQUIRED });
     expect(people()).toBe(before);
 
-    const { user } = ok(email.finishJoining(next.token, ' Dave ', true, ip()));
+    const { user } = ok(await email.finishJoining(next.token, ' Dave ', true, ip()));
     expect(people()).toBe(before + 1);
     expect(user).toMatchObject({ displayName: 'Dave', isAdmin: false });
     expect(row(user.id)).toMatchObject({ email: 'Dave@Example.com', email_key: 'dave@example.com', password_hash: null, is_admin: 0, is_bot: 0, terms_version: expect.any(Number) });
     expect(user.username).toMatch(/^new:[0-9a-f]{16}$/);
     // Once only.
-    expect(email.finishJoining(next.token, 'Dave', true, ip())).toHaveProperty('error');
+    expect(await email.finishJoining(next.token, 'Dave', true, ip())).toHaveProperty('error');
     expect(email.joinStep(next.token)).toBeNull();
     expect(codes()).toBe(0);
 
@@ -579,7 +579,7 @@ describe('signing up with an email', () => {
     expect(email.joinStep(tokens[0])).toEqual({ step: 'account', email: gran.address, name: 'Gran' });
     // Asked first, because it may be somebody she shares a mailbox with. Never a second account for the address.
     const before = people();
-    expect(email.finishJoining(tokens[0], 'Grandpa', true, ip())).toEqual({ error: 'That address has an account now.' });
+    expect(await email.finishJoining(tokens[0], 'Grandpa', true, ip())).toEqual({ error: 'That address has an account now.' });
     expect(people()).toBe(before);
     expect(email.joinAsHolder(tokens[0])).toMatchObject({ user: { id: gran.id } });
     expect(email.joinAsHolder(tokens[0])).toHaveProperty('error');
@@ -599,7 +599,7 @@ describe('signing up with an email', () => {
     expect(email.checkJoinCode(signin.token, codeIn(sent.at(-1)), ip())).toMatchObject({ over: true });
     for (const token of [signin.token, join.token, other.token, undefined, '']) {
       expect(email.joinAsHolder(token)).toHaveProperty('error');
-      expect(email.finishJoining(token, 'Sneaky', true, ip())).toHaveProperty('error');
+      expect(await email.finishJoining(token, 'Sneaky', true, ip())).toHaveProperty('error');
     }
     // Once the code's been right there's none left to try, not even an empty one.
     ok(email.checkJoinCode(join.token, joinCode, ip()));
@@ -615,23 +615,23 @@ describe('signing up with an email', () => {
     fakeDay();
     const [a, b] = [await proven('slow-a@example.com'), await proven('slow-b@example.com')];
     vi.setSystemTime(Date.now() + 30 * MINUTE - 1);
-    expect(email.finishJoining(a, 'Just', true, ip())).toHaveProperty('user');
+    expect(await email.finishJoining(a, 'Just', true, ip())).toHaveProperty('user');
     vi.setSystemTime(Date.now() + 1);
     expect(email.joinStep(b)).toBeNull();
-    expect(email.finishJoining(b, 'Late', true, ip())).toHaveProperty('error');
+    expect(await email.finishJoining(b, 'Late', true, ip())).toHaveProperty('error');
   });
 
   it('makes one account for an address, whoever gets there first', async () => {
     const [phone, laptop] = [await proven('twice@example.com'), await proven('twice@example.com')];
-    ok(email.finishJoining(phone, 'Dave', true, ip()));
+    ok(await email.finishJoining(phone, 'Dave', true, ip()));
     const before = people();
     // The other browser's proof went with it: it isn't a way in to the new account either.
-    expect(email.finishJoining(laptop, 'Dave', true, ip())).toHaveProperty('error');
+    expect(await email.finishJoining(laptop, 'Dave', true, ip())).toHaveProperty('error');
     expect(email.joinAsHolder(laptop)).toHaveProperty('error');
     // Somebody who already plays adds the address to their account while another browser is choosing a name.
     const waiting = await proven('meanwhile@example.com');
     const p = await withEmail('meanwhile@example.com');
-    expect(email.finishJoining(waiting, 'Dave', true, ip())).toHaveProperty('error');
+    expect(await email.finishJoining(waiting, 'Dave', true, ip())).toHaveProperty('error');
     expect(emailOf(p.id)).toBe('meanwhile@example.com');
     expect(people()).toBe(before + 1);
   });
@@ -649,14 +649,14 @@ describe('signing up with an email', () => {
       const paused = { error: auth.SIGNUPS_PAUSED };
       expect(await email.askToJoin('paused-c@example.com', '', ip())).toEqual(paused);
       expect(await email.joinAgain(waiting.token, ip())).toEqual(paused);
-      expect(email.finishJoining(atName, 'Dave', true, ip())).toEqual(paused);
+      expect(await email.finishJoining(atName, 'Dave', true, ip())).toEqual(paused);
       expect(sent).toEqual([]);
       expect(people()).toBe(before);
     } finally {
       admin.pauseSignups(a.session, false);
     }
     // They were only held up.
-    expect(email.finishJoining(atName, 'Dave', true, ip())).toHaveProperty('user');
+    expect(await email.finishJoining(atName, 'Dave', true, ip())).toHaveProperty('user');
   });
 
   it('counts new accounts in a day, and doesn’t send a code for one that couldn’t be made', async () => {
@@ -666,14 +666,15 @@ describe('signing up with an email', () => {
       sql('DELETE FROM email_log').run();
     }
     const house = ip();
-    expect(waiting.map((token) => 'user' in email.finishJoining(token, 'Dave', true, house)).filter(Boolean)).toHaveLength(10);
+    const all = await Promise.all(waiting.map((token) => email.finishJoining(token, 'Dave', true, house)));
+    expect(all.filter((r) => 'user' in r)).toHaveLength(10);
     sent = [];
     expect(await email.askToJoin('crowd-late@example.com', '', house)).toEqual({ error: auth.ACCOUNTS_FULL });
     expect(sent).toEqual([]);
     expect(await email.askToJoin('crowd-late@example.com', '', ip())).toHaveProperty('token');
     sql('UPDATE users SET created_at = ? WHERE is_bot = 0 AND id IN (SELECT id FROM users WHERE is_bot = 0 LIMIT 30)').run(Date.now());
     expect(await email.askToJoin('crowd-later@example.com', '', ip())).toEqual({ error: auth.ACCOUNTS_FULL });
-    expect(email.finishJoining(waiting.at(-1), 'Dave', true, ip())).toEqual({ error: auth.ACCOUNTS_FULL });
+    expect(await email.finishJoining(waiting.at(-1), 'Dave', true, ip())).toEqual({ error: auth.ACCOUNTS_FULL });
   });
 
   it('has its own share of the day’s email, and says when it’s gone or couldn’t be sent', async () => {
@@ -719,7 +720,7 @@ describe('signing up with an email', () => {
     for (const token of [ok(await email.askToJoin('left@example.com', '', ip())).token, await proven('left2@example.com')]) {
       email.dropJoin(token);
       expect(email.joinStep(token)).toBeNull();
-      expect(email.finishJoining(token, 'Somebody else', true, ip())).toHaveProperty('error');
+      expect(await email.finishJoining(token, 'Somebody else', true, ip())).toHaveProperty('error');
     }
     // Only that: a code for signing in isn't touched.
     const { address } = await withEmail();
@@ -767,6 +768,60 @@ describe('an account made with an email', () => {
     expect(await auth.redeemPasswordReset(link, PW)).toHaveProperty('id');
     const asked = ok(await askToAdd(lost, signedIn(lost.id), 'found@example.com', PW));
     expect(confirmAddress(lost, null, asked.token, codeIn(sent.at(-1)))).toEqual({ email: 'found@example.com' });
+  });
+
+  it('can start with a password, and is signed in to with that or a code', async () => {
+    const token = await proven('locked@example.com');
+    const before = people();
+    for (const [bad, error] of [['7-chars', /at least 8/], ['x'.repeat(201), /too long/]] as const) expect(await email.finishJoining(token, 'Dave', true, ip(), bad)).toEqual({ error: expect.stringMatching(error) });
+    expect(people()).toBe(before);
+    const { user } = ok(await email.finishJoining(token, 'Dave', true, ip(), PW));
+    expect(row(user.id).password_hash).toMatch(/^scrypt\$/);
+    expect(JSON.stringify(row(user.id))).not.toContain(PW);
+    expect(await signIn('Locked@Example.com', PW, ip())).toMatchObject({ user: { id: user.id } });
+    for (const [name, password] of [['locked@example.com', 'not-the-password'], ['locked@example.com', ''], [user.username, PW]]) expect(await signIn(name, password, ip())).toHaveProperty('error');
+    const back = ok(askToSignIn('locked@example.com', ip()));
+    await posted();
+    expect(signInWithCode(back.token, codeIn(sent.at(-1)), ip())).toMatchObject({ user: { id: user.id } });
+    // Like anybody's: the address isn't changed without it.
+    expect(await askToAdd(user, signedIn(user.id), 'thief@example.com', '')).toHaveProperty('error');
+  });
+
+  it('only gets a password from whoever’s code was right, and never changes anybody’s', async () => {
+    const gran = await withEmail('gran-locked@example.com', 'Gran');
+    const was = row(gran.id).password_hash;
+    const token = await proven(gran.address);
+    expect(await email.finishJoining(token, 'Thief', true, ip(), 'thief-password')).toEqual({ error: 'That address has an account now.' });
+    // Somebody's account appears while the password is being hashed: theirs stays as they made it.
+    const [mine, theirs] = [await proven('race@example.com'), await proven('race@example.com')];
+    const slow = email.finishJoining(mine, 'Slow', true, ip(), 'slow-password');
+    const { user } = ok(await email.finishJoining(theirs, 'Quick', true, ip()));
+    expect(await slow).toHaveProperty('error');
+    expect(row(user.id)).toMatchObject({ display_name: 'Quick', password_hash: null });
+    expect(row(gran.id).password_hash).toBe(was);
+    // Or they start again with another address in that moment.
+    const dropped = await proven('dropped@example.com');
+    const going = email.finishJoining(dropped, 'Gone', true, ip(), PW);
+    email.dropJoin(dropped);
+    expect(await going).toHaveProperty('error');
+    expect(sql("SELECT 1 FROM users WHERE email_key = 'dropped@example.com'").get()).toBeUndefined();
+    // The shortest there is, a space at the end included.
+    const eight = ok(await email.finishJoining(await proven('eight@example.com'), 'Eight', true, ip(), '7-chars '));
+    expect(await signIn('eight@example.com', '7-chars ', ip())).toMatchObject({ user: { id: eight.user.id } });
+    expect(await signIn('eight@example.com', '7-chars', ip())).toHaveProperty('error');
+    // Hashing is slow, so nobody gets any without the code, however often they ask, and only so much with it.
+    const [a, here] = [await boss(), ip()];
+    const waiting = ok(await email.askToJoin('no-code@example.com', '', ip()));
+    for (let i = 0; i < 25; i++) expect(await email.finishJoining([undefined, '', 'made-up', waiting.token][i % 4], 'Dave', true, here, PW)).toMatchObject({ error: expect.stringMatching(/too long/) });
+    const spare = await proven('spare@example.com');
+    admin.pauseSignups(a.session, true);
+    try {
+      const tries = [];
+      for (let i = 0; i < 22; i++) tries.push(await email.finishJoining(spare, 'Dave', true, here, PW));
+      expect(tries.map((r) => 'error' in r && r.error)).toEqual([...Array(20).fill(auth.SIGNUPS_PAUSED), auth.TOO_MANY_ATTEMPTS, auth.TOO_MANY_ATTEMPTS]);
+    } finally {
+      admin.pauseSignups(a.session, false);
+    }
   });
 
   it('can change its address but never lose it', async () => {

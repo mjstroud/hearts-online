@@ -1,7 +1,7 @@
 ---
 import AuthCard from '../components/AuthCard.astro';
 import Layout from '../layouts/Layout.astro';
-import { TERMS_REQUIRED, acceptTerms } from '../lib/server/auth';
+import { TERMS_REQUIRED, acceptTerms, hasPassword } from '../lib/server/auth';
 import { emailOf } from '../lib/server/email';
 import { readForm, safeNext } from '../lib/server/http';
 import { MIN_AGE, needsTerms } from '../lib/terms';
@@ -54,7 +54,7 @@ Astro.response.headers.set('Cache-Control', 'no-store');
     <details slot="below" class="leave">
       <summary>I don’t agree</summary>
       <form method="post" action="/logout">
-        <p>Then you’ll be signed out. Your account stays as it is, but you’ll need {hasUsername(user.username) ? `your username (@${user.username}) and password` : `a code sent to ${emailOf(user.id)}`} to come back.</p>
+        <p>Then you’ll be signed out. Your account stays as it is, but you’ll need {hasUsername(user.username) ? `your username (@${user.username}) and password` : `${hasPassword(user.id) ? 'your password, or ' : ''}a code sent to ${emailOf(user.id)},`} to come back.</p>
         <button class="btn btn-sm" type="submit">Sign out</button>
       </form>
     </details>
