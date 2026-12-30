@@ -19,7 +19,9 @@
   const n = $derived(view.players.length);
   const nameOf = (seat: number) => (seat === me ? 'You' : (view.players[seat]?.name ?? ''));
   const manual = $derived(view.tools?.botMode === 'manual');
-  const myTurn = $derived(!ui.ended && me !== null && b.turn === me && !view.players[me]?.autopilot);
+  // Once your tile has won the game nobody is on turn, though the server hasn’t said so yet.
+  const over = $derived(!view.toAct.length);
+  const myTurn = $derived(!ui.ended && !over && me !== null && b.turn === me && !view.players[me]?.autopilot);
   const moves = $derived(b.handNumber * 100 + b.line.length + (28 - b.boneyard) + (b.recent.at(-1)?.type === 'pass' ? 1 : 0));
 
   // ----- What just happened, said over the felt; and whether the newest tile slides in.
@@ -96,8 +98,8 @@
   const hint = $derived.by(() => {
     if (ui.ended) return 'That’s the hand.';
     if (me === null) return 'You are watching this game.';
+    if (over) return b.myHand.length ? 'That’s the game!' : 'You’re out!';
     if (myTurn) {
-      if (!b.myHand.length) return 'You’re out!';
       if (b.stuck) return b.stuck === 'draw' ? 'Nothing fits, so you draw…' : `Nothing fits${rules.draw ? ' and there’s nothing left to draw' : ''}, so you pass…`;
       if (picked && places.length > 1) return `Where does the ${tileName(picked)} go? Tap a spot on the table.`;
       if (picked) return `Tap the ${tileName(picked)} again to play it.`;

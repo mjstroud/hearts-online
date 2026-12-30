@@ -29,6 +29,8 @@ function seeded(seed: number): Rng {
 
 const R = DEFAULT_DOMINO_RULES;
 const rulesWith = (some: Partial<DominoRules>): DominoRules => ({ ...R, ...some });
+/** A table that draws, which the family's doesn't. */
+const DRAW = rulesWith({ draw: true });
 const ctx = (rules: DominoRules = R, scoreLimit: number | null = null, seed = 1): MoveContext<DominoRules> => ({
   rules,
   scoreLimit,
@@ -62,7 +64,7 @@ describe('the deal', () => {
   it('gives the tiles each table asks for, cut to what the set can deal', () => {
     const each = (rules: Partial<DominoRules>) => [2, 3, 4, 5].map((n) => tilesEach(rulesWith(rules), n));
     expect(each({})).toEqual([7, 5, 5, 5]);
-    expect(each({ draw: false })).toEqual([7, 5, 5, 5]);
+    expect(each({ draw: true })).toEqual([7, 5, 5, 5]);
     expect(each({ tiles: 5 })).toEqual([5, 5, 5, 5]);
     expect(each({ tiles: 6 })).toEqual([6, 6, 6, 5]);
     // Four players with 7 have the whole set out, so nobody can draw. The host asked for that.
@@ -84,8 +86,12 @@ describe('the deal', () => {
 });
 
 describe('house rules', () => {
+  it('start as the family plays: the first double only, no drawing, and the pips left over count', () => {
+    expect(dominoes.normalizeRules(null)).toEqual({ scoring: 'both', spinner: 'first', draw: false, tiles: 'auto', leftovers: true, teams: false });
+  });
+
   it('keeps what makes sense and puts the default for the rest', () => {
-    const all: DominoRules = { scoring: 'fives', spinner: 'every', draw: false, tiles: 6, leftovers: false, teams: true };
+    const all: DominoRules = { scoring: 'fives', spinner: 'every', draw: true, tiles: 6, leftovers: false, teams: true };
     expect(dominoes.normalizeRules(all)).toEqual(all);
     const half = { scoring: 'threes', draw: 'yes', tiles: 9, spinner: null, extra: 1 };
     expect(dominoes.normalizeRules(half)).toEqual(rulesWith({ scoring: 'threes' }));
@@ -130,7 +136,7 @@ describe('playing', () => {
   });
 
   it('pays 15 double, and says so', () => {
-    const state = table([['36', '01'], ['66', '02']], ['34']);
+    const state = table([['36', '13'], ['66', '02']], ['34']);
     dominoes.move(state, 0, play('36'), ctx());
     const { events } = dominoes.move(state, 1, against(state, '66', '36'), ctx());
     expect(state.hand!.points).toEqual([9, 30]);
@@ -139,53 +145,54 @@ describe('playing', () => {
       { kind: 'jack', seat: 1, handEnd: false },
     ]);
     const fives = rulesWith({ scoring: 'fives' });
-    const plain = table([['36', '01'], ['66', '02']], ['34'], fives);
+    const plain = table([['36', '13'], ['66', '02']], ['34'], fives);
     expect(dominoes.move(plain, 0, play('36'), ctx(fives)).events).toEqual([]);
     expect(dominoes.move(plain, 1, play('66', 0, 1), ctx(fives)).events).toEqual([{ kind: 'trick', seat: 1, handEnd: false }]);
     expect(plain.hand!.points).toEqual([0, 15]);
   });
 
   it('draws until something fits, and leaves the turn there', () => {
-    const state = table([['55', '01'], ['12', '02'], ['66', '03']], ['04', '35', '34', '33']);
-    dominoes.move(state, 0, play('55'), ctx());
-    expect(dominoes.forced(state, R)).toEqual({ type: 'draw' });
-    expect(dominoes.board(state, 1, R)).toMatchObject({ legal: [], stuck: 'draw', drew: [] });
-    expect(() => dominoes.move(state, 1, { type: 'pass' }, ctx())).toThrow('Draw before you pass.');
+    const state = table([['55', '01'], ['12', '02'], ['66', '03']], ['04', '35', '34', '33'], DRAW);
+    dominoes.move(state, 0, play('55'), ctx(DRAW));
+    expect(dominoes.forced(state, DRAW)).toEqual({ type: 'draw' });
+    expect(dominoes.board(state, 1, DRAW)).toMatchObject({ legal: [], stuck: 'draw', drew: [] });
+    expect(() => dominoes.move(state, 1, { type: 'pass' }, ctx(DRAW))).toThrow('Draw before you pass.');
     const key = dominoes.turnKey(state);
-    expect(dominoes.move(state, 1, { type: 'draw' }, ctx())).toEqual({ completed: null, gameOver: false, events: [] });
+    expect(dominoes.move(state, 1, { type: 'draw' }, ctx(DRAW))).toEqual({ completed: null, gameOver: false, events: [] });
     expect(state.hand).toMatchObject({ turn: 1, boneyard: ['04'], hands: [['01'], ['12', '02', '33', '34', '35'], ['66', '03']] });
     expect(state.hand!.acts.at(-1)).toEqual({ type: 'draw', seat: 1, count: 3 });
     expect(dominoes.turnKey(state)).not.toBe(key);
-    expect(dominoes.forced(state, R)).toBeNull();
+    expect(dominoes.forced(state, DRAW)).toBeNull();
 
     // Only the seat that drew learns which.
-    expect(dominoes.board(state, 1, R)).toMatchObject({ drew: ['33', '34', '35'], stuck: null, legal: [{ tile: '35' }] });
+    expect(dominoes.board(state, 1, DRAW)).toMatchObject({ drew: ['33', '34', '35'], stuck: null, legal: [{ tile: '35' }] });
     for (const seat of [0, 2, null]) {
-      expect(dominoes.board(state, seat, R)).toMatchObject({ drew: [], legal: [], stuck: null, counts: [1, 5, 2] });
+      expect(dominoes.board(state, seat, DRAW)).toMatchObject({ drew: [], legal: [], stuck: null, counts: [1, 5, 2] });
     }
-    dominoes.move(state, 1, against(state, '35', '55'), ctx());
-    expect(dominoes.board(state, 1, R)!.drew).toEqual([]);
+    dominoes.move(state, 1, against(state, '35', '55', DRAW), ctx(DRAW));
+    expect(dominoes.board(state, 1, DRAW)!.drew).toEqual([]);
   });
 
   it('passes when the boneyard runs out', () => {
-    const state = table([['55', '01'], ['12', '02'], ['56', '03']], ['33', '34']);
-    dominoes.move(state, 0, play('55'), ctx());
-    dominoes.move(state, 1, { type: 'draw' }, ctx());
+    const state = table([['55', '01'], ['12', '02'], ['56', '03']], ['33', '34'], DRAW);
+    dominoes.move(state, 0, play('55'), ctx(DRAW));
+    dominoes.move(state, 1, { type: 'draw' }, ctx(DRAW));
     expect(state.hand).toMatchObject({ turn: 1, boneyard: [] });
-    expect(dominoes.board(state, 1, R)).toMatchObject({ stuck: 'pass', drew: ['34', '33'] });
-    expect(dominoes.forced(state, R)).toEqual({ type: 'pass' });
-    expect(() => dominoes.move(state, 1, { type: 'draw' }, ctx())).toThrow(RuleError);
-    dominoes.move(state, 1, { type: 'pass' }, ctx());
+    expect(dominoes.board(state, 1, DRAW)).toMatchObject({ stuck: 'pass', drew: ['34', '33'] });
+    expect(dominoes.forced(state, DRAW)).toEqual({ type: 'pass' });
+    expect(() => dominoes.move(state, 1, { type: 'draw' }, ctx(DRAW))).toThrow(RuleError);
+    dominoes.move(state, 1, { type: 'pass' }, ctx(DRAW));
     expect(state.hand!.turn).toBe(2);
     expect(state.hand!.acts.at(-1)).toEqual({ type: 'pass', seat: 1 });
   });
 
-  it('never draws at a table that plays without', () => {
-    const pass = rulesWith({ draw: false });
-    const state = table([['55', '01'], ['12', '02'], ['56', '03']], ['35'], pass);
-    dominoes.move(state, 0, play('55'), ctx(pass));
-    expect(dominoes.forced(state, pass)).toEqual({ type: 'pass' });
-    expect(() => dominoes.move(state, 1, { type: 'draw' }, ctx(pass))).toThrow(RuleError);
+  it('just passes when the family plays, whatever nobody was dealt', () => {
+    const state = table([['55', '01'], ['12', '02'], ['56', '03']], ['35', '45']);
+    dominoes.move(state, 0, play('55'), ctx());
+    expect(dominoes.forced(state, R)).toEqual({ type: 'pass' });
+    expect(() => dominoes.move(state, 1, { type: 'draw' }, ctx())).toThrow(RuleError);
+    dominoes.move(state, 1, { type: 'pass' }, ctx());
+    expect(state.hand).toMatchObject({ turn: 2, boneyard: ['35', '45'], acts: [{ type: 'play' }, { type: 'pass', seat: 1 }] });
   });
 
   it('makes a seat that can play do it, but never plays its only tile for it', () => {
@@ -297,10 +304,10 @@ describe('the end of a hand', () => {
     expect(completed).toMatchObject({ winner: 0, bonus: 0, scores: [10, 0] });
   });
 
-  it('ends a blocked hand at once and pays the fewest pips', () => {
+  it('ends a blocked hand at once and pays the fewest pips everyone else’s, all of them', () => {
     const state = table([['55', '01'], ['12', '02'], ['66', '03']]);
     const { completed, events } = dominoes.move(state, 0, play('55'), ctx());
-    expect(completed).toMatchObject({ how: 'blocked', winner: 0, played: [10, 0, 0], bonus: 3 + 2 + 15 - 1, scores: [29, 0, 0] });
+    expect(completed).toMatchObject({ how: 'blocked', winner: 0, played: [10, 0, 0], bonus: 3 + 2 + 15, scores: [30, 0, 0] });
     expect(events).toEqual([
       { kind: 'trick', seat: 0, handEnd: true },
       { kind: 'bold', seat: 0, handEnd: true },
@@ -325,14 +332,14 @@ describe('the end of a hand', () => {
     expect(completed).toMatchObject({ winner: null, bonus: 0 });
     expect(events.map((e) => e.kind)).toEqual(['trick', 'bold']);
     const other = table([['55', '66'], ['12', '02'], ['01', '03']]);
-    expect(dominoes.move(other, 0, play('55'), ctx()).completed).toMatchObject({ winner: 2, bonus: 12 + 5 - 4, scores: [10, 0, 13] });
+    expect(dominoes.move(other, 0, play('55'), ctx()).completed).toMatchObject({ winner: 2, bonus: 12 + 5, scores: [10, 0, 17] });
     expect(other.hand!.leader).toBe(2);
   });
 
   it('is blocked when a draw empties the boneyard and nobody can go on', () => {
-    const state = table([['55', '01'], ['12', '02'], ['66', '03']], ['33', '34']);
-    dominoes.move(state, 0, play('55'), ctx());
-    const { completed, events } = dominoes.move(state, 1, { type: 'draw' }, ctx());
+    const state = table([['55', '01'], ['12', '02'], ['66', '03']], ['33', '34'], DRAW);
+    dominoes.move(state, 0, play('55'), ctx(DRAW));
+    const { completed, events } = dominoes.move(state, 1, { type: 'draw' }, ctx(DRAW));
     expect(completed).toMatchObject({ how: 'blocked', winner: 0, left: [['01'], ['12', '02', '34', '33'], ['66', '03']] });
     // Nobody's play did it, so nobody gets the credit.
     expect(events).toEqual([{ kind: 'queen', seat: 1, handEnd: true }]);
@@ -341,7 +348,7 @@ describe('the end of a hand', () => {
 
   it('is blocked when every open number has run out, even with tiles left to draw', () => {
     // Six sixes down with a six at both ends; the last one closes it.
-    const flat = rulesWith({ spinner: 'none' });
+    const flat = rulesWith({ spinner: 'none', draw: true });
     const state = table([['06', '01', '26', '56', '36', '46', '11'], ['00', '16', '25', '66', '34', '22']], ['33', '44'], flat);
     const steps: Tile[] = ['06', '00', '01', '16', '26', '25', '56', '66', '36', '34'];
     steps.forEach((tile, i) => {
@@ -349,7 +356,7 @@ describe('the end of a hand', () => {
       expect(dominoes.move(state, state.hand!.turn, move, ctx(flat)).completed).toBeNull();
     });
     const { completed, events } = dominoes.move(state, 0, against(state, '46', '34', flat), ctx(flat));
-    expect(completed).toMatchObject({ how: 'blocked', winner: 0, left: [['11'], ['22']], bonus: 2 });
+    expect(completed).toMatchObject({ how: 'blocked', winner: 0, left: [['11'], ['22']], bonus: 4 });
     expect(events.at(-1)).toEqual({ kind: 'bold', seat: 0, handEnd: true });
   });
 
@@ -377,21 +384,21 @@ describe('partners', () => {
     expect(dominoes.board(state, 0, pairs)!.points).toEqual([10, 0, 0, 0]);
   });
 
-  it('take the other pair’s pips less their own', () => {
+  it('take all the other pair’s pips, whatever a partner still holds', () => {
     const { completed } = dominoes.move(table([['55'], ['35', '02'], ['12', '01'], ['66', '06']], [], pairs), 0, play('55'), ctx(pairs));
-    expect(completed).toMatchObject({ how: 'out', winner: 0, played: [10, 0, 0, 0], bonus: 28 - 4, scores: [34, 0, 34, 0] });
+    expect(completed).toMatchObject({ how: 'out', winner: 0, played: [10, 0, 0, 0], bonus: 28, scores: [38, 0, 38, 0] });
   });
 
-  it('never lose points for going out beside a heavy hand', () => {
+  it('score for going out beside a heavy hand too', () => {
     const { completed } = dominoes.move(table([['55'], ['01'], ['66', '56'], ['02']], [], pairs), 0, play('55'), ctx(pairs));
-    expect(completed).toMatchObject({ winner: 0, bonus: 0, scores: [10, 0, 10, 0] });
+    expect(completed).toMatchObject({ winner: 0, bonus: 3, scores: [13, 0, 13, 0] });
   });
 
   it('win a blocked hand on the pair’s total, and the lighter of the two leads', () => {
     // 1 + 12 against 3 + 9: the odd seats win, though seat 0 holds least.
     const state = table([['55', '01'], ['12'], ['66'], ['36']], [], pairs);
     const { completed } = dominoes.move(state, 0, play('55'), ctx(pairs));
-    expect(completed).toMatchObject({ how: 'blocked', winner: 1, bonus: 1, scores: [10, 1, 10, 1] });
+    expect(completed).toMatchObject({ how: 'blocked', winner: 1, bonus: 13, scores: [10, 13, 10, 13] });
     expect(state.hand!.leader).toBe(1);
     const level = dominoes.move(table([['55', '01'], ['12'], ['66'], ['46']], [], pairs), 0, play('55'), ctx(pairs));
     expect(level.completed).toMatchObject({ winner: null, bonus: 0, scores: [10, 0, 10, 0] });
@@ -399,18 +406,71 @@ describe('partners', () => {
 
   it('level with each other after winning a blocked hand, let the one whose turn was next lead', () => {
     const state = table([['55', '12'], ['66'], ['03'], ['46']], [], pairs);
-    expect(dominoes.move(state, 0, play('55'), ctx(pairs)).completed).toMatchObject({ how: 'blocked', winner: 2, bonus: 22 - 6, scores: [26, 0, 26, 0] });
+    expect(dominoes.move(state, 0, play('55'), ctx(pairs)).completed).toMatchObject({ how: 'blocked', winner: 2, bonus: 22, scores: [32, 0, 32, 0] });
     expect(state.hand!.leader).toBe(2);
   });
 });
 
 describe('the game', () => {
-  it('finishes the hand, then ends at the limit or when the host asks', () => {
-    const state = table([['55', '01'], ['35', '02']], ['04']);
-    // Past the limit already, but the hand goes on.
-    expect(dominoes.move(state, 0, play('55'), ctx(R, 5))).toMatchObject({ completed: null, gameOver: false });
-    expect(state.over).toBe(false);
+  it('is over the moment somebody reaches the limit, in the middle of a hand', () => {
+    const state = table([['36', '01', '02'], ['66', '05', '04'], ['11', '12']], ['33']);
+    state.scores = [120, 115, 139];
+    expect(dominoes.move(state, 0, play('36'), ctx(R, 145))).toMatchObject({ completed: null, gameOver: false });
+    const { completed, gameOver, events } = dominoes.move(state, 1, against(state, '66', '36'), ctx(R, 145));
+    // 115 and the 30 that 15 pays, exactly the limit. Nobody scores for the tiles still held.
+    expect(completed).toMatchObject({ how: 'limit', winner: 1, played: [9, 30, 0], bonus: 0, scores: [9, 30, 0], left: [['01', '02'], ['05', '04'], ['11', '12']] });
+    expect(gameOver).toBe(true);
+    expect(state).toMatchObject({ over: true, hand: null, scores: [129, 145, 139], handsPlayed: 1 });
+    expect(events).toEqual([
+      { kind: 'trick', seat: 1, handEnd: true },
+      { kind: 'jack', seat: 1, handEnd: true },
+      { kind: 'sun', seat: 1, handEnd: true },
+    ]);
+    expect(dominoes.summary(completed!)).toMatchObject({ how: 'limit', winner: 1, last: { seat: 1, tile: '66', points: 30 } });
+    // Kept going, a new hand is dealt and whoever got there leads it.
+    dominoes.dealOn(state, R, seeded(4));
+    expect(state).toMatchObject({ over: false, scores: [129, 145, 139], hand: { number: 2, leader: 1, acts: [] } });
+  });
 
+  it('a hand that ends as it does still pays for the tiles left, but only to whoever got there', () => {
+    // Going out takes the pips too.
+    const out = table([['55'], ['35', '02']]);
+    expect(dominoes.move(out, 0, play('55'), ctx(R, 10))).toMatchObject({ gameOver: true, completed: { how: 'out', winner: 0, bonus: 10, scores: [20, 0] } });
+    // Nobody can go on either, and the lighter hand would have overtaken: too late.
+    const blocked = table([['55', '66'], ['01', '02']]);
+    blocked.scores = [0, 5];
+    expect(dominoes.move(blocked, 0, play('55'), ctx(R, 10))).toMatchObject({ gameOver: true, completed: { how: 'limit', winner: 0, scores: [10, 0] } });
+    // Not at the limit yet: the blocked hand's pips take somebody there.
+    const late = table([['55', '66'], ['01', '02']]);
+    expect(dominoes.move(late, 0, play('55'), ctx(R, 12))).toMatchObject({ gameOver: true, completed: { how: 'blocked', winner: 1, bonus: 12, scores: [10, 12] } });
+  });
+
+  it('reaches it as a pair, on what both have made', () => {
+    const pairs = rulesWith({ teams: true });
+    const state = table([['55', '01'], ['45', '02'], ['04', '03'], ['11', '66']], [], pairs);
+    dominoes.move(state, 0, play('55'), ctx(pairs, 20));
+    dominoes.move(state, 1, against(state, '45', '55', pairs), ctx(pairs, 20));
+    // 10 from the double five, and the 04 leaves 10 again: 20 for the pair.
+    expect(dominoes.move(state, 2, against(state, '04', '45', pairs), ctx(pairs, 20))).toMatchObject({
+      gameOver: true,
+      completed: { how: 'limit', winner: 2, played: [10, 0, 10, 0], scores: [20, 0, 20, 0] },
+    });
+  });
+
+  it('ends at the next move if the host brings the limit below a total', () => {
+    const state = table([['55', '01'], ['12', '02'], ['56', '03']]);
+    state.scores = [0, 30, 0];
+    dominoes.move(state, 0, play('55'), ctx(R, 100));
+    // Not a tile scoring, just a pass, and the one who's past it isn't the one who made it.
+    state.scores = [40, 0, 0];
+    expect(dominoes.move(state, 1, { type: 'pass' }, ctx(R, 50))).toMatchObject({
+      gameOver: true,
+      completed: { how: 'limit', winner: 0, bonus: 0, scores: [10, 0, 0] },
+      events: [{ kind: 'sun', seat: 0, handEnd: true }],
+    });
+  });
+
+  it('ends after the hand when the host asks', () => {
     const last = table([['55'], ['35', '02']]);
     last.endAfterHand = true;
     expect(dominoes.move(last, 0, play('55'), ctx())).toMatchObject({ gameOver: true, completed: { winner: 0 } });
@@ -527,10 +587,10 @@ describe('the bot', () => {
   });
 
   it('says what it must when stuck, and won’t play out of turn', () => {
-    const state = table([['55', '01'], ['12', '02']], ['33', '35']);
-    dominoes.move(state, 0, play('55'), ctx());
-    expect(dominoes.botMove(dominoes.board(state, 1, R)!, R, seeded(1))).toEqual({ type: 'draw' });
-    expect(() => dominoes.botMove(dominoes.board(state, 0, R)!, R, seeded(1))).toThrow();
+    const state = table([['55', '01'], ['12', '02']], ['33', '35'], DRAW);
+    dominoes.move(state, 0, play('55'), ctx(DRAW));
+    expect(dominoes.botMove(dominoes.board(state, 1, DRAW)!, DRAW, seeded(1))).toEqual({ type: 'draw' });
+    expect(() => dominoes.botMove(dominoes.board(state, 0, DRAW)!, DRAW, seeded(1))).toThrow();
   });
 
   it('makes the same move for the same board and dice, always a legal one that scores most', () => {
@@ -659,17 +719,18 @@ function checkRecord(record: DominoRecord, rules: DominoRules) {
   must(end.type === 'play' ? last?.tile === end.tile && last.on === end.on && last.exit === end.exit : !last, 'the wrong last tile, or place');
   must(played.every((p, s) => p === acts.reduce((sum, a) => sum + (a.seat === s ? a.points : 0), 0)), 'points don’t add up');
   must((how === 'out') === pips.some((_, s) => !left[s].length), 'how it ended is wrong');
+  if (how === 'limit') must(end.type === 'play' && winner === end.seat && end.points > 0, 'whoever reached the limit didn’t');
   const mates = (s: number) => (rules.teams ? [s % 2, (s % 2) + 2] : [s]);
   const held = pips.map((_, s) => mates(s).reduce((sum, m) => sum + pips[m], 0));
   if (how === 'out') must(winner !== null && !left[winner].length, 'the wrong winner');
-  else {
+  else if (how === 'blocked') {
     const fewest = held.flatMap((h, s) => (h === Math.min(...held) ? [s] : []));
     const alone = fewest.every((s) => mates(fewest[0]).includes(s));
     if (!alone) must(winner === null, 'a tie has no winner');
     else must(winner !== null && fewest.includes(winner) && fewest.every((s) => pips[s] >= pips[winner]), 'the wrong winner');
   }
   const all = pips.reduce((a, b) => a + b, 0);
-  must(bonus === (winner === null ? 0 : Math.max(0, all - 2 * held[winner])), 'the wrong bonus');
+  must(bonus === (winner === null || how === 'limit' ? 0 : all - held[winner]), 'the wrong bonus');
   must(scores.every((score, s) => score === mates(s).reduce((sum, m) => sum + played[m] + (m === winner ? bonus : 0), 0)), 'the wrong scores');
 }
 
@@ -684,6 +745,7 @@ describe.each(SPINNERS)('whole games, spinner: %s', (spinner) => {
       const most = { first: 36, every: 168, none: 22 }[spinner];
       let hands = 0;
       let blocked = 0;
+      let short = 0;
       for (let game = 0; game < GAMES; game++) {
         const rng = seeded(game * 7919 + n * 13 + 1);
         const context = { rules, scoreLimit: 100, rng };
@@ -719,13 +781,18 @@ describe.each(SPINNERS)('whole games, spinner: %s', (spinner) => {
             must(ends.total <= most, 'the ends can’t add up to that much');
           }
           must(events.every((e) => e.handEnd === !!completed), 'events are for the wrong moment');
-          const done = hand.hands[seat].length === 0 || !canGoOn(hand, rules);
+          const totals = dominoes.totals(state);
+          const won = Math.max(...totals) >= 100;
+          const done = won || hand.hands[seat].length === 0 || !canGoOn(hand, rules);
           must(done === !!completed, done ? 'the hand should have ended' : 'the hand ended too soon');
           if (!completed) continue;
 
           checkRecord(completed, rules);
           hands += 1;
           if (completed.how === 'blocked') blocked += 1;
+          if (completed.how === 'limit') short += 1;
+          // One tile, or one hand's leftovers, can only take one side past it.
+          if (gameOver) must(totals.filter((t) => t >= 100).length === (teams ? 2 : 1), 'two winners');
           must(gameOver === state.over && gameOver === Math.max(...state.scores) >= 100, 'the game ended at the wrong time');
           if (!state.hand) continue;
           must(completed.winner === null || state.hand.leader === completed.winner, 'the wrong seat leads');
@@ -734,9 +801,10 @@ describe.each(SPINNERS)('whole games, spinner: %s', (spinner) => {
           moves = 0;
         }
       }
-      // Neither ending is so rare that the checks above never ran.
-      expect(blocked).toBeGreaterThan(10);
-      expect(hands - blocked).toBeGreaterThan(10);
+      // No ending is so rare that the checks above never ran.
+      expect(blocked).toBeGreaterThan(3);
+      expect(short).toBeGreaterThan(10);
+      expect(hands - blocked - short).toBeGreaterThan(10);
     },
   );
 });

@@ -40,7 +40,7 @@ if (Astro.request.method === 'POST') {
 ---
 
 <Layout title="Sign in">
-  <AuthCard title={invited ? 'You’re invited' : 'Welcome back'} subtitle={invited ? 'Somebody’s saving you a seat at a Hearts table.' : 'Your seat is right where you left it.'}>
+  <AuthCard title={invited ? 'You’re invited' : 'Welcome back'} subtitle={invited ? 'Somebody’s saving you a seat at the table.' : 'Your seat is right where you left it.'}>
     {
       invited && (
         <div class="stack new" style="--gap: 10px">

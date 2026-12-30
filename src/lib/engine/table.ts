@@ -41,7 +41,7 @@ export interface TableState<H extends { number: number } = { number: number }, R
 
 export interface MoveContext<Rules> {
   rules: Rules;
-  /** The game ends after a hand in which somebody reaches this. null is no limit. */
+  /** The score that wins. Euchre is over after a hand in which somebody reaches it, Dominoes on the spot. null is no limit. */
   scoreLimit: number | null;
   rng: Rng;
 }
@@ -122,8 +122,8 @@ export function emptyTable(numPlayers: number) {
 
 /**
  * Score a finished hand and say whether that ends the game: somebody reached the limit, or the host asked
- * for this hand to be the last. The hand is always finished first, so several can be past the limit; the
- * best total wins. When the game goes on, the caller deals the next hand.
+ * for this hand to be the last. A game that can be won in the middle of a hand (Dominoes) cuts the hand short
+ * there and scores what there was. When the game goes on, the caller deals the next hand.
  */
 export function scoreRound<R extends RoundRecord>(state: TableState<any, R>, record: R, scoreLimit: number | null): boolean {
   state.scores = state.scores.map((total, seat) => total + record.scores[seat]);

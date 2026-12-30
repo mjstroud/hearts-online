@@ -1,6 +1,6 @@
 # Roadmap
 
-Updated 2026-12-30: [Phase 8](#phase-8-more-games) has started, and Dominoes and Euchre can be played on the dev site. The accounts half of [Phase 6](#phase-6-accounts-and-open-tables) is live, from the safety net (`release-2026-12-28.1`) to open sign-up by email with an optional password (`release-2026-12-30.1`). Public tables are still to come. Before that, updated 2026-12-01: [art prep and fixes](#art-prep-and-fixes-2026-12-01) are live as `release-2026-12-01.1`, and [ART.md](ART.md) lists the drawings for the art pass. Before that, updated 2026-11-28, checked against the code and the git history. Phases 1 to 3 are live, and so is the [phone pass](#phone-pass-before-phase-4) (`release-2026-11-27.1`, polished in `.2`). Phase 4 was planned on 2026-11-26 after a read of the code it touches, and its [code pointers](#phase-4-code-pointers) cover the sideways layout. Every open question is answered (see [Decisions](#decisions)). Phase 4 is live: 4a (taunts) as `release-2026-11-27.4` and 4b (chat, migration v9) as `release-2026-11-28.1`, with back closing the chat added in `.2` (see [Phase 4](#phase-4-talk-and-tease)). Neither needed a budget rise. Phase 5 (personality) started on 2026-11-28 without new graphics: 5a and 5b are live as `release-2026-11-28.4`, and 5c (your colours, migration v10) as `release-2026-11-28.5`. The graphics moved to an [art pass](#art-pass-when-the-owners-designs-are-ready) once the owner has designed them.
+Updated 2026-12-30: [Phase 8](#phase-8-more-games) has started, and Dominoes and Euchre are open to play. The accounts half of [Phase 6](#phase-6-accounts-and-open-tables) is live, from the safety net (`release-2026-12-28.1`) to open sign-up by email with an optional password (`release-2026-12-30.1`). Public tables are still to come. Before that, updated 2026-12-01: [art prep and fixes](#art-prep-and-fixes-2026-12-01) are live as `release-2026-12-01.1`, and [ART.md](ART.md) lists the drawings for the art pass. Before that, updated 2026-11-28, checked against the code and the git history. Phases 1 to 3 are live, and so is the [phone pass](#phone-pass-before-phase-4) (`release-2026-11-27.1`, polished in `.2`). Phase 4 was planned on 2026-11-26 after a read of the code it touches, and its [code pointers](#phase-4-code-pointers) cover the sideways layout. Every open question is answered (see [Decisions](#decisions)). Phase 4 is live: 4a (taunts) as `release-2026-11-27.4` and 4b (chat, migration v9) as `release-2026-11-28.1`, with back closing the chat added in `.2` (see [Phase 4](#phase-4-talk-and-tease)). Neither needed a budget rise. Phase 5 (personality) started on 2026-11-28 without new graphics: 5a and 5b are live as `release-2026-11-28.4`, and 5c (your colours, migration v10) as `release-2026-11-28.5`. The graphics moved to an [art pass](#art-pass-when-the-owners-designs-are-ready) once the owner has designed them.
 
 Sizes are in Claude Code working sessions:
 
@@ -477,18 +477,17 @@ This is everything a stranger needs before they can sit down.
 
 ### Phase 8: More games
 
-Started 2026-12-30, ahead of Phase 7, when the owner asked for Dominoes and Euchre. Both can be played on the dev site. The real site shows them on the More games tab as under construction, with their rules pages.
+Started 2026-12-30, ahead of Phase 7, when the owner asked for Dominoes and Euchre. Both are on the More games tab, open to everyone. The owner settled the house rules the same day (below).
 
 **How it's built.** Hearts keeps its own engine, table and storage, untouched. Every other game is an `Engine` (`src/lib/engine/table.ts`): deal, check and apply a move, what one seat may see, what the cats would do, and a summary of each finished hand. `games.ts` handles seats, turns, timers, cats, undo, rematches and live updates the same way for all of them. In the browser, `src/components/more/` holds one shared table (the felt, seats, chat, taunts, the clock, the end of a hand) and each game fills in the middle. Migration v13 added `games.kind`, `rules` and `play`, and the `rounds` table for finished hands. Old rows are Hearts by default.
 
-**Before they open on the real site:**
+**Another game later** starts with `open: 'dev'` in `src/lib/kinds.ts`, so the family can try it on the dev site first. `'live'` opens it on the real one. Going back to `'dev'` stops new games there, while the ones already started carry on.
 
-- The owner's answers on house rules (below).
-- A try on real phones, and in Safari and Firefox.
-- A release with a migration (v13): download a backup from `/admin` first, and pick a quiet time.
-- `open: 'live'` for the game in `src/lib/kinds.ts`, and the words on the More games page.
+**House rules, from the owner.** Dominoes: only the first double can be played on from all four sides. Points are counted pip for pip, and a multiple of 15 pays double. There's no drawing: if nothing fits, you pass. Whoever goes out scores all the pips left in everyone else's hands, and if nobody can go, whoever has the fewest does. The game ends the moment somebody reaches the score it's played to, even in the middle of a hand. Euchre: if everyone passes twice, the dealer has to name trump.
 
-**Defaults that need a yes or no from the family.** Dominoes: whether only the first double or every double branches, points counted pip for pip with multiples of 15 doubled, drawing until you can go, 7 tiles each for two players and 5 for more, everyone for themselves at four, playing to 250 with the hand finished first. Euchre: the dealer has to name trump if everyone passes twice, playing to 10, no farmer's hand, no defending alone.
+**Defaults nobody has objected to,** so still easy to change: Dominoes with 7 tiles each for two players and 5 for more, everyone for themselves at four, a tie for the fewest pips scoring nothing, and playing to 250. Euchre to 10, with no farmer's hand and no defending alone.
+
+**Still to do:** a try on real phones, and in Safari and Firefox.
 
 **Later, not in this version:**
 
@@ -674,7 +673,8 @@ Made when starting Phase 8, 2026-12-30:
 
 33. **Dominoes and Euchre get their own More games tab,** marked under construction until they're ready, and keep the look and feel of the Hearts table.
 34. **Dominoes starts with the family's game:** the open ends score on multiples of three and five, and multiples of fifteen count double, with a double-six set. Other ways to play are host options.
-35. **Euchre is the standard game.**
+35. **Euchre is the standard game,** with the dealer stuck with naming trump.
+36. **Dominoes has no drawing, and ends the moment the score is reached.** The rest of the family's rules are in [Phase 8](#phase-8-more-games).
 
 ## Code pointers
 

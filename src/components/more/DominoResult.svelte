@@ -16,10 +16,9 @@
   const who = (seat: number) => (seat === me ? 'You' : names[seat]);
   const bonusLine = $derived.by(() => {
     const mine = s.winner === me;
-    if (view.teams) return `${mine ? 'Your' : `${names[s.winner!]}’s`} pair scores ${s.bonus} for the pips the other pair has left, less its own.`;
-    const less = s.how === 'out' ? '' : `, less ${mine ? 'your' : 'their'} own`;
+    if (view.teams) return `${mine ? 'Your' : `${names[s.winner!]}’s`} pair scores ${s.bonus} for the pips the other pair has left.`;
     const other = 1 - s.winner!;
-    const from = names.length > 2 ? `in everyone else’s hands${less}` : `in ${other === me ? 'your' : `${names[other]}’s`} hand${less}`;
+    const from = names.length > 2 ? 'in everyone else’s hands' : `in ${other === me ? 'your' : `${names[other]}’s`} hand`;
     return `${who(s.winner!)} ${mine ? 'score' : 'scores'} ${s.bonus} for the pips left ${from}.`;
   });
 </script>
@@ -28,10 +27,12 @@
   <span class="eyebrow">Hand {s.number}</span>
   <h2 class="display">
     {#if s.how === 'out' && s.winner !== null}{who(s.winner)} went out
+    {:else if s.how === 'limit' && s.winner !== null}{who(s.winner)} reached the score limit
     {:else if s.winner !== null}Nobody can go. {#if view.teams}{s.winner === me ? 'Your' : `${names[s.winner]}’s`} pair has{:else}{who(s.winner)} {s.winner === me ? 'have' : 'has'}{/if} the fewest pips
     {:else}Nobody can go, and it’s a tie{/if}
   </h2>
-  {#if s.bonus > 0 && s.winner !== null}<p class="muted">{bonusLine}</p>{/if}
+  {#if s.bonus > 0 && s.winner !== null}<p class="muted">{bonusLine}</p>
+  {:else if s.how === 'limit'}<p class="muted">That ends the game on the spot, so the tiles still in hand score nothing.</p>{/if}
 </div>
 
 <div class="table-wrap hand-table">

@@ -433,7 +433,7 @@ describe('POST /api/games', () => {
     const user = addUser();
     const made = await ask(user, { game: 'dominoes', name: 'By app', rules: { spinner: 'every' } });
     expect(made.status).toBe(201);
-    expect(loadGame(made.body.id)).toMatchObject({ kind: 'dominoes', status: 'lobby', joinCode: made.body.joinCode, settings: { scoreLimit: 250 }, rules: { spinner: 'every', draw: true } });
+    expect(loadGame(made.body.id)).toMatchObject({ kind: 'dominoes', status: 'lobby', joinCode: made.body.joinCode, settings: { scoreLimit: 250 }, rules: { spinner: 'every', draw: false } });
     const solo = await ask(user, { game: 'euchre', playtest: true, settings: { scoreLimit: 5 } });
     expect(loadGame(solo.body.id)).toMatchObject({ kind: 'euchre', mode: 'playtest', status: 'active', settings: { scoreLimit: 5 } });
     const hearts = await ask(user, { name: 'Plain' });

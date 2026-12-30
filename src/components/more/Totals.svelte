@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { DominoRules } from '../../lib/engine/dominoes/types';
   import { KINDS, placesOf } from '../../lib/kinds';
   import type { GameView } from '../../lib/types';
   import { signed } from '../../lib/ui';
@@ -9,6 +10,8 @@
 
   const wins = $derived(KINDS[view.kind ?? 'hearts'].wins);
   const limit = $derived(view.settings.scoreLimit);
+  // A tile can win a game of Dominoes in the middle of a hand.
+  const atOnce = $derived(view.kind === 'dominoes' && (view.rules as DominoRules).scoring !== 'none');
   const rows = $derived.by(() => {
     const places = placesOf(view.players.map((p) => p.score), wins, !!view.teams);
     const groups = view.teams ?? view.players.map((p) => [p.seat]);
@@ -41,7 +44,7 @@
     </li>
   {/each}
 </ol>
-{#if limit}<p class="limit faint">First to {limit} wins. The hand is always played out.</p>{/if}
+{#if limit}<p class="limit faint">First to {limit} wins{atOnce ? ', and the game ends right there' : ''}.</p>{/if}
 
 <style>
   .standings {
