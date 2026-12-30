@@ -311,7 +311,8 @@ describe('queued cards', () => {
     const host = listen(id, users[0]);
     const mine = listen(id, users[1]);
 
-    vi.advanceTimersByTime(1_000);
+    // Short of the pause after which the host's forced 2♣ leads itself.
+    vi.advanceTimersByTime(500);
     queue(id, users[1], '9C');
     expect(loadGame(id)).toMatchObject({ version: game.version, updatedAt: game.updatedAt });
     expect(state(id).turnSince).toBe(since);
@@ -699,5 +700,90 @@ describe('auto-finish', () => {
     for (const cards of TRICKS) cards.forEach((card, seat) => performAction(id, owner, { type: 'dev:act', seat, move: { type: 'play', card } }));
     expect(state(id).handsPlayed).toBe(0);
     expect(hand(id).tricks).toHaveLength(6);
+  });
+});
+
+describe('a card that is the only one you can play', () => {
+  /** DEAL, but seat 1 holds a single club. Seat 0's 2♣ lead is always forced. */
+  const SINGLE: Card[][] = [
+    ['2C', '3C', '4C', '5C', '6C', '7C', '9C', 'TC', '4D', '5D', '6D', '7D'],
+    ['8C', '2D', '3D', '8D', '9D', 'TD', '2S', '3S', '4S', '5S', '6S', '7S'],
+    DEAL[2],
+    DEAL[3],
+  ];
+  const single = (h: HandState) => void (h.hands = SINGLE.map((cards) => cards.slice()));
+  const people = ['person', 'person', 'person', 'person'] as const;
+
+  it('goes down for a follower in the same update as the card before it, like a queued one', () => {
+    const { id, users } = table([...people], { moveTimer: 30 });
+    deal(id, single);
+    const before = version(id);
+    play(id, users[0], '2C');
+    expect(hand(id).current!.plays.map((p) => p.card)).toEqual(['2C', '8C']);
+    expect(hand(id).turn).toBe(2);
+    expect(version(id)).toBe(before + 1);
+    // Seat 2 has a choice, so the table waits.
+    vi.advanceTimersByTime(20_000);
+    expect(hand(id).turn).toBe(2);
+  });
+
+  it('waits the cats’ pause for a lead, with the clock and the waiting list as for any other turn', () => {
+    const { id, users } = table([...people], { moveTimer: 30 });
+    deal(id);
+    expect(myView(id, users[0])).toMatchObject({ yourTurn: false, table: { legal: ['2C'] } });
+    // Nobody else can tell it's forced.
+    expect(myView(id, users[1]).moveClock).not.toBeNull();
+    expect(listGamesForUser(users[1]).find((g) => g.id === id)!.waitingOn).toHaveLength(1);
+    vi.advanceTimersByTime(899);
+    expect(hand(id).current!.plays).toHaveLength(0);
+    vi.advanceTimersByTime(1);
+    expect(hand(id).current!.plays).toEqual([{ seat: 0, card: '2C' }]);
+    expect(state(id).autopilot ?? []).not.toContain(true);
+  });
+
+  it('is never handed to a cat, even with the clock long run out', () => {
+    const { id } = table([...people], { moveTimer: 30 });
+    deal(id);
+    writeState(id, { ...state(id), turnSince: Date.now() - 60_000 });
+    vi.advanceTimersByTime(900);
+    expect(hand(id).current!.plays).toHaveLength(1);
+    expect(state(id).autopilot ?? []).not.toContain(true);
+  });
+
+  it('waits for its player with the option off, until the host switches it on', () => {
+    const { id, host, users } = table([...people], { autoPlayLast: false });
+    deal(id, single);
+    vi.advanceTimersByTime(60_000);
+    expect(myView(id, users[0]).yourTurn).toBe(true);
+    play(id, users[0], '2C');
+    vi.advanceTimersByTime(60_000);
+    expect(hand(id).turn).toBe(1);
+    performAction(id, host, { type: 'settings', settings: { autoPlayLast: true } });
+    vi.advanceTimersByTime(900);
+    expect(hand(id).turn).toBe(2);
+  });
+
+  it('stays put at a playtest table on manual', () => {
+    const owner = addUser();
+    const id = createPlaytest(owner, 'Forced', normalizeSettings({}), 4);
+    performAction(id, owner, { type: 'dev:bots', botMode: 'manual' });
+    deal(id, single);
+    vi.advanceTimersByTime(60_000);
+    expect(hand(id).current!.plays).toHaveLength(0);
+    performAction(id, owner, { type: 'dev:bots', botMode: 'auto' });
+    vi.advanceTimersByTime(900);
+    expect(hand(id).current!.plays).toHaveLength(1);
+  });
+
+  it('comes off the undo history along with the move that brought the turn round', () => {
+    const owner = addUser();
+    const id = createPlaytest(owner, 'Forced undo', normalizeSettings({}), 4);
+    // Moved round one seat: a cat in seat 3 leads the 2♣, and the owner's 8♣ is forced.
+    const custom = { hands: [0, 1, 2, 3].map((s) => SINGLE[(s + 1) % 4].join(' ')), crib: CRIB.join(' ') };
+    performAction(id, owner, { type: 'dev:deal', preset: 'custom', custom, passOffset: 0 });
+    performAction(id, owner, { type: 'dev:ai', scope: 'move' });
+    expect(hand(id).current!.plays.map((p) => p.card)).toEqual(['2C', '8C']);
+    performAction(id, owner, { type: 'dev:undo' });
+    expect(hand(id).current!.plays).toHaveLength(0);
   });
 });

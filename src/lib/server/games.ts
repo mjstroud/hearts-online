@@ -176,6 +176,22 @@ function serverPlays(game: GameRecord, players: SeatedPlayer[]): (seat: number) 
   return (seat) => !!players[seat]?.isBot || (!!autopilot[seat] && someoneHere) || lastTrick;
 }
 
+/**
+ * The one card a person on turn could play, when that's all they can do and autoPlayLast is on. A
+ * follower's goes down at once, like a queued card (playQueued); a lead waits the cats' pause, so the
+ * finished trick can be seen. Kept out of serverPlays on purpose: that would stop the move clock and
+ * drop them from "waiting on" for the whole table, which says their hand is down to one choice.
+ */
+function onlyPlay(game: GameRecord, players: SeatedPlayer[]): Card | null {
+  const hand = game.state?.hand;
+  if (!game.settings.autoPlayLast || game.status !== 'active' || !hand || hand.phase !== 'playing' || hand.turn === null) return null;
+  if (game.mode === 'playtest' && game.dev.botMode === 'manual') return null;
+  // The final trick, the cats and anyone a cat is sitting in for are serverPlays' business.
+  if (isFinalTrick(hand) || !players[hand.turn] || players[hand.turn].isBot || game.state?.autopilot?.[hand.turn]) return null;
+  const legal = legalPlays(hand, hand.turn, game.settings);
+  return legal.length === 1 ? legal[0] : null;
+}
+
 /** People the move timer runs for: at the table themselves, and not about to be played for. */
 function clocked(game: GameRecord, players: SeatedPlayer[]): (seat: number) => boolean {
   const plays = serverPlays(game, players);
@@ -480,7 +496,8 @@ export function buildView(
   const isOwner = game.ownerId === userId;
   const active = !!state && game.status === 'active';
   const deadline = active ? moveDeadline(game, players) : null;
-  const yourTurn = active && seat !== null && seatsToAct(state).includes(seat) && !serverPlays(game, players)(seat);
+  const yourTurn =
+    active && seat !== null && seatsToAct(state).includes(seat) && !serverPlays(game, players)(seat) && !onlyPlay(game, players);
   const lastHand = state?.lastHand ? summarizeHand(state.lastHand) : null;
   if (lastHand && lastNames) lastHand.names = lastNames;
   return {
@@ -756,7 +773,7 @@ function settle(game: GameRecord, result: ActionResult, players: SeatedPlayer[])
   }
 }
 
-/** Settle a move, then play any queued cards it brought round. Every way a card is played comes through here. */
+/** Settle a move, then play any queued or forced cards it brought round. Every way a card is played comes through here. */
 function applyResult(game: GameRecord, result: ActionResult | null, players: SeatedPlayer[]) {
   if (!result) return;
   settle(game, result, players);
@@ -765,31 +782,35 @@ function applyResult(game: GameRecord, result: ActionResult | null, players: Sea
 
 /**
  * The moment a seat's turn arrives, its queued card goes down, in the same update as the move
- * that brought the turn round (and the next seat's too, if that one is queued as well). Never
- * throws: the move that got here stands either way.
+ * that brought the turn round (and the next seat's too, if that one is queued as well). A follower
+ * with only one card to play counts as having queued it, so the table can't tell the two apart.
+ * Never throws: the move that got here stands either way.
  */
 function playQueued(game: GameRecord, players: SeatedPlayer[]) {
   const state = game.state;
   const hand = state?.hand;
   const queued = premoves.get(game.id);
-  if (!state || !hand || !queued) return;
+  if (!state || !hand) return;
   try {
     while (game.status === 'active' && state.hand === hand && hand.phase === 'playing' && hand.turn !== null) {
       const seat = hand.turn;
       const player = players[seat];
       if (!player || player.isBot) break;
-      const entry = queued.get(player.userId);
-      if (!entry) break;
-      queued.delete(player.userId);
-      if (entry.hand !== hand.number || entry.trick !== hand.tricks.length + 1 || state.autopilot?.[seat]) break;
-      if (!legalPlays(hand, seat, game.settings).includes(entry.card)) break;
-      remember(game.id, snapshot(game, 'you'));
-      settle(game, gamePlay(state, seat, entry.card, game.settings), players);
+      const forced = hand.current?.plays.length ? onlyPlay(game, players) : null;
+      const entry = queued?.get(player.userId);
+      queued?.delete(player.userId);
+      if (!forced) {
+        if (!entry || entry.hand !== hand.number || entry.trick !== hand.tricks.length + 1 || state.autopilot?.[seat]) break;
+        if (!legalPlays(hand, seat, game.settings).includes(entry.card)) break;
+      }
+      // A forced card was nobody's decision, so undo goes past it.
+      remember(game.id, snapshot(game, forced ? 'bot' : 'you'));
+      settle(game, gamePlay(state, seat, forced ?? entry!.card, game.settings), players);
     }
   } catch (err) {
     console.error(`Failed to play a queued card in game ${game.id}`, err);
   }
-  if (queued.size === 0 && premoves.get(game.id) === queued) premoves.delete(game.id);
+  if (queued?.size === 0 && premoves.get(game.id) === queued) premoves.delete(game.id);
 }
 
 /**
@@ -1425,7 +1446,7 @@ export function scheduleBots(gameId: string, retryDelay?: number) {
     if (game.mode === 'playtest' && game.dev.botMode === 'manual') return;
     const players = getPlayers(gameId);
     let delay: number;
-    if (seatsToAct(game.state).some(serverPlays(game, players))) {
+    if (seatsToAct(game.state).some(serverPlays(game, players)) || onlyPlay(game, players)) {
       // Linger a bit longer right after a trick closes so people can see it (the final trick waits the same).
       const hand = game.state.hand;
       const [moveDelay, trickDelay] = BOT_DELAYS[game.mode === 'playtest' ? game.dev.speed : 'normal'];
@@ -1485,15 +1506,17 @@ function botTurn(gameId: string): { changed: boolean; events: TableEvent[] } {
     const mark = faceUpMark(state);
     let changed = false;
 
+    // A forced lead, or a forced card left waiting by a restart, an undo or a settings change.
+    const forced = onlyPlay(game, players) !== null;
     const deadline = moveDeadline(game, players);
-    if (deadline !== null && now() >= deadline) {
+    if (!forced && deadline !== null && now() >= deadline) {
       const timedOut = clocked(game, players);
       for (const seat of seatsToAct(state)) if (timedOut(seat)) setAutopilot(game, seat, true);
       changed = true;
     }
 
     const before = snapshot(game, 'bot');
-    const result = aiStep(state, game.settings, serverPlays(game, players));
+    const result = aiStep(state, game.settings, forced ? undefined : serverPlays(game, players));
     if (result) {
       // Below any queued card that fires in applyResult, so undo takes that back first.
       remember(gameId, before);
