@@ -57,7 +57,7 @@
   // ----- The line. Where each tile goes comes from the room there is, so it's drawn once that's been measured.
   let width = $state(0);
   let height = $state(0);
-  const layout = $derived(width && height ? layoutLine(b.line, b.open, width, height, { maxUnit: width < 480 ? 30 : 36, margin: 4 }) : null);
+  const layout = $derived(width && height ? layoutLine(b.line, b.open, width, height, { maxUnit: width < 480 ? 30 : 36, margin: 4, spinner: rules.spinner }) : null);
   const at = (s: { x: number; y: number }, turn = 0) => `transform: translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, -50%) rotate(${turn}deg)`;
 
   // ----- Playing. A tile with one place to go is played like a card: straight away with a mouse, or a tap to pick it

@@ -9,7 +9,8 @@
  * Everything is worked out on a grid of half squares (a square is half a tile), with the drawn tile a touch
  * smaller than its squares, which makes the thin gap between neighbours.
  */
-import type { Place, Placed } from './engine/dominoes/types';
+import { isSpinner } from './engine/dominoes/line';
+import type { DominoRules, Place, Placed } from './engine/dominoes/types';
 
 /**
  * Centre and direction of a tile, in pixels inside the box. `turn` is which way its smaller half points: 0 up
@@ -84,6 +85,14 @@ const AREA = 155;
 /** How far ahead to look for room, in tiles, and how many places to try on the way. */
 const AHEAD = 5;
 const TRIES = 12;
+/**
+ * What it costs to leave the open end of a double without a straight, clear road out: for its first tile, then for
+ * one more after that. The first number is when another tile is in the way, the second when the board is too small,
+ * and the third when there's a tile within a square of the road, which makes the end look closed.
+ */
+const ROAD = [[200, 40, 15], [40, 4, 15]];
+/** How much of that counts at the end of an arm where the next double would open up. More makes every tile smaller for one that may never come. */
+const AWAITED = 0.1;
 
 /** What kind of play it is: an ordinary tile on another's end, a double, an ordinary tile on a double's side or its tip. */
 const END = 0;
@@ -97,7 +106,8 @@ const WAYS: Way[][][] = [
   [[2, 0, 0, 0], [2, 1, 0, 8.5], [1, 2, 1, 15], [2, 2, 0, 9], [0, 2, 1, 25], [3, 0, 0, 0], [2, 1, 1, 0], [0, 3, 1, 0]],
   // A corner on a double's side goes past the double's end, or the wrong half would lie against it too.
   [[3, 0, 0, 0], [2, 2, 1, 5], [3, 1, 0, 1], [2, 3, 1, 5], [2, 1, 1, 8]],
-  [[3, 0, 0, 0], [2, 1, 1, 3.5], [3, 1, 0, 1], [2, 2, 1, 4]],
+  // Straight out of a tip, even on a smaller board: a corner there looks as if the end were closed.
+  [[3, 0, 0, 0], [2, 1, 1, 200], [3, 1, 0, 1], [2, 2, 1, 200]],
 ].map((ways, kind) =>
   [0, 1, 2, 3].map((d) =>
     ways.flatMap(([ahead, aside, bend, cost], i) =>
@@ -126,14 +136,15 @@ const WAYS: Way[][][] = [
 /**
  * The whole line, with where a tile would go at each open place, scaled to fit the box. `maxUnit` is the most
  * a tile is ever scaled to. `minUnit` is the least it plans for: a line too long for that goes under it
- * rather than spill.
+ * rather than spill. `spinner` is the game's rule for which doubles can be played on from all four sides, so
+ * the ends of those are kept clear from the moment they're down.
  */
 export function layoutLine(
   line: readonly Placed[],
   open: readonly Place[],
   width: number,
   height: number,
-  { maxUnit = 34, minUnit = 11, margin = 4 }: { maxUnit?: number; minUnit?: number; margin?: number } = {},
+  { maxUnit = 34, minUnit = 11, margin = 4, spinner = 'first' }: { maxUnit?: number; minUnit?: number; margin?: number; spinner?: DominoRules['spinner'] } = {},
 ): Layout {
   const roomX = Math.max(1, width - 2 * margin);
   const roomY = Math.max(1, height - 2 * margin);
@@ -144,9 +155,8 @@ export function layoutLine(
   /** 0 free, 255 a tile, 254 beside two tiles, else one more than the only tile it's beside. */
   const grid = new Uint8Array(N * N);
   const tiles: Tile[] = [];
-  let spinner = -1;
-  /** Some other double has been built on at its tips, so they all can be. */
-  let every = false;
+  /** Whether each tile has tips that can be played on. */
+  const opens = line.map((p, i) => isSpinner(line, i, spinner));
   /** The edges of what's down so far, and the edges a tile may reach while a place is being judged. */
   let edge = [N, N, 0, 0];
   let limit = edge;
@@ -203,6 +213,8 @@ export function layoutLine(
 
   let tries = 0;
   const path: number[] = [];
+  /** Whether the next double down will be one that opens up. */
+  let awaited = false;
   /** How many more ordinary tiles could follow on from here, up to `most`. */
   function reach(from: number, dir: number, joins: number, kind: number, most: number, corner = from): number {
     let best = 0;
@@ -228,16 +240,12 @@ export function layoutLine(
   }
 
   /** Whether an ordinary tile could go here at all, even if only just. */
-  const possible = (from: number, dir: number, joins: number, kind: number, tight: boolean, corner = from) =>
-    WAYS[kind][dir].some((way) => (tight || !way.spare) && clear((way.bend ? corner : from) + way.to, way.w, way.h, joins, tight));
+  const possible = (from: number, dir: number, joins: number, kind: number, corner = from) =>
+    WAYS[kind][dir].some((way) => clear((way.bend ? corner : from) + way.to, way.w, way.h, joins, true));
 
   /** How badly off one way out is: 0 with plenty of room for whatever comes, 200 and more with none at all. */
   function cramped(i: number, exit: number): number {
     const [from, dir, kind, corner] = wayOut(i, exit);
-    if (exit > 1 && i !== spinner && !every) {
-      // Perhaps nobody may play here at all, so it's enough that a tile would fit.
-      return possible(from, dir, i + 1, kind, false, corner) ? 0 : possible(from, dir, i + 1, kind, true, corner) ? 1 : 16;
-    }
     const was = limit;
     let worst = Infinity;
     // As the board stands, then as it would be if it grew by a square each way.
@@ -259,13 +267,41 @@ export function layoutLine(
           return goes;
         });
         if (!fits) cost += 20;
+        // The next double here opens up, so it needs a road out of both its ends as well.
+        if (awaited) {
+          let least = 2 * ROAD[0][0];
+          for (const way of WAYS[DOUBLE][dir]) {
+            const at = from + way.to;
+            if (way.spare || way.bend || !clear(at, way.w, way.h, i + 1)) continue;
+            least = Math.min(least, road(at, (dir + 1) & 3, 0) + road(at, (dir + 3) & 3, 0));
+          }
+          cost += least * AWAITED;
+        }
       }
       worst = Math.min(worst, cost);
     }
     limit = was;
-    if (worst > 60 && !possible(from, dir, i + 1, kind, true, corner)) worst += 140;
-    // There may be no spinner in this game, so its tips matter less until they're played on.
-    return exit > 1 && i === spinner ? worst / 7 : worst;
+    if (worst > 60 && !possible(from, dir, i + 1, kind, corner)) worst += 140;
+    return exit > 1 ? worst + road(tiles[i].at, dir, i + 1) : worst;
+  }
+
+  /**
+   * What's in the way straight out of a double's tip, heading `dir` from its centre. `joins` is 0 for a double that
+   * isn't down yet: then only other tiles count, as the board can still grow.
+   */
+  function road(from: number, dir: number, joins: number): number {
+    const { w, h } = WAYS[TIP][dir][0];
+    let cost = 0;
+    ROAD.forEach(([blocked, outside, beside], n) => {
+      // Tiles in a row are four half squares apart.
+      const at = from + 4 * (n + 1) * STEP[dir];
+      if (!clear(at, w, h, n ? 0 : joins)) cost += blocked;
+      else {
+        if (joins && !inside(at, w, h)) cost += outside;
+        if (!clear(at, dir & 1 ? w + 2 : w, dir & 1 ? h : h + 2, n ? 0 : joins)) cost += beside;
+      }
+    });
+    return cost;
   }
 
   /** The best place for a tile played against `on`, going out of its `exit`. */
@@ -296,8 +332,9 @@ export function layoutLine(
         parent.used |= 1 << exit;
         t.used = 1;
         tiles.push(t);
+        awaited = spinner === 'every' || (spinner === 'first' && !tiles.some((d) => d.double));
         for (let i = tiles.length - 1; i >= 0 && cost < least; i--) {
-          for (let x = tiles[i].double ? 3 : 1; x >= 0; x--) if (!((tiles[i].used >> x) & 1)) cost += cramped(i, x);
+          for (let x = opens[i] ? 3 : 1; x >= 0; x--) if (!((tiles[i].used >> x) & 1)) cost += cramped(i, x);
         }
         tiles.pop();
         parent.used = used;
@@ -321,7 +358,7 @@ export function layoutLine(
           let cost = x * x + y * y + (turn ? 9 : 0);
           if (cost >= least || !clear(t.at, t.w, t.h, on + 1, true)) continue;
           if (!clear(t.at, t.w, t.h, on + 1)) cost += 40;
-          if (!possible(double ? t.at : t.at + STEP[t.dir], t.dir, 0, double ? SIDE : END, true)) cost += 200;
+          if (!possible(double ? t.at : t.at + STEP[t.dir], t.dir, 0, double ? SIDE : END)) cost += 200;
           if (cost < least) {
             least = cost;
             nearest = t;
@@ -332,28 +369,21 @@ export function layoutLine(
     return nearest;
   }
 
-  const branches = ({ on, exit }: { on: number; exit: number }) => exit > 1 && on !== spinner;
   // The first arm runs the long way of the box.
   const opening = (double: boolean) => tile(MIDDLE, roomX < roomY ? 1 : 0, double);
   line.forEach((p, i) => {
     const double = p.tile[0] === p.tile[1];
-    every ||= branches(p);
     const t = i ? choose(p.on, p.exit, double) : opening(double);
     if (i) {
       tiles[p.on].used |= 1 << p.exit;
       t.used = 1 << p.entry;
     }
-    if (double && spinner < 0) spinner = i;
     mark(t, i);
     tiles.push(t);
     edge = grown(edge, t);
   });
-  const known = every;
-  const spots = open.map((o) => {
-    // Judged just as the tile itself will be, so that's where it lands.
-    every = known || branches(o);
-    return tiles[o.on] ? choose(o.on, o.exit, false) : opening(false);
-  });
+  // Judged just as the tile itself will be, so that's where it lands.
+  const spots = open.map((o) => (tiles[o.on] ? choose(o.on, o.exit, false) : opening(false)));
 
   const [x0, y0, x1, y1] = [...spots, ...(line.length ? [] : [opening(false)])].reduce(grown, edge);
   const unit = Math.min(maxUnit, (2 * roomX) / PITCH / (x1 - x0), (2 * roomY) / PITCH / (y1 - y0));
