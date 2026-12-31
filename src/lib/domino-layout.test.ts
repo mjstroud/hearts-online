@@ -239,6 +239,18 @@ describe('a few tiles', () => {
     }
   });
 
+  it('keeps the first double’s long sides clear when an arm off its end comes first', () => {
+    // The second tile turns off the double's end, and used to have the whole table to run back past a side.
+    for (const line of [hand('66>-1.0 46>0.2 34>1.0'), hand('55>-1.0 45>0.2 24>1.0')]) {
+      for (const [width, height] of BOXES) {
+        const { tiles, open, unit } = layoutLine(line, openPlaces(line, 'first'), width, height);
+        const { x, y, turn } = tiles[0];
+        const sides = open.filter((o) => o.on === 0 && o.exit < 2).map((o) => (turn % 180 ? [o.x - x, o.y - y] : [o.y - y, o.x - x]).map((v) => Math.round((2 * Math.abs(v)) / unit / PITCH) / 2));
+        expect(sides).toEqual([[0, 1.5], [0, 1.5]]);
+      }
+    }
+  });
+
   it('turns a corner past the end of a double, so only the half that matches lies against it', () => {
     // With no spinner, the one game where an arm goes on across a double.
     let line = play([], '24', LEAD);
