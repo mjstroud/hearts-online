@@ -24,6 +24,12 @@ describe('house rules in words', () => {
     expect(houseRules('euchre', DEFAULT_EUCHRE_RULES, { scoreLimit: 10, moveTimer: null }, 4)).toContain('First pair to 10 wins.');
   });
 
+  it('says the first double’s ends count, where the ends score at all', () => {
+    expect(lines({}, 2)).toContain('all four sides. Its own two ends count until somebody plays on them.');
+    expect(lines({ spinner: 'none' }, 2)).not.toContain('own two ends');
+    expect(lines({ scoring: 'none' }, 2)).not.toContain('own two ends');
+  });
+
   it('mentions partners however many have sat down', () => {
     expect(lines({}, 4)).not.toMatch(/partner|pair/i);
     for (const seated of [1, 2, 3, 5]) {

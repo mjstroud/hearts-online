@@ -62,12 +62,19 @@ const { limit } = KINDS.dominoes;
     <h2>Doubles and the spinner</h2>
     <p>
       Doubles go across the line. The first one played is the <strong>spinner</strong>: once both its long sides are covered, you can
-      also play off its two ends, so the table can have three and then four open ends.
+      also play off its two ends, so the table then has four open ends. No double after it opens up like that.
     </p>
     <p>
-      A double counts both halves while it’s at the end of a line. Once both its sides are covered it counts nothing, and neither
-      do the spinner’s ends until somebody plays on them.
+      The spinner’s own two ends count until somebody plays on them. Any other double counts both halves while it’s at the end of a
+      line, and nothing once both its sides are covered.
     </p>
+    <div class="show">
+      <span class="line"><Domino a={6} b={5} /><Domino a={5} b={5} upright /><Domino a={5} b={4} /></span>
+      <p>
+        If the double five is the first double, its ends still count 5 each. With the 6 and the 4 that’s <strong>20</strong>. Play
+        the 5-3 on one end of the double and it’s 18: the 3 counts instead of that 5.
+      </p>
+    </div>
   </section>
 
   <section id="ending" class="panel panel-pad">

@@ -22,6 +22,13 @@ export const SPINNER_WORDS: Readonly<Record<DominoRules['spinner'], string>> = {
   none: 'No spinner. The line only ever has two ends.',
 };
 
+/** How a double's own two ends score, after the words above. */
+const TIPS_COUNT: Readonly<Record<DominoRules['spinner'], string>> = {
+  first: ' Its own two ends count until somebody plays on them.',
+  every: ' A double’s own two ends count until somebody plays on them.',
+  none: '',
+};
+
 const inPairs = (r: DominoRules, players: number): boolean => r.teams && players === 4;
 
 function dominoLines(r: DominoRules, players: number): string[] {
@@ -29,7 +36,8 @@ function dominoLines(r: DominoRules, players: number): string[] {
   const each = tilesEach(r, players);
   return [
     `${DOMINO_TYPES[r.scoring].name}. ${DOMINO_TYPES[r.scoring].pays}`,
-    SPINNER_WORDS[r.spinner],
+    // With nothing scored from the ends, or no ends to play on, there's nothing to count.
+    `${SPINNER_WORDS[r.spinner]}${r.scoring === 'none' ? '' : TIPS_COUNT[r.spinner]}`,
     `Double-six tiles, ${each} each with ${players} players.`,
     !r.draw
       ? `Can’t go? You pass.${each * players < 28 ? ' The tiles nobody was dealt stay face down.' : ''}`

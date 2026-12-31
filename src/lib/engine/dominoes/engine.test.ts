@@ -645,12 +645,15 @@ describe('saving', () => {
 
 /**
  * The open ends kept up to date play by play, with no look at the engine's own sums: what each open end is
- * worth, and how many long sides of each double are covered.
+ * worth, how many long sides of each double are covered, and whether it opened up after that.
  */
 class Ends {
   private worth = new Map<string, number>();
   private sides = new Map<number, number>();
+  private spinners = new Set<number>();
   total = 0;
+
+  constructor(private spinner: DominoRules['spinner']) {}
 
   private set(end: string, value: number) {
     this.total += value - (this.worth.get(end) ?? 0);
@@ -672,11 +675,17 @@ class Ends {
         const covered = this.sides.get(on)! + 1;
         if (covered > 2) throw new Error('played on a used side');
         this.sides.set(on, covered);
-        if (covered === 2) this.set(`${on}`, 0);
-      } else if (this.sides.get(on) !== 2) throw new Error('played on a tip too soon');
+        if (covered === 2 && !this.spinners.has(on)) this.set(`${on}`, 0);
+      } else {
+        if (this.sides.get(on) !== 2) throw new Error('played on a tip too soon');
+        if (!this.spinners.has(on)) throw new Error('played on the tip of a double that isn’t a spinner');
+        // One of its two halves is covered now.
+        this.set(`${on}`, this.worth.get(`${on}`)! - met);
+      }
       if (a !== met && b !== met) throw new Error('numbers don’t match');
     }
     if (a === b) {
+      if (this.spinner === 'every' || (this.spinner === 'first' && !this.sides.size)) this.spinners.add(at);
       this.sides.set(at, at ? 1 : 0);
       this.set(`${at}`, 2 * a);
     } else {
@@ -751,7 +760,7 @@ describe.each(SPINNERS)('whole games, spinner: %s', (spinner) => {
         const context = { rules, scoreLimit: 100, rng };
         const state = dominoes.newGame(n, rules, rng);
         let hand = state.hand!;
-        let ends = new Ends();
+        let ends = new Ends(spinner);
         let moves = 0;
         while (!state.over) {
           // 28 plays at most, and never a full round of passes between two of them.
@@ -797,7 +806,7 @@ describe.each(SPINNERS)('whole games, spinner: %s', (spinner) => {
           if (!state.hand) continue;
           must(completed.winner === null || state.hand.leader === completed.winner, 'the wrong seat leads');
           hand = state.hand;
-          ends = new Ends();
+          ends = new Ends(spinner);
           moves = 0;
         }
       }
