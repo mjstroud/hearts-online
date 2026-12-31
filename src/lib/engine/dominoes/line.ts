@@ -39,8 +39,8 @@ const TIPS: readonly number[] = [2, 3];
 const ALL_FOUR: readonly number[] = [0, 1, 2, 3];
 
 /**
- * The ways out of a tile that this game ever lets anybody play on. As the family plays, the first double has all
- * four, and any double after it goes down sideways and is played on only from its two tips, so the line splits there.
+ * The ways out of a tile that this game lets anybody play on. As the family plays, the first double has all four,
+ * in any order, and any double after it goes down sideways and is played on only from its two tips, so the line splits there.
  * The game first sent play on from the far side instead. In a hand begun back then, a double that went on that way is done.
  */
 export function waysOut(line: readonly Placed[], at: number, spinner: DominoRules['spinner']): readonly number[] {
@@ -64,13 +64,9 @@ export function openPlaces(line: readonly Placed[], spinner: DominoRules['spinne
   const open: Place[] = [];
   const used = usedExits(line);
   for (let on = 0; on < line.length; on++) {
-    const ways = waysOut(line, on, spinner);
-    const covered = (used[on] & SIDES) === SIDES;
-    for (const exit of ways) {
-      // A spinner's tips open only once both its long sides are covered.
-      if (used[on] & (1 << exit) || (ways === ALL_FOUR && exit > 1 && !covered)) continue;
+    for (const exit of waysOut(line, on, spinner)) {
       // A double's four ways out all show the same number.
-      open.push({ on, exit, pip: half(line[on].tile, exit & 1) });
+      if (!(used[on] & (1 << exit))) open.push({ on, exit, pip: half(line[on].tile, exit & 1) });
     }
   }
   return open;
