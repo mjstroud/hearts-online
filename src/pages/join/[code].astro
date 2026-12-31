@@ -3,7 +3,7 @@ import AuthCard from '../../components/AuthCard.astro';
 import Avatar from '../../components/Avatar.astro';
 import Layout from '../../layouts/Layout.astro';
 import { avatarSrc } from '../../lib/avatars';
-import { MAX_PLAYERS } from '../../lib/engine/rules';
+import { KINDS } from '../../lib/kinds';
 import { GameError, getPlayers, isMember, joinGame, loadGame } from '../../lib/server/games';
 import { lookUpCode } from '../../lib/server/joining';
 
@@ -24,14 +24,16 @@ if (Astro.request.method === 'POST') {
   }
 }
 const players = getPlayers(game.id);
-const open = game.status === 'lobby' && game.mode === 'normal' && players.length < MAX_PLAYERS;
+// null is a game this build of the site doesn't know, so nobody can sit down at it here.
+const info = game.kind ? KINDS[game.kind] : null;
+const open = game.status === 'lobby' && game.mode === 'normal' && !!info && players.length < info.max;
 ---
 
 {/* Nobody can sit down any more, so there's no need to say whose game it is or who's playing. */}
 <Layout title={open ? `Join ${game.name}` : 'Join a game'}>
   <AuthCard
     title={open ? game.name : 'No room at this table'}
-    subtitle={open ? 'You’ve been invited to a Hearts game.' : 'This game can’t take new players.'}
+    subtitle={open ? `You’ve been invited to a ${info?.name} game.` : 'This game can’t take new players.'}
   >
     {error && <p class="alert" role="alert">{error}</p>}
     {

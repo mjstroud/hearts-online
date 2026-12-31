@@ -1,14 +1,16 @@
 import type { APIRoute } from 'astro';
-import { DEFAULT_SETTINGS } from '../../lib/engine/rules';
+import { KINDS } from '../../lib/kinds';
 import { now, sql, transaction } from '../../lib/server/db';
 import { devToolsEnabled } from '../../lib/server/env';
 import { createPlaytest, publishPlayerChange } from '../../lib/server/games';
+import { askedKind, usualSettings } from '../../lib/server/new-game';
 
 /**
  * Dev only: a playtest table where every other seat has an old 32-character, one-word name, for
  * checking layouts on a phone. /dev/long-names seats five (?players=4 for four), and &me=long gives
- * your own local account a 32-character name too. &restaurant=1 turns restaurant mode on, and
- * &then=phones opens the table in /dev/phones. It also works on the dev site (SITE_ENV=dev); the real
+ * your own local account a 32-character name too. &game=dominoes or &game=euchre deals that instead (with as many
+ * players as it takes, 2 to 5 or 4). &restaurant=1 turns restaurant mode on, and &then=phones opens the table in
+ * /dev/phones. It also works on the dev site (SITE_ENV=dev); the real
  * site answers 404.
  */
 
@@ -48,11 +50,13 @@ export const GET: APIRoute = ({ locals, url, redirect }) => {
     publishPlayerChange(user.id);
   }
 
-  const players = url.searchParams.get('players') === '4' ? 4 : 5;
+  const kind = askedKind(url.searchParams.get('game'));
+  const { name: game, min, max } = KINDS[kind];
+  const players = Math.min(max, Math.max(min, Number(url.searchParams.get('players')) || max));
   // The diner's look, from the first view (a playtest table allows every setting).
   const restaurant = url.searchParams.get('restaurant') === '1';
-  const name = `Long names, ${players} players${restaurant ? ', diner' : ''}`;
-  const id = createPlaytest(user.id, name, { ...DEFAULT_SETTINGS, restaurant }, players);
+  const name = `Long names, ${kind === 'hearts' ? '' : `${game}, `}${players} players${restaurant ? ', diner' : ''}`;
+  const id = createPlaytest(user.id, name, { ...usualSettings(kind), restaurant }, players, kind);
   // The table was dealt with cats in seats 1 and up: swap in the long names. The deal doesn't know who sits where.
   transaction(() => {
     longNamedBots(players - 1).forEach((botId, i) =>

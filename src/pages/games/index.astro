@@ -3,6 +3,7 @@ import Layout from '../../layouts/Layout.astro';
 import { codeFresh, hasPassword } from '../../lib/server/auth';
 import { LATER_COOKIE, emailOf, ownHandle } from '../../lib/server/email';
 import { listGamesForUser } from '../../lib/server/games';
+import { KINDS, placesOf } from '../../lib/kinds';
 import { emailOn } from '../../lib/server/mail';
 import type { GameListItem } from '../../lib/types';
 import { SITE_NAME, timeAgo } from '../../lib/ui';
@@ -160,13 +161,16 @@ const groups: { title: string; items: GameListItem[] }[] = [
               <h2 class="eyebrow">{group.title}</h2>
               <div class="grid">
                 {group.items.map((g) => {
-                  const sorted = g.players.slice().sort((a, b) => a.score - b.score);
+                  const info = KINDS[g.kind ?? 'hearts'];
+                  // Partners share a place, so a pair stays together.
+                  const places = placesOf(g.players.map((p) => p.score), info.wins, !!g.teams);
+                  const sorted = g.players.map((p, i) => ({ ...p, place: places[i] })).sort((a, b) => a.place - b.place);
                   return (
                     <a class:list={['panel', 'game', { turn: g.yourTurn && g.status === 'active' && g.mode === 'normal' }]} href={`/games/${g.id}`}>
                       <div class="spread">
                         <h3>{g.name}</h3>
                         {g.mode === 'playtest' ? <span class="badge sky">Playtest</span> : g.status === 'active' && g.yourTurn && <span class="badge heart pulse">Your turn</span>}
-                        {g.status === 'lobby' && <span class="badge gold">{g.players.length}/5 seated</span>}
+                        {g.status === 'lobby' && <span class="badge gold">{g.players.length}/{info.max} seated</span>}
                         {g.status === 'finished' && <span class="badge">Final</span>}
                       </div>
                       {g.status === 'lobby' ? (
@@ -183,7 +187,7 @@ const groups: { title: string; items: GameListItem[] }[] = [
                         <ol class="mini-standings">
                           {sorted.map((p, i) => (
                             <li class:list={{ me: p.isMe }}>
-                              <span class="pos num">{i + 1}</span>
+                              <span class="pos num">{g.teams ? p.place : i + 1}</span>
                               <span class="pname" title={p.name}>{p.isMe ? 'You' : p.name}</span>
                               <span class="num">{p.score}</span>
                             </li>
@@ -191,6 +195,7 @@ const groups: { title: string; items: GameListItem[] }[] = [
                         </ol>
                       )}
                       <div class="meta faint">
+                        {g.kind && <span>{info.name}</span>}
                         {g.status !== 'lobby' && (
                           <span class="num">
                             {g.handsPlayed} hand{g.handsPlayed === 1 ? '' : 's'}

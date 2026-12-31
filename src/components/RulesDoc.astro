@@ -1,0 +1,133 @@
+---
+import Layout from '../layouts/Layout.astro';
+
+/** The page around one game's rules (every game but Hearts, whose page has pieces of its own). */
+interface Props {
+  title: string;
+  description: string;
+  heading: string;
+  lede: string;
+  sections: { id: string; title: string }[];
+}
+const { title, description, heading, lede, sections } = Astro.props;
+---
+
+<Layout title={title} description={description}>
+  <div class="container page">
+    <div class="page-head">
+      <div class="stack" style="--gap: 8px">
+        <span class="eyebrow">How to play</span>
+        <h1 class="display">{heading}</h1>
+        <p class="muted lede">{lede}</p>
+      </div>
+    </div>
+    <div class="layout">
+      <nav class="toc" aria-label="On this page">
+        {sections.map((s) => <a href={`#${s.id}`}>{s.title}</a>)}
+      </nav>
+      <article class="stack doc" style="--gap: 20px">
+        <slot />
+      </article>
+    </div>
+  </div>
+</Layout>
+
+<style>
+  .lede {
+    font-size: 17px;
+    max-width: 620px;
+  }
+
+  .layout {
+    display: grid;
+    grid-template-columns: 200px minmax(0, 1fr);
+    gap: 40px;
+    align-items: start;
+  }
+
+  .toc {
+    position: sticky;
+    top: calc(84px + env(safe-area-inset-top, 0px));
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    border-left: 1px solid var(--border);
+  }
+
+  .toc a {
+    padding: 6px 14px;
+    font-size: 14px;
+    color: var(--muted);
+    text-decoration: none;
+  }
+
+  .toc a:hover {
+    color: var(--text);
+  }
+
+  .doc :global(section) {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    scroll-margin-top: 80px;
+  }
+
+  .doc :global(h2) {
+    font-family: var(--font-display);
+    font-weight: 560;
+    font-size: 24px;
+  }
+
+  .doc :global(p),
+  .doc :global(li) {
+    font-size: 15.5px;
+    line-height: 1.65;
+  }
+
+  .doc :global(ul),
+  .doc :global(ol) {
+    margin: 0;
+    padding-left: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .doc :global(.show) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px 22px;
+    padding: 18px;
+    border-radius: 14px;
+    background: rgb(var(--lo) / 0.2);
+    border: 1px solid var(--border);
+  }
+
+  .doc :global(.show > p) {
+    flex: 1 1 220px;
+    margin: 0;
+  }
+
+  .doc :global(.line) {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .doc :global(.fan) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  @media (max-width: 860px) {
+    .layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .toc {
+      display: none;
+    }
+  }
+</style>

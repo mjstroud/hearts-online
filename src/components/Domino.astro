@@ -1,0 +1,55 @@
+---
+/** One domino, lying down (`a` on the left) or standing up (`a` on top). Its colours are the card stock's. */
+interface Props {
+  a: number;
+  b: number;
+  /** Doubles go across the line, so they stand up. */
+  upright?: boolean;
+  /** The length of one half, in px. */
+  half?: number;
+}
+const { a, b, upright = false, half = 44 } = Astro.props;
+
+// Where the pips go on a half, on a 3 by 3 grid numbered 0 to 8 from the top left.
+const PIPS = [[], [4], [0, 8], [0, 4, 8], [0, 2, 6, 8], [0, 2, 4, 6, 8], [0, 2, 3, 5, 6, 8]];
+// Drawn standing up. Lying down it's the same drawing on its side, so a six's rows turn with it.
+const dots = [a, b].flatMap((n, i) => PIPS[n].map((p) => ({ x: 26 + (p % 3) * 24, y: 26 + Math.floor(p / 3) * 24 + i * 100 })));
+---
+
+<svg
+  class="domino"
+  viewBox={upright ? '0 0 100 200' : '0 0 200 100'}
+  width={upright ? half : half * 2}
+  height={upright ? half * 2 : half}
+  role="img"
+  aria-label={`${a}-${b} domino`}
+>
+  <g transform={upright ? undefined : 'rotate(-90) translate(-100 0)'}>
+    <rect class="tile" x="1.5" y="1.5" width="97" height="197" rx="15"></rect>
+    <path class="line" d="M14 100H86"></path>
+    {dots.map((d) => <circle cx={d.x} cy={d.y} r="8.5" />)}
+  </g>
+</svg>
+
+<style>
+  .domino {
+    display: block;
+    flex: none;
+  }
+
+  .tile {
+    fill: var(--card-face);
+    stroke: rgb(0 0 0 / 0.25);
+    stroke-width: 3;
+  }
+
+  .line {
+    stroke: rgb(29 27 25 / 0.35);
+    stroke-width: 4;
+    stroke-linecap: round;
+  }
+
+  circle {
+    fill: #1d1b19;
+  }
+</style>

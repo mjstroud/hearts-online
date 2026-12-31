@@ -79,6 +79,9 @@ Built with [Astro](https://astro.build) (server-rendered), [Svelte](https://svel
   - fun superlatives
 - **Computer players.** The host can fill empty seats with simple bots.
 - **How to play** page covering the house rules.
+- **More games.** A More games tab has Dominoes and Euchre, each with its own rules page (`/rules/dominoes`, `/rules/euchre`). Both are played against each other or the cats, at the same kind of table as Hearts: chat, taunts, themes, the move timer, invite codes and the scoreboard all carry over. A game whose `open` in `src/lib/kinds.ts` says `'dev'` can be started only where the dev tools are on (the dev site and `npm run dev`), and the tab says it's under construction everywhere else.
+  - **Dominoes:** 2 to 5 players and a double-six set. The open ends score when they add up to a multiple of three or five, and a multiple of fifteen counts double. Nobody draws: if nothing fits, you pass. Whoever goes out scores the pips left in everyone else's hands (whoever has the fewest does, if nobody can go), and the game to 250 ends the moment somebody gets there. The host can choose All Fives, All Threes or no scoring until the hand ends, which doubles can be played on from all four sides, drawing instead of passing, how many tiles each, and pairs for four.
+  - **Euchre:** four players in two pairs and 24 cards, to 10, with going alone. The host can have the dealer stuck with naming trump or the hand thrown in.
 
 ## Running locally
 
@@ -292,8 +295,9 @@ Deploy from this repo with the Dockerfile. Attach a volume mounted at `/data` an
 ```text
 src/
   lib/engine/      Pure, tested rules engine: dealing, passing, legal plays, scoring, bots, per-player views
+  lib/engine/dominoes/, lib/engine/euchre/   The other games' rules, behind the Engine interface in lib/engine/table.ts
   lib/server/      SQLite storage, auth/sessions, game actions, live-update hub, stats
-  components/      PlayingCard, the live game table (Svelte), charts, shared Astro pieces
+  components/      PlayingCard, the live game table (Svelte, in game/; the other games' in more/), charts, shared Astro pieces
   pages/           Routes: landing, auth, games, scoreboard, stats, rules, JSON/SSE API
   middleware.ts    Sessions, route protection, same-origin checks, security headers
 ```

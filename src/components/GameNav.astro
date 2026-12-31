@@ -1,4 +1,5 @@
 ---
+import { KINDS } from '../lib/kinds';
 import type { GameRecord } from '../lib/server/games';
 
 interface Props {
@@ -10,7 +11,8 @@ const { game, current, isOwner } = Astro.props;
 const tabs = [
   { key: 'table', href: `/games/${game.id}`, label: game.status === 'finished' ? 'Results' : game.status === 'lobby' ? 'Waiting room' : 'Table' },
   { key: 'scoreboard', href: `/games/${game.id}/scoreboard`, label: 'Scoreboard' },
-  { key: 'stats', href: `/games/${game.id}/stats`, label: 'Stats' },
+  // The other games keep their few numbers on the scoreboard.
+  ...(game.kind === 'hearts' ? [{ key: 'stats', href: `/games/${game.id}/stats`, label: 'Stats' }] : []),
   ...(isOwner ? [{ key: 'settings', href: `/games/${game.id}/settings`, label: 'Settings' }] : []),
 ];
 const statusLabel = { lobby: 'Waiting room', active: 'In progress', finished: 'Finished' }[game.status];
@@ -18,7 +20,7 @@ const statusLabel = { lobby: 'Waiting room', active: 'In progress', finished: 'F
 
 <div class="game-head">
   <div class="stack" style="--gap: 6px">
-    <span class="eyebrow">{statusLabel}</span>
+    <span class="eyebrow">{game.kind && game.kind !== 'hearts' && `${KINDS[game.kind].name} · `}{statusLabel}</span>
     <h1 class="display">{game.name}</h1>
   </div>
   <nav class="tabs" aria-label="Game sections">

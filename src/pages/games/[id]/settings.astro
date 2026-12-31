@@ -1,12 +1,15 @@
 ---
 import Avatar from '../../../components/Avatar.astro';
 import GameNav from '../../../components/GameNav.astro';
+import KindSettings from '../../../components/KindSettings.astro';
 import MoveTimerField from '../../../components/MoveTimerField.astro';
 import RuleSettings from '../../../components/RuleSettings.astro';
+import ScoreLimitField from '../../../components/ScoreLimitField.astro';
 import Layout from '../../../layouts/Layout.astro';
 import { avatarSrc } from '../../../lib/avatars';
 import { finalHandWords } from '../../../lib/diner';
-import { settingsFromForm } from '../../../lib/server/forms';
+import { isOtherKind } from '../../../lib/kinds';
+import { rulesFromForm, settingsFromForm } from '../../../lib/server/forms';
 import {
   GameError,
   deleteGame,
@@ -16,6 +19,7 @@ import {
   makeHost,
   performAction,
   possibleHosts,
+  savedGame,
   toGameError,
   updateSettings,
 } from '../../../lib/server/games';
@@ -33,7 +37,7 @@ if (Astro.request.method === 'POST') {
   const form = await readForm(Astro.request);
   try {
     if (form.intent === 'save') {
-      updateSettings(game.id, user.id, form.name ?? '', settingsFromForm(form));
+      updateSettings(game.id, user.id, form.name ?? '', settingsFromForm(form), game.kind ? rulesFromForm(game.kind, form) : undefined);
       saved = 'Settings saved.';
     } else if (form.intent === 'end-after') {
       endGame(game.id, user.id, 'after-hand', Number(form.hand));
@@ -69,11 +73,14 @@ if (Astro.request.method === 'POST') {
   }
   game = loadGame(game.id)!;
 }
-const locked = game.status !== 'lobby' && game.mode !== 'playtest';
+/** Any game but Hearts, whose hand in progress was dealt for the rules it has, even at a playtest table. */
+const other = isOtherKind(game.kind) ? game.kind : null;
+const locked = game.status !== 'lobby' && (other !== null || game.mode !== 'playtest');
+const play = savedGame(game);
 const finished = game.status === 'finished';
-const maxScore = game.state ? Math.max(...game.state.scores) : 0;
-const ending = !!game.state?.endAfterHand;
-const handNumber = game.state?.hand?.number;
+const maxScore = play ? Math.max(...play.scores) : 0;
+const ending = !!play?.endAfterHand;
+const handNumber = play?.hand?.number;
 // At a restaurant table the host asks for the check instead. It's the same control.
 const finalHand = finalHandWords(game.settings.restaurant);
 // Anyone but the host can be taken out once the game is under way (in the waiting room it's done at the table).
@@ -103,25 +110,33 @@ const nextHosts = possibleHosts(game.id);
             <span>Game name</span>
             <input class="input" name="name" required maxlength="60" value={game.name} />
           </label>
-          <label class="field">
-            <span>Score limit</span>
-            <input
-              class="input"
-              name="scoreLimit"
-              type="number"
-              min="1"
-              inputmode="numeric"
-              placeholder="No limit"
-              value={game.settings.scoreLimit ?? ''}
-              style="max-width: 220px"
-            />
-            <small class="hint">
-              Blank means no limit. The game ends after any hand where someone reaches the limit.
-              {maxScore > 0 && ` The current high score is ${maxScore}.`}
-            </small>
-          </label>
-          <MoveTimerField value={game.settings.moveTimer} />
-          <RuleSettings settings={game.settings} locked={locked} />
+          {other ? (
+            <ScoreLimitField kind={other} value={game.settings.scoreLimit} />
+          ) : (
+            <label class="field">
+              <span>Score limit</span>
+              <input
+                class="input"
+                name="scoreLimit"
+                type="number"
+                min="1"
+                inputmode="numeric"
+                placeholder="No limit"
+                value={game.settings.scoreLimit ?? ''}
+                style="max-width: 220px"
+              />
+              <small class="hint">
+                Blank means no limit. The game ends after any hand where someone reaches the limit.
+                {maxScore > 0 && ` The current high score is ${maxScore}.`}
+              </small>
+            </label>
+          )}
+          <MoveTimerField value={game.settings.moveTimer} few={game.kind === 'dominoes' ? 'turns' : undefined} />
+          {other ? (
+            <KindSettings kind={other} rules={game.rules} settings={game.settings} locked={locked} />
+          ) : (
+            <RuleSettings settings={game.settings} locked={locked} />
+          )}
           <div class="row" style="justify-content: flex-end">
             <button class="btn btn-primary" type="submit">Save changes</button>
           </div>
@@ -156,8 +171,8 @@ const nextHosts = possibleHosts(game.id);
                 <div>
                   <strong>End after this hand</strong>
                   <p class="muted small">
-                    Hand {handNumber} is played to the end and scored, then the game is over and the lowest total wins. You can
-                    change your mind until the last card is played.
+                    Hand {handNumber} is played to the end and scored, then the game is over and the {other ? 'highest' : 'lowest'} total wins. You can
+                    change your mind until {other ? 'the hand ends' : 'the last card is played'}.
                   </p>
                 </div>
                 <div>

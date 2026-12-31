@@ -1,4 +1,5 @@
 import type { GameSettings } from '../engine/rules';
+import type { GameKind } from '../kinds';
 
 /** Turn a submitted RuleSettings form into raw settings input (checkboxes are absent when off). */
 export function settingsFromForm(form: Record<string, string>): Partial<Record<keyof GameSettings, unknown>> {
@@ -18,4 +19,21 @@ export function settingsFromForm(form: Record<string, string>): Partial<Record<k
   // And restaurant mode, the one switch that only changes how the table looks.
   if (form.lookForm) out.restaurant = form.restaurant === 'on';
   return out;
+}
+
+/** Another game's house rules from its KindSettings form, or undefined when it didn't send any (they're locked mid-game). */
+export function rulesFromForm(kind: GameKind, form: Record<string, string>): Record<string, unknown> | undefined {
+  // The marker says which game's rules these are, in case an old tab's form is for another.
+  if (form.kindRules !== kind) return undefined;
+  if (kind === 'dominoes') {
+    return {
+      scoring: form.scoring,
+      spinner: form.spinner,
+      draw: form.draw === 'on',
+      tiles: form.tiles === 'auto' ? 'auto' : Number(form.tiles),
+      leftovers: form.leftovers === 'on',
+      teams: form.teams === 'on',
+    };
+  }
+  return { stickDealer: form.stickDealer === 'on' };
 }

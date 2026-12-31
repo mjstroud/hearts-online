@@ -1,0 +1,111 @@
+---
+import PlayingCard from '../../components/PlayingCard.svelte';
+import RulesDoc from '../../components/RulesDoc.astro';
+import { KINDS } from '../../lib/kinds';
+
+const { limit } = KINDS.euchre;
+---
+
+<RulesDoc
+  title="How to play Euchre"
+  description="How to play Euchre with friends: two pairs, five cards each, the bowers, ordering up, going alone and getting euchred."
+  heading="Euchre"
+  lede="Four players, two pairs and a short deck. Name trump, then take most of the tricks with your partner."
+  sections={[
+    { id: 'goal', title: 'The goal' },
+    { id: 'cards', title: 'The cards' },
+    { id: 'trump', title: 'Naming trump' },
+    { id: 'alone', title: 'Going alone' },
+    { id: 'play', title: 'Playing the hand' },
+    { id: 'scoring', title: 'Scoring' },
+    { id: 'online', title: 'Playing online' },
+  ]}
+>
+  <section id="goal" class="panel panel-pad">
+    <h2>The goal</h2>
+    <p>
+      You and the partner sitting opposite share a score, and the first pair to {limit} wins. Each hand is five tricks. One side names the
+      trump suit, and then has to take at least three of them.
+    </p>
+  </section>
+
+  <section id="cards" class="panel panel-pad">
+    <h2>The cards</h2>
+    <p>
+      The deck is 24 cards, nine up to ace. Everyone gets five, one of the four left over is turned face up, and the rest stay face
+      down.
+    </p>
+    <p>
+      In trump, the <strong>jack is the highest card</strong> (the right bower), and the other jack of the same colour comes next (the
+      left bower). Then ace, king, queen, ten and nine. The left bower counts as a trump, not as the suit printed on it.
+    </p>
+    <div class="show">
+      <span class="fan">
+        <PlayingCard card="JH" width={48} showValue={false} />
+        <PlayingCard card="JD" width={48} showValue={false} />
+        <PlayingCard card="AH" width={48} showValue={false} />
+        <PlayingCard card="KH" width={48} showValue={false} />
+        <PlayingCard card="QH" width={48} showValue={false} />
+        <PlayingCard card="TH" width={48} showValue={false} />
+        <PlayingCard card="9H" width={48} showValue={false} />
+      </span>
+      <p>With hearts as trump, best to worst. The other suits run from ace down to nine.</p>
+    </div>
+  </section>
+
+  <section id="trump" class="panel panel-pad">
+    <h2>Naming trump</h2>
+    <ol>
+      <li>
+        Starting on the dealer’s left, each player passes or <strong>orders up</strong> the face-up card. That makes its suit trump, and the dealer takes
+        the card and puts another down.
+      </li>
+      <li>If all four pass, the card is turned down, and each player in turn may name any <strong>other</strong> suit, or pass.</li>
+      <li>
+        If everyone passes again, the dealer has to name one (<strong>stick the dealer</strong>). The host can switch that off, and then the hand is
+        thrown in and the next dealer deals.
+      </li>
+    </ol>
+  </section>
+
+  <section id="alone" class="panel panel-pad">
+    <h2>Going alone</h2>
+    <p>
+      Whoever names trump can go alone. Their partner puts their cards down and sits the hand out. Taking all five tricks that way
+      is worth four points instead of two.
+    </p>
+  </section>
+
+  <section id="play" class="panel panel-pad">
+    <h2>Playing the hand</h2>
+    <p>
+      The player on the dealer’s left leads. (If they’re sitting out, the next player does.) Follow the suit that was led if you can. If you can’t, play
+      anything. The highest trump takes the trick, or the highest card of the suit led if nobody played one, and the winner leads
+      the next.
+    </p>
+  </section>
+
+  <section id="scoring" class="panel panel-pad">
+    <h2>Scoring</h2>
+    <div class="table-wrap">
+      <table class="data">
+        <thead><tr><th>The side that named trump takes…</th><th>Points</th></tr></thead>
+        <tbody>
+          <tr><td>Three or four tricks</td><td>1 to them</td></tr>
+          <tr><td>All five</td><td>2 to them</td></tr>
+          <tr><td>All five, alone</td><td>4 to them</td></tr>
+          <tr><td>Two or fewer: <strong>euchred</strong></td><td>2 to the other side</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="online" class="panel panel-pad">
+    <h2>Playing online</h2>
+    <p>
+      Partners sit opposite each other. In the waiting room the host can swap partners round before the first deal. The corner of the
+      table shows trump and how many tricks each side has.
+    </p>
+    <p>When everyone’s down to one card, the last trick plays itself.</p>
+  </section>
+</RulesDoc>

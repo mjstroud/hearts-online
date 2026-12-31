@@ -13,6 +13,9 @@ if (!game || !isMember(game.id, user.id)) {
   return Astro.redirect(game && wasRemoved(game.id, user.id) ? '/games?notice=removed' : '/games?notice=missing');
 }
 
+// These are all about Hearts. The other games keep their few numbers on the scoreboard.
+if (game.kind !== 'hearts') return Astro.redirect(`/games/${game.id}/scoreboard`);
+
 const { players, hands } = gameStats(game.id);
 const handCount = hands.length;
 const moons = hands.filter((h) => h.moon !== null).length;

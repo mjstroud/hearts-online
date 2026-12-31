@@ -1,25 +1,37 @@
 ---
+import KindPicker from '../components/KindPicker.astro';
+import KindSettings from '../components/KindSettings.astro';
 import RuleSettings from '../components/RuleSettings.astro';
+import ScoreLimitField from '../components/ScoreLimitField.astro';
 import Layout from '../layouts/Layout.astro';
-import { DEFAULT_SETTINGS, normalizeSettings } from '../lib/engine/rules';
+import { normalizeSettings } from '../lib/engine/rules';
+import { KINDS } from '../lib/kinds';
 import { GAME_NAME_MAX, clipToLength } from '../lib/names';
-import { settingsFromForm } from '../lib/server/forms';
+import { engineFor } from '../lib/server/engines';
+import { rulesFromForm, settingsFromForm } from '../lib/server/forms';
 import { createPlaytest } from '../lib/server/games';
 import { readForm } from '../lib/server/http';
 import { newTableProblem } from '../lib/server/limits';
+import { askedKind, usualSettings } from '../lib/server/new-game';
 
 const user = Astro.locals.user!;
 let error = '';
-let settings = DEFAULT_SETTINGS;
+const kind = askedKind(Astro.url.searchParams.get('game'));
+const { min, max } = KINDS[kind];
+const counts = Array.from({ length: max - min + 1 }, (_, i) => min + i);
+const engine = engineFor(kind);
+let settings = usualSettings(kind);
+let rules = engine?.normalizeRules({});
 let players = 4;
 
 if (Astro.request.method === 'POST') {
   const form = await readForm(Astro.request);
   settings = normalizeSettings(settingsFromForm(form));
-  players = form.players === '5' ? 5 : 4;
+  rules = engine?.normalizeRules(rulesFromForm(kind, form) ?? {});
+  players = counts.find((n) => form.players === `${n}`) ?? 4;
   const name = clipToLength(form.name ?? '', GAME_NAME_MAX) || 'Playtest';
   error = newTableProblem(user, 'playtest') ?? '';
-  if (!error) return Astro.redirect(`/games/${createPlaytest(user.id, name, settings, players)}`, 303);
+  if (!error) return Astro.redirect(`/games/${createPlaytest(user.id, name, settings, players, kind, rules)}`, 303);
   Astro.response.status = 400;
 }
 ---
@@ -38,13 +50,16 @@ if (Astro.request.method === 'POST') {
       </div>
     </div>
 
+    <KindPicker kind={kind} path="/playtest" />
     <div class="panel panel-pad features">
-      <div><strong>See everything</strong><span class="muted">Every hand and the crib face up, each one switchable.</span></div>
-      <div><strong>Drive the bots</strong><span class="muted">Let them play on their own at any speed, or play their cards yourself.</span></div>
-      <div><strong>Step and undo</strong><span class="muted">AI one move, finish a trick or a whole hand, and take back mistakes.</span></div>
-      <div>
-        <strong>Stack the deck</strong><span class="muted">Moon and Sun setups, the Q♠, J♦ or lowest club in the crib, or deal your own cards.</span>
-      </div>
+      <div><strong>See everything</strong><span class="muted">{kind === 'hearts' ? 'Every hand and the crib face up, each one switchable.' : 'Every hand face up, below the table.'}</span></div>
+      <div><strong>Drive the bots</strong><span class="muted">Let them play on their own at any speed, or play their {kind === 'dominoes' ? 'tiles' : 'cards'} yourself.</span></div>
+      <div><strong>Step and undo</strong><span class="muted">AI one move, finish {kind === 'dominoes' ? '' : 'a trick or '}a whole hand, and take back mistakes.</span></div>
+      {kind === 'hearts' && (
+        <div>
+          <strong>Stack the deck</strong><span class="muted">Moon and Sun setups, the Q♠, J♦ or lowest club in the crib, or deal your own cards.</span>
+        </div>
+      )}
     </div>
 
     <form method="post" class="panel panel-pad stack" style="--gap: 22px; margin-top: 18px">
@@ -57,17 +72,29 @@ if (Astro.request.method === 'POST') {
         <div class="field">
           <span>Players</span>
           <span class="segmented" role="radiogroup" aria-label="Players">
-            <label><input type="radio" name="players" value="4" checked={players === 4} /><span>4 players</span></label>
-            <label><input type="radio" name="players" value="5" checked={players === 5} /><span>5 players</span></label>
+            {counts.map((n) => <label><input type="radio" name="players" value={n} checked={players === n} /><span>{counts.length > 2 ? n : `${n} players`}</span></label>)}
           </span>
         </div>
       </div>
-      <label class="field">
-        <span>Score limit <span class="faint">(optional)</span></span>
-        <input class="input" name="scoreLimit" type="number" min="1" inputmode="numeric" placeholder="No limit" style="max-width: 220px" />
-        <small class="hint">Set something low, like 30, to test how the game ends.</small>
-      </label>
-      <RuleSettings settings={settings} />
+      {
+        kind !== 'hearts' ? (
+          <>
+            <ScoreLimitField kind={kind} value={settings.scoreLimit} />
+            <KindSettings kind={kind} rules={rules} settings={settings} />
+          </>
+        ) : (
+          <>
+            <label class="field">
+              <span>
+                Score limit <span class="faint">(optional)</span>
+              </span>
+              <input class="input" name="scoreLimit" type="number" min="1" inputmode="numeric" placeholder="No limit" style="max-width: 220px" />
+              <small class="hint">Set something low, like 30, to test how the game ends.</small>
+            </label>
+            <RuleSettings settings={settings} />
+          </>
+        )
+      }
       <div class="row" style="justify-content: flex-end">
         <a class="btn btn-ghost" href="/games">Cancel</a>
         <button class="btn btn-primary btn-lg" type="submit">Deal me in</button>

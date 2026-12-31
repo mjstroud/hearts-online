@@ -1,0 +1,40 @@
+---
+import { type GameKind } from '../lib/kinds';
+import { openKinds } from '../lib/server/new-game';
+
+/** Which game a new table is for. Plain links, each a fresh form with that game's own rules. Nothing with one game open. */
+interface Props {
+  kind: GameKind;
+  /** The page it's on: /games/new or /playtest. */
+  path: string;
+}
+const { kind, path } = Astro.props;
+const kinds = openKinds();
+---
+
+{
+  kinds.length > 1 && (
+    <nav class="segmented" aria-label="Which game">
+      {kinds.map((k) => (
+        <a href={k.kind === 'hearts' ? path : `${path}?game=${k.kind}`} aria-current={k.kind === kind ? 'true' : undefined}>
+          <span>{k.name}</span>
+        </a>
+      ))}
+    </nav>
+  )
+}
+
+<style>
+  nav {
+    margin-bottom: 16px;
+  }
+
+  a {
+    text-decoration: none;
+  }
+
+  a[aria-current] span {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+</style>

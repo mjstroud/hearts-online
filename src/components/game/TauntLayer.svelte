@@ -68,11 +68,11 @@
       });
     const whose = (e: Element) => (e.closest<HTMLElement>('[data-user]')?.dataset.user === String(sender) ? COVER.own : COVER.plaque);
     return [
-      ...all('.trick .played .index > *, .hand .pc .index > *', COVER.corner),
-      ...all('.action-bar', COVER.button),
+      ...all('.trick .played .index > *, .hand .pc .index > *, .hand .mine', COVER.corner),
+      ...all('.action-bar, .goal', COVER.button),
       ...all('.seat .plaque', whose),
       ...all('.msg, .counter, .statusbar .game-name, .statusbar .badge, .statusbar .chat-btn', COVER.message),
-      ...all('.seat-tags .tag', COVER.tag),
+      ...all('.seat-tags .tag, .board .put', COVER.tag),
     ];
   }
 

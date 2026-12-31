@@ -1,6 +1,6 @@
 # Roadmap
 
-Updated 2026-12-28: [Phase 6](#phase-6-accounts-and-open-tables) has started, and its safety net is live as `release-2026-12-28.1`. Before that, updated 2026-12-01: [art prep and fixes](#art-prep-and-fixes-2026-12-01) are live as `release-2026-12-01.1`, and [ART.md](ART.md) lists the drawings for the art pass. Before that, updated 2026-11-28, checked against the code and the git history. Phases 1 to 3 are live, and so is the [phone pass](#phone-pass-before-phase-4) (`release-2026-11-27.1`, polished in `.2`). Phase 4 was planned on 2026-11-26 after a read of the code it touches, and its [code pointers](#phase-4-code-pointers) cover the sideways layout. Every open question is answered (see [Decisions](#decisions)). Phase 4 is live: 4a (taunts) as `release-2026-11-27.4` and 4b (chat, migration v9) as `release-2026-11-28.1`, with back closing the chat added in `.2` (see [Phase 4](#phase-4-talk-and-tease)). Neither needed a budget rise. Phase 5 (personality) started on 2026-11-28 without new graphics: 5a and 5b are live as `release-2026-11-28.4`, and 5c (your colours, migration v10) as `release-2026-11-28.5`. The graphics moved to an [art pass](#art-pass-when-the-owners-designs-are-ready) once the owner has designed them.
+Updated 2026-12-30: [Phase 8](#phase-8-more-games) has started, and Dominoes and Euchre are open to play. The accounts half of [Phase 6](#phase-6-accounts-and-open-tables) is live, from the safety net (`release-2026-12-28.1`) to open sign-up by email with an optional password (`release-2026-12-30.1`). Public tables are still to come. Before that, updated 2026-12-01: [art prep and fixes](#art-prep-and-fixes-2026-12-01) are live as `release-2026-12-01.1`, and [ART.md](ART.md) lists the drawings for the art pass. Before that, updated 2026-11-28, checked against the code and the git history. Phases 1 to 3 are live, and so is the [phone pass](#phone-pass-before-phase-4) (`release-2026-11-27.1`, polished in `.2`). Phase 4 was planned on 2026-11-26 after a read of the code it touches, and its [code pointers](#phase-4-code-pointers) cover the sideways layout. Every open question is answered (see [Decisions](#decisions)). Phase 4 is live: 4a (taunts) as `release-2026-11-27.4` and 4b (chat, migration v9) as `release-2026-11-28.1`, with back closing the chat added in `.2` (see [Phase 4](#phase-4-talk-and-tease)). Neither needed a budget rise. Phase 5 (personality) started on 2026-11-28 without new graphics: 5a and 5b are live as `release-2026-11-28.4`, and 5c (your colours, migration v10) as `release-2026-11-28.5`. The graphics moved to an [art pass](#art-pass-when-the-owners-designs-are-ready) once the owner has designed them.
 
 Sizes are in Claude Code working sessions:
 
@@ -458,7 +458,7 @@ This is everything a stranger needs before they can sit down.
 - **Open sign-up by email (no migration): live 2026-12-29** as `release-2026-12-29.4` (main 5f8579c, volume snapshot vs_0j4Q8vgDml2cQbOlbQ7kpb). A new person types their address, its code and a name, and an invite link still ends at the table. No username, and a password is optional. An address that already has an account is never given a second one: the page says whose it is and asks before signing in. The username form is left only for a site without email and a new database's first account. README → Email describes it.
   - **Checked:** 952 tests, the type check, the build and the budgets (game page JS 53.0 of 55 KB), and 853 attacks on the built site. Four attackers on throwaway copies, each followed by a sceptic: nobody got into an account without its mailbox or its browser. What mattered was fixed, mainly that signing out on a shared tablet left a half-done sign-up for the next person. 19 deliberate breakages, all noticed by the tests. The live release's code ran on a database with people who joined by email, and going forward again changed nobody. Every step looked at on a 360×780 screen. **Not checked:** a real phone, Safari, and a whole sign-up by real email on the dev or real site.
   - **Known and left:** somebody with two internet connections who knows the address of a person without a password can use up that person's codes for a day. It only matters if they're signed out, and a reset link from `/admin` still gets them in.
-- **A password at sign-up, for anybody who'd like one (no migration): on the dev site, not live yet.** An optional box on the step with their name, so nobody has to wait for a code when they sign in. Without one, codes work as before.
+- **A password at sign-up, for anybody who'd like one (no migration): live 2026-12-30** as `release-2026-12-30.1` (main 0ec8fcc, volume snapshot vs_QxO7VYyZQD1t7AeJ4Q3gpMX). An optional box on the step with their name, so nobody has to wait for a code when they sign in. Without one, codes work as before.
   - **Checked:** 960 tests, the type check, the build and the budgets, and 868 attacks on the built site. Two attackers and a reviewer on throwaway copies: nobody got into, took over or locked out an account. Fixed: a form sent back for another reason dropped the password without a word. **Not checked:** a real phone, and Safari.
   - Plan the store app's token sign-in at the same time, with an endpoint for changing a password (only the Account page can today).
 - **S–M, maybe: Google sign-in,** after email works. It's mostly useful for public players. If the store app offers Google sign-in, Apple's rules generally require an Apple-approved privacy-friendly option as well (Sign in with Apple qualifies). So decide on Google when the app is closer.
@@ -475,15 +475,29 @@ This is everything a stranger needs before they can sit down.
 - **L:** push notifications through Apple's and Google's push services (approved, for later).
 - **XL:** a store app (see [Mobile app path](#mobile-app-path)).
 
-### Phase 8: More card games
+### Phase 8: More games
 
-The family also plays Euchre, so one day the site should host more than Hearts. This phase is last on purpose. Euchre has partners, trump, bidding and a 24-card deck, so it's a project of its own (**L–XL**): its own engine, views, cats, stats and season game.
+Started 2026-12-30, ahead of Phase 7, when the owner asked for Dominoes and Euchre. Both are on the More games tab, open to everyone. The owner settled the house rules the same day (below).
 
-Until then, keep the door open:
+**How it's built.** Hearts keeps its own engine, table and storage, untouched. Every other game is an `Engine` (`src/lib/engine/table.ts`): deal, check and apply a move, what one seat may see, what the cats would do, and a summary of each finished hand. `games.ts` handles seats, turns, timers, cats, undo, rematches and live updates the same way for all of them. In the browser, `src/components/more/` holds one shared table (the felt, seats, chat, taunts, the clock, the end of a hand) and each game fills in the middle. Migration v13 added `games.kind`, `rules` and `play`, and the `rounds` table for finished hands. Old rows are Hearts by default.
 
-- Game rules stay in the engine. Nothing outside it should assume Hearts unless it has to.
-- Features that aren't about the cards (chat, taunts, accounts, themes, lobbies) key on the game and the player, never on seats, suits or Hearts terms.
-- When the second game arrives, add a game-type column to `games` that defaults to Hearts. It's an added column, so old games are untouched.
+**Another game later** starts with `open: 'dev'` in `src/lib/kinds.ts`, so the family can try it on the dev site first. `'live'` opens it on the real one. Going back to `'dev'` stops new games there, while the ones already started carry on.
+
+**House rules, from the owner.** Dominoes: only the first double can be played on from all four sides. Points are counted pip for pip, and a multiple of 15 pays double. There's no drawing: if nothing fits, you pass. Whoever goes out scores all the pips left in everyone else's hands, and if nobody can go, whoever has the fewest does. The game ends the moment somebody reaches the score it's played to, even in the middle of a hand. Euchre: if everyone passes twice, the dealer has to name trump.
+
+**Defaults nobody has objected to,** so still easy to change: Dominoes with 7 tiles each for two players and 5 for more, everyone for themselves at four, a tie for the fewest pips scoring nothing, and playing to 250. Euchre to 10, with no farmer's hand and no defending alone.
+
+**Still to do:** a try on real phones, and in Safari and Firefox.
+
+**Later, not in this version:**
+
+- Stats pages for the other games. Every hand is stored, so they can be worked out from the first one played. For now the scoreboard shows a few numbers for each player.
+- Trick review and hand replay for the other games.
+- Queued cards (pre-moves) at a Euchre table.
+- Restaurant mode's receipt for the other games. The diner colours already work.
+- Domino sets beyond double-six, and calling your own points (muggins).
+- Drawn dominoes and a Euchre look for the [art pass](#art-pass-when-the-owners-designs-are-ready).
+- Moving Hearts onto the shared table, so a change to seats, chat or taunts is made once. Only when there's a reason to touch both.
 
 ## Table moments
 
@@ -573,7 +587,7 @@ The long-term goal is a site that public players use, that pays for itself (thro
 - **Ads never go on the live table.** If they come, they go on pages like /games, stats or the end screen, and load after the page, so play stays fast and the game page budgets hold. Ads also bring an ad network (an outside service), a cookie-consent banner and a privacy rewrite.
 - **If the site ever needs to pay for itself, a "support the site" link is worth trying before ads.** It runs on one small Fly machine, so tips might cover it with far less work.
 - **Public players need email sign-in and chat moderation first** (Phase 6).
-- **Keep features that aren't about the cards game-agnostic** (see [Phase 8](#phase-8-more-card-games)).
+- **Keep features that aren't about the cards game-agnostic** (see [Phase 8](#phase-8-more-games)).
 - **Keep giving every feature a JSON endpoint, and only ever add view fields,** so the store app (Phase 7) can use the same server.
 - **Store only what a feature needs,** and list it on the privacy page.
 - **One machine is fine for a long time.** One Node process and one SQLite file can serve far more players than the family. The in-process live hub ties the site to one machine, and each deploy restarts games in play. Revisit that only if public play grows.
@@ -597,7 +611,7 @@ Ideas worth keeping that aren't planned:
 
 ## Rollout
 
-- **Try everything on the dev site first** (dev.shootthesun.com, deployed from the `dev` branch), then release `dev` to `main` between play sessions. CI takes a Fly volume snapshot of the real site before every deploy. Migrations so far, each with a snapshot: v7 (terms acceptance, done), v8 (removed players, done), v9 (chat, Phase 4b, done), v10 (themes, Phase 5c, done), v11 (admin controls, Phase 6, done), v12 (email, Phase 6, done), then a later one for public lobbies.
+- **Try everything on the dev site first** (dev.shootthesun.com, deployed from the `dev` branch), then release `dev` to `main` between play sessions. CI takes a Fly volume snapshot of the real site before every deploy. Migrations so far, each with a snapshot: v7 (terms acceptance, done), v8 (removed players, done), v9 (chat, Phase 4b, done), v10 (themes, Phase 5c, done), v11 (admin controls, Phase 6, done), v12 (email, Phase 6, done), v13 (other games, Phase 8, on the dev site only so far), then a later one for public lobbies.
 - **The dev site is the https test bed** for service workers, home-screen installs and push on real phones.
 - **Real-iPhone loop:** run `npm run dev -- --host`, then open the PC's network address on an iPhone on the same Wi-Fi. Sign-in works over plain http there. Service workers, home-screen installs and push need https, so test those on the dev site (dev.shootthesun.com).
 - **The GitHub repo is public.** Cat photos go in the database, not the repo.
@@ -654,6 +668,13 @@ Made when starting Phase 6, 2026-12-28:
 30. **Admin is a role on the account,** set in the database, instead of a list of usernames in a Fly secret (the admin controls release).
 31. **Email goes through an outside service,** the free plan first, with sending in one place so it's easy to switch.
 32. **13 and up stays,** as a line people agree to. The site never asks for an age or a birth date.
+
+Made when starting Phase 8, 2026-12-30:
+
+33. **Dominoes and Euchre get their own More games tab,** marked under construction until they're ready, and keep the look and feel of the Hearts table.
+34. **Dominoes starts with the family's game:** the open ends score on multiples of three and five, and multiples of fifteen count double, with a double-six set. Other ways to play are host options.
+35. **Euchre is the standard game,** with the dealer stuck with naming trump.
+36. **Dominoes has no drawing, and ends the moment the score is reached.** The rest of the family's rules are in [Phase 8](#phase-8-more-games).
 
 ## Code pointers
 
