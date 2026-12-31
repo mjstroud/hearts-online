@@ -34,6 +34,21 @@ export function isSpinner(line: readonly Placed[], at: number, spinner: DominoRu
   return spinner === 'every' || line.findIndex((p) => isDouble(p.tile)) === at;
 }
 
+const ENDS: readonly number[] = [0, 1];
+const TIPS: readonly number[] = [2, 3];
+const ALL_FOUR: readonly number[] = [0, 1, 2, 3];
+
+/**
+ * The ways out of a tile that this game ever lets anybody play on. As the family plays, the first double has all
+ * four, and any double after it goes down sideways and is played on only from its two tips, so the line splits there.
+ * The game first sent play on from the far side instead. In a hand begun back then, a double that went on that way is done.
+ */
+export function waysOut(line: readonly Placed[], at: number, spinner: DominoRules['spinner']): readonly number[] {
+  if (spinner === 'none' || !isDouble(line[at].tile)) return ENDS;
+  if (isSpinner(line, at, spinner)) return ALL_FOUR;
+  return line.some((p) => p.on === at && p.exit === 1) ? [] : TIPS;
+}
+
 /** For each tile, the ways out already used, one bit each. */
 function usedExits(line: readonly Placed[]): number[] {
   // The opening tile was played against nothing, so its `entry` uses nothing up.
@@ -49,30 +64,32 @@ export function openPlaces(line: readonly Placed[], spinner: DominoRules['spinne
   const open: Place[] = [];
   const used = usedExits(line);
   for (let on = 0; on < line.length; on++) {
-    // A spinner's tips open only once both its long sides are covered.
-    const last = (used[on] & SIDES) === SIDES && isSpinner(line, on, spinner) ? 3 : 1;
-    // A double's four ways out all show the same number.
-    for (let exit = 0; exit <= last; exit++) if (!(used[on] & (1 << exit))) open.push({ on, exit, pip: half(line[on].tile, exit & 1) });
+    const ways = waysOut(line, on, spinner);
+    const covered = (used[on] & SIDES) === SIDES;
+    for (const exit of ways) {
+      // A spinner's tips open only once both its long sides are covered.
+      if (used[on] & (1 << exit) || (ways === ALL_FOUR && exit > 1 && !covered)) continue;
+      // A double's four ways out all show the same number.
+      open.push({ on, exit, pip: half(line[on].tile, exit & 1) });
+    }
   }
   return open;
 }
 
 /**
- * What the open ends add up to. A double counts both halves while either long side is uncovered. After that it
- * counts nothing, unless it's a spinner: each of its tips is an open end, and counts its half until it's played on.
+ * What the open ends add up to. A double whose tips can be played on counts each half until that tip is. One that
+ * can't counts both halves while either long side is uncovered, and nothing after that.
  */
 export function openTotal(line: readonly Placed[], spinner: DominoRules['spinner']): number {
   let total = 0;
   const used = usedExits(line);
   for (let at = 0; at < line.length; at++) {
     const { tile } = line[at];
+    const ways = waysOut(line, at, spinner);
     const covered = (used[at] & SIDES) === SIDES;
-    if (isDouble(tile) && !covered) total += tilePips(tile);
-    else if (!covered || isSpinner(line, at, spinner)) {
-      // An ordinary tile's two halves, or a spinner's two tips.
-      const first = covered ? 2 : 0;
-      for (let exit = first; exit <= first + 1; exit++) if (!(used[at] & (1 << exit))) total += half(tile, exit & 1);
-    }
+    if (isDouble(tile) && ways === ENDS) total += covered ? 0 : tilePips(tile);
+    // A double's two tips, or an ordinary tile's two halves.
+    else for (const exit of ways.slice(-2)) if (!(used[at] & (1 << exit))) total += half(tile, exit & 1);
   }
   return total;
 }

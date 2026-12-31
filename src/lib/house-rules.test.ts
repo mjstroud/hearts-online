@@ -24,10 +24,10 @@ describe('house rules in words', () => {
     expect(houseRules('euchre', DEFAULT_EUCHRE_RULES, { scoreLimit: 10, moveTimer: null }, 4)).toContain('First pair to 10 wins.');
   });
 
-  it('says the first double’s ends count, where the ends score at all', () => {
-    expect(lines({}, 2)).toContain('all four sides. Its own two ends count until somebody plays on them.');
-    expect(lines({ spinner: 'none' }, 2)).not.toContain('own two ends');
-    expect(lines({ scoring: 'none' }, 2)).not.toContain('own two ends');
+  it('says where doubles can be played on, and that their ends count where the ends score at all', () => {
+    expect(lines({}, 2)).toContain('from all four sides, and any double after it only from its two pip ends. Each pip end of a double counts until somebody plays on it.');
+    expect(lines({ spinner: 'none' }, 2)).not.toContain('pip end of a double counts');
+    expect(lines({ scoring: 'none' }, 2)).not.toContain('pip end of a double counts');
   });
 
   it('mentions partners however many have sat down', () => {
