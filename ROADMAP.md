@@ -477,7 +477,7 @@ This is everything a stranger needs before they can sit down.
 
 ### Phase 8: More games
 
-Started 2026-12-30, ahead of Phase 7, when the owner asked for Dominoes and Euchre. **Live 2026-12-30** as `release-2026-12-30.2` (main 3242324, Fly v34, migration v13, volume snapshot vs_qBAV4G8MbyKf7pNxo5leGOV). Both are on the More games tab, open to everyone. The owner settled the house rules the same day (below).
+Started 2026-12-30, ahead of Phase 7, when the owner asked for Dominoes and Euchre. **Live 2026-12-30** as `release-2026-12-30.2` (main 3242324, Fly v34, migration v13, volume snapshot vs_qBAV4G8MbyKf7pNxo5leGOV). Both are on the More games tab, open to everyone. The owner settled the house rules the same day (below). **After the first real games, the same evening:** `release-2026-12-30.3` (main ddd19ed, no migration) put Dominoes' doubles right. The first double's ends count until they're played on, its four sides are open in any order and stay clear on the table, and a later double is played on only from its two pip ends. Hands under way carried on under the new rules.
 
 **How it's built.** Hearts keeps its own engine, table and storage, untouched. Every other game is an `Engine` (`src/lib/engine/table.ts`): deal, check and apply a move, what one seat may see, what the cats would do, and a summary of each finished hand. `games.ts` handles seats, turns, timers, cats, undo, rematches and live updates the same way for all of them. In the browser, `src/components/more/` holds one shared table (the felt, seats, chat, taunts, the clock, the end of a hand) and each game fills in the middle. Migration v13 added `games.kind`, `rules` and `play`, and the `rounds` table for finished hands. Old rows are Hearts by default.
 
