@@ -35,7 +35,7 @@ function answer(option: Option, unseen: readonly Tile[], held: number, next: num
   const best = unseen.map((tile) => {
     let most = 0;
     for (const place of open) {
-      if (fits(tile, place.pip)) most = Math.max(most, withTile(option.line, next, tile, place, rules.scoring).points);
+      if (fits(tile, place.pip)) most = Math.max(most, withTile(option.line, next, tile, place, rules).points);
     }
     return most;
   });
@@ -57,7 +57,7 @@ export function chooseDominoMove(board: DominoBoard, rules: DominoRules, rng: Rn
     return { type: board.stuck };
   }
   const options: Option[] = board.legal.flatMap(({ tile, places }) =>
-    places.map((place) => ({ tile, place, ...withTile(board.line, board.turn, tile, place, rules.scoring) })),
+    places.map((place) => ({ tile, place, ...withTile(board.line, board.turn, tile, place, rules) })),
   );
   const most = Math.max(...options.map((o) => o.points));
   let best = options.filter((o) => o.points === most);

@@ -8,7 +8,10 @@ export type DominoScoring = 'both' | 'fives' | 'threes' | 'none';
 
 export interface DominoRules {
   scoring: DominoScoring;
-  /** Which doubles can be built on in all four directions. */
+  /**
+   * Which doubles can be built on in all four directions. With `first`, as the family plays, any double after it is
+   * built on only from its two tips. With `none`, only from its far side.
+   */
   spinner: 'first' | 'every' | 'none';
   /** Stuck: just pass, as the family plays, or draw until you can play (true). */
   draw: boolean;
@@ -34,7 +37,7 @@ export const DEFAULT_DOMINO_RULES: DominoRules = {
  * tile) and `exit` which way out of that tile it took.
  *
  * Ways out of a tile: for an ordinary tile, 0 is its smaller half and 1 its larger. For a double, 0 and 1
- * are its two long sides, and 2 and 3 its two tips (only a spinner's tips can be played on).
+ * are its two long sides, and 2 and 3 its two tips. `waysOut` in line.ts says which can be played on.
  * `entry` is the way in on this tile, in the same numbering, so that way is used up. A double is always
  * entered by side 0. The opening tile has no way in: -1.
  */

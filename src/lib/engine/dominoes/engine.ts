@@ -106,7 +106,7 @@ function playTile(hand: DominoHand, seat: number, move: DominoMove & { type: 'pl
   const place = placesFor(tile, hand.line, openPlaces(hand.line, rules.spinner)).find((p) => p.on === on && p.exit === exit);
   if (!place) throw new RuleError(hand.line.length ? 'That tile doesn’t fit there.' : 'The first tile goes in the middle.');
 
-  const { line, total, points } = withTile(hand.line, seat, tile, place, rules.scoring);
+  const { line, total, points } = withTile(hand.line, seat, tile, place, rules);
   hand.line = line;
   hand.hands[seat] = hand.hands[seat].filter((t) => t !== tile);
   hand.points[seat] += points;
@@ -304,7 +304,7 @@ export const dominoes: Engine<DominoState, DominoMove, DominoBoard, DominoRecord
       leader: hand.leader,
       line: hand.line.map((p) => ({ ...p })),
       open,
-      total: openTotal(hand.line),
+      total: openTotal(hand.line, rules.spinner),
       myHand: mine.slice(),
       legal: onTurn ? mine.map((tile) => ({ tile, places: placesFor(tile, hand.line, open) })).filter((l) => l.places.length) : [],
       stuck: onTurn ? stuck(hand, seat, rules, open) : null,

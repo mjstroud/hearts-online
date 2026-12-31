@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fullSet, half, isSpinner, isTile, openPlaces, openTotal, paysDouble, payout, placesFor, usedUp, withTile } from './line';
+import { fullSet, half, isSpinner, isTile, openPlaces, openTotal, paysDouble, payout, placesFor, usedUp, waysOut, withTile } from './line';
 import type { DominoRules, Placed } from './types';
 
 type Spinner = DominoRules['spinner'];
@@ -16,7 +16,7 @@ function lay(steps: Step[], spinner: Spinner) {
       (p) => (p.on < 0 || line[p.on].tile === against) && (exit === undefined || p.exit === exit),
     );
     if (!place) throw new Error(`${tile} doesn’t go on ${against}`);
-    const next = withTile(line, 0, tile, place, 'both');
+    const next = withTile(line, 0, tile, place, { scoring: 'both', spinner });
     line = next.line;
     totals.push(next.total);
     pays.push(next.points);
@@ -28,19 +28,31 @@ function lay(steps: Step[], spinner: Spinner) {
 const places = (line: Placed[], spinner: Spinner) => openPlaces(line, spinner).map((p) => `${line[p.on].tile}:${p.exit}=${p.pip}`);
 
 describe('the worked layouts', () => {
-  it('reaches 30 with the first double a spinner', () => {
+  it('counts every double’s ends until they’re played on', () => {
     const { totals, pays } = lay(
       [['33'], ['36', '33', 0], ['66', '36'], ['35', '33', 1], ['55', '35'], ['34', '33', 2], ['44', '34']],
       'first',
     );
-    expect(totals).toEqual([6, 12, 18, 17, 22, 26, 30]);
-    expect(pays).toEqual([6, 12, 18, 0, 0, 0, 60]);
+    // The double three is worth 6 until its first end is played on, then 3.
+    expect(totals).toEqual([6, 12, 18, 23, 28, 29, 33]);
+    expect(pays).toEqual([6, 12, 18, 0, 0, 0, 33]);
   });
 
-  it('stops counting a spinner once both its sides are covered', () => {
-    const { totals, pays } = lay([['55'], ['05', '55', 0], ['35', '55', 1], ['02', '05'], ['45', '55', 2]], 'first');
-    expect(totals).toEqual([10, 10, 3, 5, 9]);
-    expect(pays).toEqual([10, 10, 3, 5, 9]);
+  it('splits the line at a later double: each of its two ends counts until it’s played on', () => {
+    const { line, totals, pays } = lay([['33'], ['36', '33', 0], ['66', '36'], ['56', '66', 2], ['46', '66', 3], ['55', '56']], 'first');
+    // 6 and 12, then the 5 instead of one six, then the 4 instead of the other, then the double five.
+    expect(totals).toEqual([6, 12, 18, 17, 15, 20]);
+    expect(pays).toEqual([6, 12, 18, 0, 30, 20]);
+    expect(places(line, 'first')).toEqual(['33:1=3', '33:2=3', '33:3=3', '46:0=4', '55:2=5', '55:3=5']);
+  });
+
+  it('drops one half of the first double as each of its ends is played on', () => {
+    const steps: Step[] = [['55'], ['05', '55', 0], ['35', '55', 1], ['02', '05'], ['45', '55', 2], ['15', '55', 3]];
+    const { totals, pays } = lay(steps, 'first');
+    expect(totals).toEqual([10, 10, 13, 15, 14, 10]);
+    expect(pays).toEqual([10, 10, 0, 30, 0, 10]);
+    // Without a spinner it can't be played on again, so it's done once both its sides are covered.
+    expect(lay(steps.slice(0, 4), 'none').totals).toEqual([10, 10, 3, 5]);
   });
 
   it('reaches 45 with every double a spinner', () => {
@@ -62,8 +74,8 @@ describe('the worked layouts', () => {
       ],
       'every',
     );
-    expect(totals).toEqual([0, 6, 12, 17, 22, 26, 30, 31, 32, 33, 36, 40, 45]);
-    expect(pays).toEqual([0, 6, 12, 0, 0, 0, 60, 0, 0, 33, 36, 40, 90]);
+    expect(totals).toEqual([0, 6, 12, 17, 22, 26, 30, 31, 32, 35, 38, 41, 45]);
+    expect(pays).toEqual([0, 6, 12, 0, 0, 0, 60, 0, 0, 35, 0, 0, 90]);
   });
 });
 
@@ -93,7 +105,7 @@ describe('what a total pays', () => {
 describe('open places and what they count', () => {
   it('has nowhere to go on an empty table but the middle', () => {
     expect(openPlaces([], 'first')).toEqual([]);
-    expect(openTotal([])).toBe(0);
+    expect(openTotal([], 'first')).toBe(0);
     expect(placesFor('36', [], [])).toEqual([{ on: -1, exit: 0, pip: -1 }]);
   });
 
@@ -131,35 +143,71 @@ describe('open places and what they count', () => {
     expect(lay([['55'], ['56', '55'], ['66', '56']], 'none').totals).toEqual([10, 16, 22]);
   });
 
-  it('opens a spinner’s tips only after both sides, and counts them only once played on', () => {
-    expect(places(lay([['33']], 'first').line, 'first')).toEqual(['33:0=3', '33:1=3']);
-    expect(places(lay([['33'], ['36', '33', 1]], 'first').line, 'first')).toEqual(['33:0=3', '36:1=6']);
+  it('opens all four sides of a spinner at once, and counts each tip until it’s played on', () => {
+    expect(places(lay([['33']], 'first').line, 'first')).toEqual(['33:0=3', '33:1=3', '33:2=3', '33:3=3']);
+    expect(places(lay([['33'], ['36', '33', 1]], 'first').line, 'first')).toEqual(['33:0=3', '33:2=3', '33:3=3', '36:1=6']);
     const both = lay([['33'], ['36', '33', 1], ['13', '33', 0]], 'first');
     expect(places(both.line, 'first')).toEqual(['33:2=3', '33:3=3', '36:1=6', '13:0=1']);
-    expect(both.totals).toEqual([6, 12, 7]);
+    expect(both.totals).toEqual([6, 12, 13]);
     const tip = lay([['33'], ['36', '33', 1], ['13', '33', 0], ['34', '33', 3]], 'first');
     expect(places(tip.line, 'first')).toEqual(['33:2=3', '36:1=6', '13:0=1', '34:1=4']);
-    expect(tip.totals.at(-1)).toBe(11);
+    expect(tip.totals.at(-1)).toBe(14);
+  });
+
+  it('lets a spinner’s tips be played on before its long sides', () => {
+    const early = lay([['33'], ['36', '33', 2], ['13', '33', 3], ['34', '33', 0]], 'first');
+    // Half the double goes as each tip is played on. A long side adds the arm and takes nothing away.
+    expect(early.totals).toEqual([6, 9, 7, 11]);
+    expect(early.pays).toEqual([6, 9, 0, 0]);
+    expect(places(early.line, 'first')).toEqual(['33:1=3', '36:1=6', '13:0=1', '34:1=4']);
+    // The same in the middle of an arm, where one long side is already used.
+    const joined = lay([['36'], ['33', '36'], ['34', '33', 3]], 'first');
+    expect(joined.totals).toEqual([9, 12, 13]);
+    expect(places(joined.line, 'first')).toEqual(['36:1=6', '33:1=3', '33:2=3', '34:1=4']);
+    // Every double a spinner: just the same for a later one.
+    expect(lay([['33'], ['36', '33', 2], ['66', '36'], ['56', '66', 2]], 'every').totals).toEqual([6, 9, 15, 14]);
   });
 
   it('covers a spinner’s first side with the arm it joins', () => {
-    const joined = lay([['36'], ['33', '36'], ['34', '33']], 'first');
+    const joined = lay([['36'], ['33', '36'], ['34', '33', 1]], 'first');
     expect(joined.line[2]).toMatchObject({ on: 1, exit: 1 });
-    expect(joined.totals).toEqual([9, 12, 10]);
+    expect(joined.totals).toEqual([9, 12, 16]);
     expect(places(joined.line, 'first')).toEqual(['36:1=6', '33:2=3', '33:3=3', '34:1=4']);
   });
 
+  it('opens a later double only at its two ends, straight away, and never on its far side', () => {
+    const down = lay([['33'], ['36', '33', 1], ['66', '36']], 'first');
+    expect(places(down.line, 'first')).toEqual(['33:0=3', '33:2=3', '33:3=3', '66:2=6', '66:3=6']);
+    for (const side of [0, 1]) expect(() => lay([['33'], ['36', '33', 1], ['66', '36'], ['56', '66', side]], 'first')).toThrow('doesn’t go on');
+    const one = lay([['33'], ['36', '33', 1], ['66', '36'], ['56', '66', 3]], 'first');
+    expect(places(one.line, 'first')).toEqual(['33:0=3', '33:2=3', '33:3=3', '66:2=6', '56:0=5']);
+    const both = lay([['33'], ['36', '33', 1], ['66', '36'], ['56', '66', 3], ['06', '66', 2]], 'first');
+    expect(places(both.line, 'first')).toEqual(['33:0=3', '33:2=3', '33:3=3', '56:0=5', '06:0=0']);
+    expect(both.totals).toEqual([6, 12, 18, 17, 11]);
+    expect(down.line.map((_, i) => waysOut(down.line, i, 'first'))).toEqual([[0, 1, 2, 3], [0, 1], [2, 3]]);
+    // With no spinner its far side is still the only way on, and with every double one, it has that and its tips.
+    expect(places(lay([['33'], ['36', '33', 1], ['66', '36']], 'none').line, 'none')).toEqual(['33:0=3', '66:1=6']);
+    expect(places(lay([['33'], ['36', '33', 1], ['66', '36']], 'every').line, 'every')).toEqual(['33:0=3', '33:2=3', '33:3=3', '66:1=6', '66:2=6', '66:3=6']);
+  });
+
+  it('leaves a later double closed in a hand that already went on from its far side', () => {
+    // Laid as the game first allowed, and still in play when that was put right.
+    const { line } = lay([['36'], ['33', '36'], ['34', '33', 1], ['66', '36'], ['56', '66', 1]], 'every');
+    expect(places(line, 'first')).toEqual(['33:2=3', '33:3=3', '34:1=4', '56:0=5']);
+    expect(openTotal(line, 'first')).toBe(6 + 4 + 5);
+  });
+
   it('makes only the first double a spinner, every double, or none', () => {
-    const { line } = lay([['36'], ['66', '36'], ['33', '36'], ['34', '33'], ['46', '66']], 'first');
+    const { line } = lay([['36'], ['66', '36'], ['33', '36'], ['34', '33'], ['46', '66']], 'every');
     const spinners = (spinner: Spinner) => line.flatMap((p, i) => (isSpinner(line, i, spinner) ? [p.tile] : []));
     expect(spinners('first')).toEqual(['66']);
     expect(spinners('every')).toEqual(['66', '33']);
     expect(spinners('none')).toEqual([]);
-    expect(places(line, 'first')).toEqual(['66:2=6', '66:3=6', '34:1=4', '46:0=4']);
     expect(places(line, 'every')).toEqual(['66:2=6', '66:3=6', '33:2=3', '33:3=3', '34:1=4', '46:0=4']);
     expect(places(line, 'none')).toEqual(['34:1=4', '46:0=4']);
-    // What the ends add up to is the same: a tip with nothing on it never counts.
-    expect(openTotal(line)).toBe(8);
+    // The two arms end in fours. A double with its sides covered still counts only if it can be played on.
+    expect(openTotal(line, 'every')).toBe(8 + 12 + 6);
+    expect(openTotal(line, 'none')).toBe(8);
   });
 
   it('lists every place a tile fits, once each', () => {

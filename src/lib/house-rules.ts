@@ -17,9 +17,16 @@ export const DOMINO_TYPES: Readonly<Record<DominoRules['scoring'], { name: strin
 };
 
 export const SPINNER_WORDS: Readonly<Record<DominoRules['spinner'], string>> = {
-  first: 'The first double is the spinner: it can be played on from all four sides.',
+  first: 'The first double can be played on from all four sides, and any double after it only from its two pip ends.',
   every: 'Every double can be played on from all four sides.',
-  none: 'No spinner. The line only ever has two ends.',
+  none: 'Doubles don’t open up. The line only ever has two ends.',
+};
+
+/** How a double's own two ends score, after the words above. */
+const TIPS_COUNT: Readonly<Record<DominoRules['spinner'], string>> = {
+  first: ' Each pip end of a double counts until somebody plays on it.',
+  every: ' Each pip end of a double counts until somebody plays on it.',
+  none: '',
 };
 
 const inPairs = (r: DominoRules, players: number): boolean => r.teams && players === 4;
@@ -29,7 +36,8 @@ function dominoLines(r: DominoRules, players: number): string[] {
   const each = tilesEach(r, players);
   return [
     `${DOMINO_TYPES[r.scoring].name}. ${DOMINO_TYPES[r.scoring].pays}`,
-    SPINNER_WORDS[r.spinner],
+    // With nothing scored from the ends, or no ends to play on, there's nothing to count.
+    `${SPINNER_WORDS[r.spinner]}${r.scoring === 'none' ? '' : TIPS_COUNT[r.spinner]}`,
     `Double-six tiles, ${each} each with ${players} players.`,
     !r.draw
       ? `Can’t go? You pass.${each * players < 28 ? ' The tiles nobody was dealt stay face down.' : ''}`
