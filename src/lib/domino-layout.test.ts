@@ -9,12 +9,14 @@ import type { DominoRules, Place, Placed } from './engine/dominoes/types';
 const LINES = Number(process.env.LAYOUT_LINES ?? 40);
 const TIMEOUT = 10_000 + LINES * 300;
 const SPINNERS: DominoRules['spinner'][] = ['none', 'first', 'every'];
-/** The felt on a small phone, a large phone, a phone held sideways, a laptop and a big screen. */
+/** The felt on a small phone, a large phone, two phones held sideways, a tablet, a laptop and a big screen. */
 const BOXES = [
   [292, 230],
   [330, 250],
   [560, 210],
+  [697, 154],
   [700, 420],
+  [963, 232],
   [960, 520],
 ] as const;
 
@@ -29,6 +31,9 @@ function seeded(seed: number): Rng {
     return (x >>> 0) % max;
   };
 }
+
+/** A square of the layout's grid to the half tile drawn in it, as in domino-layout.ts. */
+const PITCH = 1.04;
 
 const TILES: string[] = [];
 for (let a = 0; a < 7; a++) for (let b = a; b < 7; b++) TILES.push(`${a}${b}`);
@@ -173,11 +178,83 @@ describe('a few tiles', () => {
 
   it('goes under the smallest size rather than spill, and copes with a box of no size', () => {
     const line = lines('every', 1)[0];
-    const small = layoutLine(line, openPlaces(line, 'every'), 120, 90);
+    const small = layoutLine(line, openPlaces(line, 'every'), 120, 90, { spinner: 'every' });
     expect(small.unit).toBeLessThan(11);
     expectInside([...small.tiles, ...small.open], small.unit, 120, 90);
     for (const [width, height] of [[0, 0], [5, 900], [4000, 30]]) {
       for (const { x, y } of layoutLine(line, [], width, height).tiles) expect(Number.isFinite(x + y)).toBe(true);
+    }
+  });
+});
+
+describe('the ends of the first double', () => {
+  /** The ends still to be played on whose next tile wouldn't go straight out, with room for half another past it. */
+  function closed(line: readonly Placed[], width: number, height: number): number[] {
+    const at = line.findIndex((p) => isDouble(p.tile));
+    if (at < 0) return [];
+    const free = [2, 3].filter((exit) => !line.some((p) => p.on === at && p.exit === exit));
+    const { tiles, open, unit } = layoutLine(line, free.map((exit) => ({ on: at, exit, pip: Number(line[at].tile[0]) })), width, height);
+    const { x, y, turn } = tiles[at];
+    return open.flatMap((spot) => {
+      const [dx, dy] = POINTS[turn].map((v) => (spot.exit === 2 ? v : -v));
+      const straight = Math.hypot(spot.x - x - dx * 2 * PITCH * unit, spot.y - y - dy * 2 * PITCH * unit) < 0.01 * unit;
+      const road = rect({ x: x + dx * 2.6 * unit, y: y + dy * 2.6 * unit, turn }, unit);
+      const long = dx ? [road[0] - 0.55 * unit, road[1], road[2] + 0.55 * unit, road[3]] : [road[0], road[1] - 0.55 * unit, road[2], road[3] + 0.55 * unit];
+      const clear = tiles.every((t, i) => i === at || gap(long as Rect, rect(t, unit), unit) > 0.03);
+      return straight && clear ? [] : [spot.exit];
+    });
+  }
+
+  it.each(BOXES)('stay open all through real hands, however late the double comes (%i by %i)', (width, height) => {
+    // Tile, what it was played on and which way out. The first two were played by the family, and the long arm used
+    // to turn back past the double's ends. In the last, room has to be kept for a double nobody has played yet.
+    const hands = [
+      [['33', -1, 0], ['36', 0, 0], ['06', 1, 1], ['01', 2, 0], ['16', 3, 1], ['66', 4, 1], ['03', 0, 1], ['26', 5, 1]],
+      [['33', -1, 0], ['35', 0, 1], ['45', 1, 1], ['04', 2, 0], ['00', 3, 0], ['13', 0, 0], ['16', 5, 0], ['66', 6, 1], ['23', 0, 3], ['26', 8, 0], ['01', 4, 1], ['15', 10, 1], ['55', 11, 1]],
+      [['16', -1, 0], ['13', 0, 0], ['56', 0, 1], ['35', 1, 1], ['45', 2, 0], ['04', 4, 0], ['01', 5, 0], ['11', 6, 1]],
+    ] as [string, number, number][][];
+    for (const hand of hands) {
+      let line: Placed[] = [];
+      for (const [tile, on, exit] of hand) {
+        line = play(line, tile, on < 0 ? LEAD : { on, exit, pip: Number(line[on].tile[exit & 1]) });
+        expect([line.length, closed(line, width, height)]).toEqual([line.length, []]);
+      }
+    }
+  });
+
+  it.each(BOXES)('hardly ever close in a hand of ordinary length (%i by %i)', (width, height) => {
+    let shut = 0;
+    let ends = 0;
+    for (const line of lines('first', LINES, 2000)) {
+      for (let n = 1; n <= Math.min(14, line.length); n++) {
+        const down = line.slice(0, n);
+        const at = down.findIndex((p) => isDouble(p.tile));
+        if (at < 0) continue;
+        ends += 2 - down.filter((p) => p.on === at && p.exit > 1).length;
+        shut += closed(down, width, height).length;
+      }
+    }
+    // One long arm can still come right round behind the double.
+    expect(shut / ends).toBeLessThan(0.02);
+  }, TIMEOUT);
+
+  it('take no room in a game where they can’t be played on', () => {
+    let line = play([], '33', LEAD);
+    for (const [tile, on, exit, pip] of [['03', 0, 0, 3], ['06', 1, 0, 0], ['13', 0, 1, 3], ['01', 3, 0, 1]] as const) line = play(line, tile, { on, exit, pip });
+    const size = (spinner: DominoRules['spinner']) => layoutLine(line, [], 292, 230, { spinner }).unit;
+    expect(size('none')).toBeGreaterThan(size('first'));
+  });
+
+  it('don’t shrink the tiles much for a double nobody has played yet', () => {
+    // Long arms with no double, the second of which once came out at 16.
+    const hands = [
+      [292, 230, [['46', -1, 0], ['26', 0, 1], ['25', 1, 0], ['05', 2, 1], ['01', 3, 0], ['04', 0, 0]]],
+      [330, 250, [['45', -1, 0], ['15', 0, 1], ['14', 0, 0], ['16', 2, 0], ['13', 1, 0], ['56', 3, 1], ['05', 5, 0], ['36', 4, 1], ['06', 6, 0], ['46', 7, 1], ['04', 9, 0], ['03', 10, 0]]],
+    ] as [number, number, [string, number, number][]][];
+    for (const [width, height, hand] of hands) {
+      let line: Placed[] = [];
+      for (const [tile, on, exit] of hand) line = play(line, tile, on < 0 ? LEAD : { on, exit, pip: Number(line[on].tile[exit & 1]) });
+      expect(layoutLine(line, openPlaces(line, 'first'), width, height, { maxUnit: 30 }).unit).toBeGreaterThan(22);
     }
   });
 });
@@ -215,7 +292,7 @@ describe.each(SPINNERS)('random lines, spinner: %s', (spinner) => {
     let misleading = 0;
     for (const line of lines(spinner, LINES)) {
       const open = openPlaces(line, spinner);
-      const layout = layoutLine(line, open, width, height);
+      const layout = layoutLine(line, open, width, height, { spinner });
       const { unit } = layout;
       expect(unit).toBeLessThanOrEqual(34);
       expect(layout.tiles).toHaveLength(line.length);
@@ -247,7 +324,7 @@ describe.each(SPINNERS)('random lines, spinner: %s', (spinner) => {
       for (const line of lines(spinner, Math.ceil(LINES / 10), 500)) {
         let before: Layout | null = null;
         for (let n = 1; n <= line.length; n++) {
-          const now = layoutLine(line.slice(0, n), openPlaces(line.slice(0, n), spinner), width, height);
+          const now = layoutLine(line.slice(0, n), openPlaces(line.slice(0, n), spinner), width, height, { spinner });
           const place = ({ x, y }: Spot, { tiles, unit }: Layout) => [(x - tiles[0].x) / unit, (y - tiles[0].y) / unit];
           if (before) {
             const last = line[n - 1];
