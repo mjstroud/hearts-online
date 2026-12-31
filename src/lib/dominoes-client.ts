@@ -20,11 +20,11 @@ const samePlace = (a: Place, b: Pick<Place, 'on' | 'exit'>) => a.on === b.on && 
 
 /** What playing `tile` there would score. */
 export const wouldScore = (board: DominoBoard, tile: Tile, place: Place, rules: DominoRules): number =>
-  withTile(board.line, board.turn, tile, place, rules.scoring).points;
+  withTile(board.line, board.turn, tile, place, rules).points;
 
 /** The board with one more tile down, whoever plays it. */
 function laid(board: DominoBoard, seat: number, tile: Tile, place: Place, rules: DominoRules): DominoBoard {
-  const { line, total, points } = withTile(board.line, seat, tile, place, rules.scoring);
+  const { line, total, points } = withTile(board.line, seat, tile, place, rules);
   const act: DominoAct = { type: 'play', seat, tile, on: place.on, exit: place.exit, points, total };
   return {
     ...board,

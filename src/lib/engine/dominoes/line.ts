@@ -58,17 +58,21 @@ export function openPlaces(line: readonly Placed[], spinner: DominoRules['spinne
 }
 
 /**
- * What the open ends add up to. A double counts both halves, once, while either long side is uncovered, and
- * nothing after that. That holds for a double at the end of an arm, a spinner and an opening double alike.
+ * What the open ends add up to. A double counts both halves while either long side is uncovered. After that it
+ * counts nothing, unless it's a spinner: each of its tips is an open end, and counts its half until it's played on.
  */
-export function openTotal(line: readonly Placed[]): number {
+export function openTotal(line: readonly Placed[], spinner: DominoRules['spinner']): number {
   let total = 0;
   const used = usedExits(line);
   for (let at = 0; at < line.length; at++) {
     const { tile } = line[at];
-    if ((used[at] & SIDES) === SIDES) continue;
-    if (isDouble(tile)) total += tilePips(tile);
-    else for (let exit = 0; exit <= 1; exit++) if (!(used[at] & (1 << exit))) total += half(tile, exit);
+    const covered = (used[at] & SIDES) === SIDES;
+    if (isDouble(tile) && !covered) total += tilePips(tile);
+    else if (!covered || isSpinner(line, at, spinner)) {
+      // An ordinary tile's two halves, or a spinner's two tips.
+      const first = covered ? 2 : 0;
+      for (let exit = first; exit <= first + 1; exit++) if (!(used[at] & (1 << exit))) total += half(tile, exit & 1);
+    }
   }
   return total;
 }
@@ -95,13 +99,13 @@ export function withTile(
   seat: number,
   tile: Tile,
   { on, exit, pip }: Place,
-  scoring: DominoScoring,
+  { scoring, spinner }: Pick<DominoRules, 'scoring' | 'spinner'>,
 ): { line: Placed[]; total: number; points: number } {
   // A double always goes in by side 0, an ordinary tile by whichever half matches. The opening tile has no way in.
   const entry = on < 0 ? -1 : half(tile, 0) === pip ? 0 : 1;
   const placed: Placed = { tile, seat, on, exit, entry, points: 0 };
   const next = [...line, placed];
-  const total = openTotal(next);
+  const total = openTotal(next, spinner);
   placed.points = payout(total, scoring);
   return { line: next, total, points: placed.points };
 }
