@@ -39,7 +39,7 @@ const TILES: string[] = [];
 for (let a = 0; a < 7; a++) for (let b = a; b < 7; b++) TILES.push(`${a}${b}`);
 const isDouble = (tile: string) => tile[0] === tile[1];
 
-/** Everywhere a tile can go. A spinner's tips open once both its sides are covered; a later double has only its tips. */
+/** Everywhere a tile can go. A spinner has all four ways out from the start; a later double has only its tips. */
 function openPlaces(line: readonly Placed[], spinner: DominoRules['spinner']): Place[] {
   const used = line.map((p, i) => new Set(i ? [p.entry] : []));
   line.forEach((p, i) => i && used[p.on].add(p.exit));
@@ -47,8 +47,7 @@ function openPlaces(line: readonly Placed[], spinner: DominoRules['spinner']): P
   return line.flatMap((p, on) => {
     if (isDouble(p.tile) && spinner === 'first' && on !== first) return [2, 3].filter((exit) => !used[on].has(exit)).map((exit) => ({ on, exit, pip: Number(p.tile[0]) }));
     const spins = isDouble(p.tile) && spinner !== 'none';
-    const tips = spins && used[on].has(0) && used[on].has(1);
-    return (tips ? [0, 1, 2, 3] : [0, 1]).filter((exit) => !used[on].has(exit)).map((exit) => ({ on, exit, pip: Number(p.tile[exit & 1]) }));
+    return (spins ? [0, 1, 2, 3] : [0, 1]).filter((exit) => !used[on].has(exit)).map((exit) => ({ on, exit, pip: Number(p.tile[exit & 1]) }));
   });
 }
 
@@ -222,6 +221,24 @@ describe('a few tiles', () => {
     expect(layoutLine(line, [], 697, 154).unit).toBeGreaterThan(11);
   });
 
+  it('puts every tile off the first double on the side it was played on, whichever comes first', () => {
+    const pips = ['1', '2', '4', '6'];
+    // All 24 orders of the four sides, with the double led and with it at the end of an arm.
+    const orders = (left: number[]): number[][] => (left.length ? left.flatMap((x) => orders(left.filter((y) => y !== x)).map((o) => [x, ...o])) : [[]]);
+    for (const [width, height] of BOXES) {
+      for (const order of [...orders([0, 1, 2, 3]), ...orders([1, 2, 3])]) {
+        const at = order.length === 4 ? 0 : 1;
+        let line = at ? play(play([], '35', LEAD), '33', { on: 0, exit: 0, pip: 3 }) : play([], '33', LEAD);
+        order.forEach((exit, i) => (line = play(line, [pips[i], '3'].sort().join(''), { on: at, exit, pip: 3 })));
+        const { tiles, unit } = layoutLine(line, [], width, height);
+        const from = tiles[at];
+        // Along the double from its middle, and across it: tips lie past its ends and in line, sides against its middle.
+        const off = tiles.slice(at + 1).map(({ x, y }) => (from.turn % 180 ? [x - from.x, y - from.y] : [y - from.y, x - from.x]).map((v) => Math.round(Math.abs(v) / unit / PITCH / 0.5) / 2));
+        expect(off).toEqual(order.map((exit) => (exit > 1 ? [2, 0] : [0, 1.5])));
+      }
+    }
+  });
+
   it('turns a corner past the end of a double, so only the half that matches lies against it', () => {
     // With no spinner, the one game where an arm goes on across a double.
     let line = play([], '24', LEAD);
@@ -285,7 +302,8 @@ describe('the ends of the first double', () => {
   it.each(BOXES)('hardly ever close in a hand of ordinary length (%i by %i)', (width, height) => {
     let shut = 0;
     let ends = 0;
-    for (const line of lines('first', LINES, 2000)) {
+    // Three times the usual number: it's rare enough that a few awkward hands would swing it.
+    for (const line of lines('first', 3 * LINES, 2000)) {
       for (let n = 1; n <= Math.min(14, line.length); n++) {
         const down = line.slice(0, n);
         const at = down.findIndex((p) => isDouble(p.tile));

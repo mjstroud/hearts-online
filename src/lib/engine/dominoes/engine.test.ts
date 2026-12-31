@@ -242,10 +242,10 @@ describe('playing', () => {
     // Anything extra sent along is dropped.
     dominoes.move(state, 1, { ...play('66', 0, 1), seat: 0, points: 500 }, ctx());
     expect(state.hand!.line[1]).toEqual({ tile: '66', seat: 1, on: 0, exit: 1, entry: 0, points: 30 });
-    // The spinner's far side comes before its tips.
     dominoes.move(state, 2, play('33', 0, 0), ctx());
-    refuse(0, [play('56', 1, 0), play('56', 1, 2), play('56', 1, 3), play('56', 1, 4)]);
-    dominoes.move(state, 0, play('56', 1, 1), ctx());
+    refuse(0, [play('56', 1, 0), play('56', 1, 4)]);
+    // The spinner's tip, with its far side still open.
+    dominoes.move(state, 0, play('56', 1, 2), ctx());
   });
 
   it('refuses moves once the game is over', () => {
@@ -681,7 +681,7 @@ class Ends {
         this.sides.set(on, covered);
         if (covered === 2 && !this.spinners.has(on)) this.set(`${on}`, 0);
       } else {
-        if (this.spinners.has(on) ? this.sides.get(on) !== 2 : !this.split.has(on)) throw new Error('played on a tip that isn’t open');
+        if (!this.spinners.has(on) && !this.split.has(on)) throw new Error('played on a tip that isn’t open');
         if (this.tips.has(`${on}/${exit}`)) throw new Error('played on a used tip');
         this.tips.add(`${on}/${exit}`);
         // One of its two halves is covered now.
