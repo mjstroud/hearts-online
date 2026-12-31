@@ -17,15 +17,15 @@ export const DOMINO_TYPES: Readonly<Record<DominoRules['scoring'], { name: strin
 };
 
 export const SPINNER_WORDS: Readonly<Record<DominoRules['spinner'], string>> = {
-  first: 'The first double is the spinner: it can be played on from all four sides.',
+  first: 'The first double can be played on from all four sides, and any double after it only from its two pip ends.',
   every: 'Every double can be played on from all four sides.',
-  none: 'No spinner. The line only ever has two ends.',
+  none: 'Doubles don’t open up. The line only ever has two ends.',
 };
 
 /** How a double's own two ends score, after the words above. */
 const TIPS_COUNT: Readonly<Record<DominoRules['spinner'], string>> = {
-  first: ' Its own two ends count until somebody plays on them.',
-  every: ' A double’s own two ends count until somebody plays on them.',
+  first: ' Each pip end of a double counts until somebody plays on it.',
+  every: ' Each pip end of a double counts until somebody plays on it.',
   none: '',
 };
 

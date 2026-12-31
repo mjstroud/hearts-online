@@ -15,7 +15,7 @@ const { limit } = KINDS.dominoes;
     { id: 'goal', title: 'The goal' },
     { id: 'play', title: 'Playing a tile' },
     { id: 'scoring', title: 'Scoring the ends' },
-    { id: 'doubles', title: 'Doubles and the spinner' },
+    { id: 'doubles', title: 'Doubles' },
     { id: 'ending', title: 'Ending a hand' },
     { id: 'types', title: 'Other ways to play' },
     { id: 'online', title: 'Playing online' },
@@ -59,20 +59,36 @@ const { limit } = KINDS.dominoes;
   </section>
 
   <section id="doubles" class="panel panel-pad">
-    <h2>Doubles and the spinner</h2>
+    <h2>Doubles</h2>
     <p>
-      Doubles go across the line. The first one played is the <strong>spinner</strong>: once both its long sides are covered, you can
-      also play off its two ends, so the table then has four open ends. No double after it opens up like that.
+      Doubles go down sideways, across the line. The <strong>first one</strong> can be played on from all four sides: its two long
+      sides, then, once both are covered, its two pip ends.
     </p>
     <p>
-      The spinner’s own two ends count until somebody plays on them. Any other double counts both halves while it’s at the end of a
-      line, and nothing once both its sides are covered.
+      <strong>Any double after it</strong> can only be played on from its two pip ends, never from its other long side, so the line
+      splits there.
+    </p>
+    <p>
+      Each pip end of a double counts until somebody plays on it. So a double counts both its halves to begin with, then one, then
+      nothing.
     </p>
     <div class="show">
       <span class="line"><Domino a={6} b={5} /><Domino a={5} b={5} upright /><Domino a={5} b={4} /></span>
       <p>
         If the double five is the first double, its ends still count 5 each. With the 6 and the 4 that’s <strong>20</strong>. Play
         the 5-3 on one end of the double and it’s 18: the 3 counts instead of that 5.
+      </p>
+    </div>
+    <div class="show">
+      <span class="line">
+        <Domino a={3} b={6} half={30} />
+        <span class="split">
+          <Domino a={5} b={6} upright half={30} /><Domino a={6} b={6} upright half={30} /><Domino a={6} b={4} upright half={30} />
+        </span>
+      </span>
+      <p>
+        This double six came after the first double, so nothing goes on its far side. It counted 12 when it went down. The 6-5 and
+        the 6-4 went on its two pip ends, and now the line goes on from the <strong>5</strong> and the <strong>4</strong>.
       </p>
     </div>
   </section>
@@ -102,7 +118,10 @@ const { limit } = KINDS.dominoes;
     <ul>
       <li><strong>All Fives</strong> or <strong>All Threes</strong>: only multiples of five, or only of three, score.</li>
       <li><strong>Straight Dominoes</strong>: the ends score nothing. It’s all about going out.</li>
-      <li><strong>Every double opens up</strong>, not just the first, or none of them do.</li>
+      <li>
+        <strong>Every double</strong> can be played on from all four sides, or none of them opens up and the line runs straight on
+        across them.
+      </li>
       <li><strong>Draw</strong> until something fits, instead of passing. You pass only when there’s nothing left to draw.</li>
       <li><strong>Partners</strong> with four players: two pairs sitting opposite, sharing a score.</li>
       <li>Five, six or seven tiles each. Five players get five at most.</li>
@@ -121,3 +140,12 @@ const { limit } = KINDS.dominoes;
     <p>The number beside each player is how many tiles they have left. At a table that draws, the tiles you’ve just drawn have a green edge.</p>
   </section>
 </RulesDoc>
+
+<style>
+  /* A double with a tile on each of its pip ends. */
+  .split {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+</style>

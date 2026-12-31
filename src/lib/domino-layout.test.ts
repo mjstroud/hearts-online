@@ -39,13 +39,14 @@ const TILES: string[] = [];
 for (let a = 0; a < 7; a++) for (let b = a; b < 7; b++) TILES.push(`${a}${b}`);
 const isDouble = (tile: string) => tile[0] === tile[1];
 
-/** Everywhere a tile can go. A spinner's tips open once both its sides are covered. */
+/** Everywhere a tile can go. A spinner's tips open once both its sides are covered; a later double has only its tips. */
 function openPlaces(line: readonly Placed[], spinner: DominoRules['spinner']): Place[] {
   const used = line.map((p, i) => new Set(i ? [p.entry] : []));
   line.forEach((p, i) => i && used[p.on].add(p.exit));
   const first = line.findIndex((p) => isDouble(p.tile));
   return line.flatMap((p, on) => {
-    const spins = isDouble(p.tile) && (spinner === 'every' || (spinner === 'first' && on === first));
+    if (isDouble(p.tile) && spinner === 'first' && on !== first) return [2, 3].filter((exit) => !used[on].has(exit)).map((exit) => ({ on, exit, pip: Number(p.tile[0]) }));
+    const spins = isDouble(p.tile) && spinner !== 'none';
     const tips = spins && used[on].has(0) && used[on].has(1);
     return (tips ? [0, 1, 2, 3] : [0, 1]).filter((exit) => !used[on].has(exit)).map((exit) => ({ on, exit, pip: Number(p.tile[exit & 1]) }));
   });
@@ -95,12 +96,14 @@ function joints(tile: string, { x, y, turn }: Spot, exit: number, unit: number):
   return along.map((s) => [x + dx * s * unit, y + dy * s * unit]);
 }
 
-/** Whether a tile lies against the one it was played on, by the right halves, at least half a half in line. */
+/** Whether a tile lies against the one it was played on, by the right halves, at least half a half in line, and off a double's end past it, not beside it. */
 function touches(line: readonly Placed[], i: number, { tiles, unit }: Layout): boolean {
   const { tile, on, exit, entry } = line[i];
   if (gap(rect(tiles[i], unit), rect(tiles[on], unit), unit) > 0.13) return false;
+  const [dx, dy] = POINTS[tiles[on].turn].map((v) => (exit === 2 ? v : -v));
   return joints(line[on].tile, tiles[on], exit, unit).some(([ax, ay]) =>
     joints(tile, tiles[i], entry, unit).some(([bx, by]) => {
+      if (exit > 1 && (bx - ax) * dx + (by - ay) * dy < 0.9 * unit) return false;
       const [far, near] = [Math.abs(ax - bx) / unit, Math.abs(ay - by) / unit].sort((a, b) => b - a);
       return far > 0.98 && far < 1.12 && near < 0.55;
     }),
@@ -163,13 +166,26 @@ describe('a few tiles', () => {
     ]);
   });
 
+  it('lays a later double sideways, and splits the line at its two ends', () => {
+    let line = play([], '33', LEAD);
+    line = play(line, '36', { on: 0, exit: 1, pip: 3 });
+    line = play(line, '66', { on: 1, exit: 1, pip: 6 });
+    line = play(line, '56', { on: 2, exit: 2, pip: 6 });
+    line = play(line, '16', { on: 2, exit: 3, pip: 6 });
+    const { tiles, unit } = layoutLine(line, [], 700, 420);
+    const from = tiles.map(({ x, y, turn }) => [Math.round((2 * (x - tiles[0].x)) / unit / PITCH) / 2, Math.round((2 * (y - tiles[0].y)) / unit / PITCH) / 2, turn]);
+    // The 3-6 goes right, the double six stands across it, and the 6-5 and the 6-1 run on above and below.
+    expect(from).toEqual([[0, 0, 0], [1.5, 0, 270], [3, 0, 0], [3, -2, 0], [3, 2, 180]]);
+  });
+
   it('turns a corner past the end of a double, so only the half that matches lies against it', () => {
+    // With no spinner, the one game where an arm goes on across a double.
     let line = play([], '24', LEAD);
     const arm = [['22', 0, 2], ['12', 1, 2], ['13', 0, 1], ['33', 1, 3], ['36', 1, 3], ['66', 1, 6], ['16', 1, 6]] as const;
     for (const [tile, exit, pip] of arm) {
       line = play(line, tile, { on: line.length - 1, exit, pip });
     }
-    const layout = layoutLine(line, [], 330, 250);
+    const layout = layoutLine(line, [], 330, 250, { spinner: 'none' });
     // Side by side with the double: the arm turned here.
     expect(layout.tiles[7].turn % 180).toBe(layout.tiles[6].turn % 180);
     expect(touches(line, 7, layout)).toBe(true);
@@ -209,8 +225,8 @@ describe('the ends of the first double', () => {
     // Tile, what it was played on and which way out. The first two were played by the family, and the long arm used
     // to turn back past the double's ends. In the last, room has to be kept for a double nobody has played yet.
     const hands = [
-      [['33', -1, 0], ['36', 0, 0], ['06', 1, 1], ['01', 2, 0], ['16', 3, 1], ['66', 4, 1], ['03', 0, 1], ['26', 5, 1]],
-      [['33', -1, 0], ['35', 0, 1], ['45', 1, 1], ['04', 2, 0], ['00', 3, 0], ['13', 0, 0], ['16', 5, 0], ['66', 6, 1], ['23', 0, 3], ['26', 8, 0], ['01', 4, 1], ['15', 10, 1], ['55', 11, 1]],
+      [['33', -1, 0], ['36', 0, 0], ['06', 1, 1], ['01', 2, 0], ['16', 3, 1], ['66', 4, 1], ['03', 0, 1], ['26', 5, 2]],
+      [['33', -1, 0], ['35', 0, 1], ['45', 1, 1], ['04', 2, 0], ['00', 3, 0], ['13', 0, 0], ['16', 5, 0], ['66', 6, 1], ['23', 0, 3], ['26', 8, 0], ['01', 4, 2], ['15', 10, 1], ['55', 11, 1]],
       [['16', -1, 0], ['13', 0, 0], ['56', 0, 1], ['35', 1, 1], ['45', 2, 0], ['04', 4, 0], ['01', 5, 0], ['11', 6, 1]],
     ] as [string, number, number][][];
     for (const hand of hands) {
@@ -234,8 +250,9 @@ describe('the ends of the first double', () => {
         shut += closed(down, width, height).length;
       }
     }
-    // One long arm can still come right round behind the double.
-    expect(shut / ends).toBeLessThan(0.02);
+    // One long arm can still come right round behind the double. And where the line splits at the double next to it,
+    // an arm from there can cross two squares out, however big the table: the next tile turns, still at the end.
+    expect(shut / ends).toBeLessThan(0.06);
   }, TIMEOUT);
 
   it('take no room in a game where they can’t be played on', () => {
@@ -313,8 +330,8 @@ describe.each(SPINNERS)('random lines, spinner: %s', (spinner) => {
       // Somewhere to go is never on top of a tile.
       for (const o of layout.open) expect(nearest(rect(o, unit), -1, down)).toBeGreaterThan(0.03);
     }
-    // All three are for an arm that got walled in. With every double a spinner that's a lot of arms.
-    expect(apart / tiles).toBeLessThan(spinner === 'every' ? 0.015 : 0.003);
+    // All three are for an arm that got walled in. Where doubles split the line that's a lot of arms.
+    expect(apart / tiles).toBeLessThan({ none: 0.003, first: 0.012, every: 0.015 }[spinner]);
     expect(close / tiles).toBeLessThan(spinner === 'every' ? 0.05 : 0.02);
     expect(misleading / tiles).toBeLessThan(0.01);
   }, TIMEOUT);
