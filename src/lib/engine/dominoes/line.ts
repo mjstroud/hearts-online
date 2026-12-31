@@ -41,10 +41,12 @@ const ALL_FOUR: readonly number[] = [0, 1, 2, 3];
 /**
  * The ways out of a tile that this game ever lets anybody play on. As the family plays, the first double has all
  * four, and any double after it goes down sideways and is played on only from its two tips, so the line splits there.
+ * The game first sent play on from the far side instead. In a hand begun back then, a double that went on that way is done.
  */
 export function waysOut(line: readonly Placed[], at: number, spinner: DominoRules['spinner']): readonly number[] {
   if (spinner === 'none' || !isDouble(line[at].tile)) return ENDS;
-  return isSpinner(line, at, spinner) ? ALL_FOUR : TIPS;
+  if (isSpinner(line, at, spinner)) return ALL_FOUR;
+  return line.some((p) => p.on === at && p.exit === 1) ? [] : TIPS;
 }
 
 /** For each tile, the ways out already used, one bit each. */
@@ -64,8 +66,6 @@ export function openPlaces(line: readonly Placed[], spinner: DominoRules['spinne
   for (let on = 0; on < line.length; on++) {
     const ways = waysOut(line, on, spinner);
     const covered = (used[on] & SIDES) === SIDES;
-    // Played on from its far side, as the game first allowed, in a hand begun back then: it's done.
-    if (ways === TIPS && covered) continue;
     for (const exit of ways) {
       // A spinner's tips open only once both its long sides are covered.
       if (used[on] & (1 << exit) || (ways === ALL_FOUR && exit > 1 && !covered)) continue;
@@ -87,8 +87,7 @@ export function openTotal(line: readonly Placed[], spinner: DominoRules['spinner
     const { tile } = line[at];
     const ways = waysOut(line, at, spinner);
     const covered = (used[at] & SIDES) === SIDES;
-    // No tips to play on, or no longer: see openPlaces.
-    if (isDouble(tile) && (ways === ENDS || (ways === TIPS && covered))) total += covered ? 0 : tilePips(tile);
+    if (isDouble(tile) && ways === ENDS) total += covered ? 0 : tilePips(tile);
     // A double's two tips, or an ordinary tile's two halves.
     else for (const exit of ways.slice(-2)) if (!(used[at] & (1 << exit))) total += half(tile, exit & 1);
   }

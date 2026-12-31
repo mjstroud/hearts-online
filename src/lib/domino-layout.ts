@@ -308,8 +308,10 @@ export function layoutLine(
     const [from, dir, kind, corner] = wayOut(on, exit);
     const goes = WAYS[double ? DOUBLE : kind][dir];
     let best: Tile | undefined;
+    // A double that's played on only from its tips has to lie across, or those plays would come off its long sides.
+    const across = double && spinner === 'first' && tiles.some((d) => d.double);
     // In line and clear of every other tile; then half a square out of line; then as close to the others as it takes.
-    for (let pass = 0; pass < 5 && !best; pass++) {
+    for (let pass = 0; pass < (across ? 4 : 5) && !best; pass++) {
       let least = Infinity;
       for (const way of goes) {
         const { dir: heading, w, h, bend } = way;
@@ -323,8 +325,8 @@ export function layoutLine(
         // Better straight on, on a small board, and without two corners in a row.
         let cost = way.cost + 4.75 * size + 300 * (over - 1) + (way.bend && parent.bend && !double ? 2 : 0);
         if (cost >= least) continue;
-        const [across, down] = [Math.ceil(cols * over), Math.ceil(rows * over)];
-        limit = [e[2] - across, e[3] - down, e[0] + across, e[1] + down];
+        const [wide, high] = [Math.ceil(cols * over), Math.ceil(rows * over)];
+        limit = [e[2] - wide, e[3] - high, e[0] + wide, e[1] + high];
         const { used } = parent;
         const before = mark(t, tiles.length);
         parent.used |= 1 << exit;
@@ -344,7 +346,14 @@ export function layoutLine(
     }
     if (best) return best;
     // Walled in, which a real hand hardly ever is: the nearest free spot, so no tile ever covers another. One
-    // that's clear of the rest and can be built on is worth going a little further for.
+    // that's clear of the rest and can be built on is worth going a little further for. A little apart is better
+    // than against the wrong side of the tile it was played on, which would show a play nobody can make.
+    const astray = ({ at: spot, w, h }: Tile): boolean => {
+      const [x, y] = [(spot % N) - (parent.at % N), (spot >> 8) - (parent.at >> 8)];
+      if (Math.abs(x) > w + parent.w || Math.abs(y) > h + parent.h) return false;
+      const ahead = [x, y, -x, -y][dir];
+      return ahead < (dir & 1 ? h + parent.h : w + parent.w) || (across && (dir & 1 ? h : w) > 1);
+    };
     let least = Infinity;
     let nearest = tile(from + goes[0].to, dir, double);
     const { at } = nearest;
@@ -355,6 +364,7 @@ export function layoutLine(
           let cost = x * x + y * y + (turn ? 9 : 0);
           if (cost >= least || !clear(t.at, t.w, t.h, on + 1, true)) continue;
           if (!clear(t.at, t.w, t.h, on + 1)) cost += 40;
+          if (astray(t)) cost += 900;
           if (!possible(double ? t.at : t.at + STEP[t.dir], t.dir, 0, double ? SIDE : END)) cost += 200;
           if (cost < least) {
             least = cost;

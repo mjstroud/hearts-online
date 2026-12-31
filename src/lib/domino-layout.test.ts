@@ -59,6 +59,17 @@ function play(line: readonly Placed[], tile: string, { on, exit, pip }: Place): 
 
 const LEAD: Place = { on: -1, exit: 0, pip: -1 };
 
+/** A hand written as tile>on.exit, in the order it was played. */
+function hand(plays: string): Placed[] {
+  let line: Placed[] = [];
+  for (const text of plays.split(' ')) {
+    const [tile, on, exit] = text.split(/>|\.(?=\d$)/);
+    const from = line[Number(on)]?.tile;
+    line = play(line, tile, { on: Number(on), exit: Number(exit), pip: from ? Number(from[Number(exit) & 1]) : -1 });
+  }
+  return line;
+}
+
 /** Plays until nothing fits: far longer than most real hands. Half the lines are awkward on purpose. */
 function randomLine(rng: Rng, spinner: DominoRules['spinner'], style: number): Placed[] {
   const left = [...TILES];
@@ -176,6 +187,39 @@ describe('a few tiles', () => {
     const from = tiles.map(({ x, y, turn }) => [Math.round((2 * (x - tiles[0].x)) / unit / PITCH) / 2, Math.round((2 * (y - tiles[0].y)) / unit / PITCH) / 2, turn]);
     // The 3-6 goes right, the double six stands across it, and the 6-5 and the 6-1 run on above and below.
     expect(from).toEqual([[0, 0, 0], [1.5, 0, 270], [3, 0, 0], [3, -2, 0], [3, 2, 180]]);
+  });
+
+  it('never shows a play off the long side of a later double, however hemmed in it is', () => {
+    // Real hands in which another arm closes a later double's end, or leaves it no room to lie across.
+    const hands = [
+      '55>-1.0 35>0.1 33>1.0 25>0.0 23>2.3 24>4.0 12>3.0 14>5.1 03>2.2 00>8.0 15>0.2 13>6.0 11>10.0 56>0.3 05>9.2 04>9.3 44>15.1 66>13.1 06>17.2 01>12.3',
+      '03>-1.0 02>0.0 23>1.1 35>0.1 56>3.1 33>2.1 46>4.1 45>6.0 36>5.1 55>7.1 16>8.1 34>5.2 11>10.0 15>9.3 14>12.2 44>11.1 24>15.3 12>16.0 04>15.2',
+    ].map(hand);
+    const wrong: string[] = [];
+    for (const [width, height] of [[312, 254], [382, 317], [697, 154], [963, 232], [1052, 422]]) {
+      hands.forEach((line, h) => {
+        const first = line.findIndex((p) => isDouble(p.tile));
+        for (let n = 2; n <= line.length; n++) {
+          const now = line.slice(0, n);
+          const { tiles, open, unit } = layoutLine(now, openPlaces(now, 'first'), width, height);
+          const plays = [...now.map((p, i) => ({ ...p, spot: tiles[i] })).slice(1), ...open.map((o) => ({ ...o, tile: '', spot: o }))];
+          for (const { on, exit, tile, spot } of plays) {
+            const [me, from] = [rect(spot, unit), rect(tiles[on], unit)];
+            // Against a tile's long side, with more than a corner touching.
+            const against = (a: Rect, b: Rect, turn: number) => gap(a, b, unit) < 0.2 && (turn % 180 ? Math.min(a[2], b[2]) - Math.max(a[0], b[0]) : Math.min(a[3], b[3]) - Math.max(a[1], b[1])) > 0.2 * unit;
+            if (exit > 1 && on !== first && against(me, from, tiles[on].turn)) wrong.push(`${h}: ${n} tiles, ${width}x${height}, off ${now[on].tile}`);
+            if (tile && isDouble(tile) && now.findIndex((p) => p.tile === tile) !== first && gap(me, from, unit) < 0.2 && !against(from, me, spot.turn)) wrong.push(`${h}: ${tile} end-on, ${width}x${height}`);
+          }
+        }
+      });
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('keeps no room at the ends of a later double already played on from its far side', () => {
+    // As the game first allowed, so a hand can still be part way through one.
+    const line = hand('66>-1.0 16>0.0 56>0.1 26>0.3 02>3.0 00>4.0 35>2.0 06>0.2 05>5.1 14>1.0 03>7.0 33>6.0 36>10.1 44>9.1 34>13.1 55>8.1 46>12.1 15>15.1 45>16.0 25>18.1 13>14.0');
+    expect(layoutLine(line, [], 697, 154).unit).toBeGreaterThan(11);
   });
 
   it('turns a corner past the end of a double, so only the half that matches lies against it', () => {
