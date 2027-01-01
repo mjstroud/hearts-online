@@ -1,8 +1,8 @@
 /**
  * The cats' light chatter (Phase 4a): now and then a real cat at the table answers a face-up moment,
- * or a throw that hit it, with an emote or a throw of its own. At most one cat per moment, under the
- * same 15s cooldown as everyone's taunts. How often each cat speaks up, what it says and whom it
- * cheers or jeers is its personality (cats.ts). What a cat says depends only on the moment, who sits
+ * or a throw that hit it, with an emote or a throw of its own. At most one cat per moment, under a
+ * 15s cooldown of its own: longer than people's, so the chatter stays light. How often each cat speaks
+ * up, what it says and whom it cheers or jeers is its personality (cats.ts). What a cat says depends only on the moment, who sits
  * where and the dice, never on its own hand, its pass, the crib, its legal plays or a queued card, or
  * the table could read hidden cards from it (ground rule 7). It runs after a change is saved, so
  * nothing here ever throws.
@@ -10,14 +10,14 @@
 import { type Rng, secureRng } from '../engine/cards';
 import type { TableEvent } from '../engine/table-events';
 import { summarizeHand } from '../engine/view';
-import { SHOT_MS, finalTrickHoldMs } from '../moments';
+import { LEFT_MS, SHOT_MS, finalTrickHoldMs } from '../moments';
 import { THROW_LANDS_MS } from '../taunt-client';
 import { tauntById } from '../taunts';
 import { type CatPersonality, FEELINGS, type Feeling, type Moment, feelingFor, personalityOf } from './cats';
 import { sql } from './db';
 import { type SeatedPlayer, getPlayers, loadGame } from './games';
 import { subscribers } from './hub';
-import { sendTaunt, takeTauntCooldown, tauntCoolingDown } from './taunting';
+import { CAT_COOLDOWN_MS, catCoolingDown, sendTaunt, takeTauntCooldown } from './taunting';
 
 /**
  * When a person eats the Q♠ or shoots, some cat has a word about 1 time in 8, however many cats sit
@@ -187,7 +187,8 @@ function watching(gameId: string, players: readonly Seat[]): boolean {
 
 /**
  * A hand's end waits out the hand-end sequence every screen plays: the final trick held on the felt
- * for its messages (finalTrickHoldMs, as Game.svelte works it out), then any Sun or Moon banner.
+ * for its messages (finalTrickHoldMs, as Game.svelte works it out), everyone's last cards if it ended
+ * early, then any Sun or Moon banner.
  * Null once the game is over, as taunts are for play only.
  */
 function handEndDelay(gameId: string): number | null {
@@ -198,7 +199,7 @@ function handEndDelay(gameId: string): number | null {
   const s = summarizeHand(record);
   // With no earlier view, every card of the final trick counts as still to land: the longest wait.
   const hold = s.finalTrick ? finalTrickHoldMs(null, s.finalTrick, s, { names: [], me: null, jack: s.jackScored }) : 0;
-  return hold + ((s.sun ?? s.moon) !== null ? SHOT_MS : 0) + HAND_END_MARGIN_MS;
+  return hold + (s.left ? LEFT_MS : 0) + ((s.sun ?? s.moon) !== null ? SHOT_MS : 0) + HAND_END_MARGIN_MS;
 }
 
 function later(gameId: string, reaction: Reaction, delay: number) {
@@ -224,7 +225,7 @@ function say(gameId: string, r: Reaction) {
     const players = getPlayers(gameId);
     if (!players.some((p) => p.userId === r.cat && p.isBot)) return;
     if (r.to !== null && !players.some((p) => p.userId === r.to)) return;
-    if (!watching(gameId, players) || !takeTauntCooldown(gameId, r.cat).ok) return;
+    if (!watching(gameId, players) || !takeTauntCooldown(gameId, r.cat, CAT_COOLDOWN_MS).ok) return;
     sendTaunt(gameId, { taunt: r.taunt, from: r.cat, to: r.to });
   } catch (err) {
     console.error(`Failed to send a cat’s taunt in game ${gameId}`, err);
@@ -243,7 +244,7 @@ export function catsReact(gameId: string, events: readonly TableEvent[], teams: 
     const event = biggest(events)!;
     const players = getPlayers(gameId);
     if (!watching(gameId, players)) return;
-    const reaction = reactionTo(event, players, rng, { cats, teams, cooling: (cat) => tauntCoolingDown(gameId, cat) });
+    const reaction = reactionTo(event, players, rng, { cats, teams, cooling: (cat) => catCoolingDown(gameId, cat) });
     if (!reaction) return;
     const delay = event.handEnd ? handEndDelay(gameId) : between(rng, MOMENT_MS);
     if (delay !== null) later(gameId, reaction, delay);
@@ -265,7 +266,7 @@ export function catHit(gameId: string, catUserId: number, fromUserId: number, ta
     const players = getPlayers(gameId);
     const cat = players.find((p) => p.userId === catUserId && p.isBot);
     // A cat still cooling down stays quiet, and leaves the game's one slot free for another.
-    if (!cat || tauntCoolingDown(gameId, catUserId) || !watching(gameId, players)) return;
+    if (!cat || catCoolingDown(gameId, catUserId) || !watching(gameId, players)) return;
     const reaction = hitReaction(catUserId, fromUserId, thrown.id, rng, cats(cat.username));
     if (reaction) later(gameId, reaction, between(rng, HIT_MS));
   } catch (err) {

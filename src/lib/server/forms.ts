@@ -16,6 +16,8 @@ export function settingsFromForm(form: Record<string, string>): Partial<Record<k
   if (form.watchesForm) out.showWatches = form.showWatches === 'on';
   // Likewise the pace option, which can change mid-game too.
   if (form.paceForm) out.autoFinish = form.autoFinish === 'on';
+  // A marker of its own: a settings page open since before this switch came sends paceForm without it.
+  if (form.forcedForm) out.autoPlay = form.autoPlay === 'on';
   // And restaurant mode, the one switch that only changes how the table looks.
   if (form.lookForm) out.restaurant = form.restaurant === 'on';
   return out;

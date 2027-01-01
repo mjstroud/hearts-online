@@ -13,7 +13,7 @@ const given = (value: unknown) => value !== undefined && value !== null;
 /**
  * Send a taunt: an emote on your own avatar, or a throw at someone else at the table. It goes out on
  * the live stream and nowhere else: no save, no version bump and never publish(), so /games keeps its
- * order. Every refusal comes before the cooldown, so a bad or stale tap never costs the 15s.
+ * order. Every refusal comes before the cooldown, so a bad or stale tap never starts it.
  * The owner of a playtest table may add `as` (a cat's user id) to send as that cat.
  */
 export const POST: APIRoute = async ({ params, request, locals }) => {
@@ -76,7 +76,7 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
   if (!dev) {
     const cooldown = takeTauntCooldown(gameId, from);
     if (!cooldown.ok) {
-      // The limiter counts its window's last millisecond too; never ask for more than the 15s.
+      // The limiter counts its window's last millisecond too; never ask for more than the cooldown.
       const wait = Math.min(cooldown.retryAfterMs, TAUNT_COOLDOWN_MS);
       return jsonTooSoon(`Wait ${Math.ceil(wait / 1000)}s for the next taunt.`, wait);
     }

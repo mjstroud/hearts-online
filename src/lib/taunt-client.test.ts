@@ -8,12 +8,13 @@ import {
   THROW_LANDS_MS,
   THROW_PX,
   beside,
+  covers as coversCorner,
   flightOf,
   lob,
   lobAt,
   throwsStuckMs,
 } from './taunt-client';
-import { EMOTES, THROWS } from './taunts';
+import { EMOTES, TAUNT_SHOW_MS, THROWS } from './taunts';
 
 // A 360px phone held upright (a 328 × 330 arena) and sideways on the small Android (a 676 × 264 arena).
 const UPRIGHT = { width: 328, height: 330 };
@@ -184,6 +185,12 @@ describe('a throw’s flight', () => {
 });
 
 describe('the throws’ timings', () => {
+  it('keep every taunt up as long: five seconds, flight and fade included', () => {
+    expect(TAUNT_SHOW_MS).toBe(5_000);
+    for (const f of Object.values(FLIGHTS)) expect(f.fly + f.stick).toBeLessThan(TAUNT_SHOW_MS);
+    for (const f of Object.values(FLIGHTS)) expect(f.fly + f.stick).toBeGreaterThan(TAUNT_SHOW_MS - 500);
+  });
+
   it('give every throw a flight of its own, and the emotes none', () => {
     for (const t of THROWS) expect(Object.keys(FLIGHTS)).toContain(t.id);
     for (const t of EMOTES) expect(Object.keys(FLIGHTS)).not.toContain(t.id);
@@ -212,6 +219,23 @@ describe('the throws’ timings', () => {
       // ...and a good half second before it starts to slide off.
       expect(throwsStuckMs() + 500).toBeLessThanOrEqual(f.fly + f.stick);
     }
+  });
+});
+
+describe('whether a bubble that’s up covers a rank corner that has since landed', () => {
+  const corner = { left: 100, top: 100, right: 118, bottom: 128, weight: COVER.corner };
+
+  it('goes by the bubble’s own shape', () => {
+    // Off the corner's own corner, a round bubble clears what a square one that size wouldn't.
+    const [x, y] = [100 - BUBBLE_R + 4, 100 - BUBBLE_R + 4];
+    expect(coversCorner(x, y, corner, null)).toBe(false);
+    expect(coversCorner(x, y, corner, { x: BUBBLE_R, y: BUBBLE_R })).toBe(true);
+    expect(coversCorner(109, 114, corner, null)).toBe(true);
+  });
+
+  it('is no for one beside it', () => {
+    expect(coversCorner(100 - BUBBLE_R - 1, 114, corner, null)).toBe(false);
+    expect(coversCorner(118 + 41, 114, corner, { x: 40, y: 12 })).toBe(false);
   });
 });
 

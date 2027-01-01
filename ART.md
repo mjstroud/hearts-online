@@ -20,7 +20,7 @@ Draw three test pieces, then look at them at real size on the **art bench** befo
 
 Taunts are emoji today. Only a name like `tomato` travels between players, so a drawing can replace an emoji without other changes. Every taunt shows in two places:
 
-- **The tray** opens when you tap an avatar. Each taunt is drawn at 28px on a dark panel, and at 40% strength for the 15 seconds between taunts.
+- **The tray** opens when you tap an avatar. Each taunt is drawn at 28px on a dark panel, and at 40% strength for the 5 seconds between taunts.
 - **At the table**, an emote pops up in a 44px cream circle (#f3ede2) beside the sender's avatar, with the drawing at 28px. A throw is drawn in a 38px box and is only ever shrunk. It starts at 19px, grows up to 38px at the top of its arc, and sticks on the target's avatar at about 22px (20px sideways, 24px on desktop).
 
 **Emotes:** one drawing each, used in both the tray and the bubble.
@@ -41,7 +41,7 @@ Taunts are emoji today. Only a name like `tomato` travels between players, so a 
 - [ ] **Fish.** It flips left to right twice in flight, so no lettering and nothing one-sided. Landed: the fish stuck on, squashed.
 - [ ] **Rose.** It sways and lands tilted 16°, so draw it upright. Landed: the rose resting, not squashed.
 
-Every throw sticks for about a second, then slides off and fades. The code does all the movement (flying, spinning, squashing, sliding), so each drawing only needs its states as separate layers (see [Animated pieces](#animated-pieces)).
+Every throw sticks for about four seconds, then slides off and fades. The code does all the movement (flying, spinning, squashing, sliding), so each drawing only needs its states as separate layers (see [Animated pieces](#animated-pieces)).
 
 - [ ] **Maybe: cat-only taunts.** The roadmap lists these as a maybe: one or two per cat, from their personalities, at the same sizes as above.
 

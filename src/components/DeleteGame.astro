@@ -1,0 +1,71 @@
+---
+import type { GameListItem } from '../lib/types';
+
+/**
+ * Delete a game from the Your games page, for its host: one tap to ask, one to do it. Its page (/games) does
+ * the deleting. A real game being played isn't offered it here, only on its Settings page, so nobody
+ * tidying up loses the season.
+ */
+interface Props {
+  game: GameListItem;
+  /** The part of the page to come back to, and whether its older games were open. */
+  from?: string;
+  older?: boolean;
+}
+const { game, from, older = false } = Astro.props;
+const loses = game.mode === 'normal' && game.handsPlayed > 0;
+---
+
+<details class="del" name="delete-game">
+  <summary class="btn btn-ghost btn-sm" aria-label={`Delete ${game.name}`}>Delete</summary>
+  <form method="post" action="/games" class="panel stack" style="--gap: 10px">
+    <input type="hidden" name="intent" value="delete" />
+    <input type="hidden" name="id" value={game.id} />
+    {from && <input type="hidden" name="from" value={from} />}
+    {older && <input type="hidden" name="older" value="1" />}
+    <p>Delete “{game.name}”{game.players.length > 1 && game.mode === 'normal' && ' for everyone'}? {loses && 'Its scores and stats go too. '}This can’t be undone.</p>
+    <div>
+      <button class="btn btn-danger btn-sm" type="submit">Yes, delete it</button>
+    </div>
+  </form>
+</details>
+
+<style>
+  /* Above the link that covers the whole card or row. */
+  .del {
+    position: static;
+    flex: none;
+  }
+
+  summary {
+    position: relative;
+    z-index: 1;
+    list-style: none;
+  }
+
+  summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .del[open] > summary {
+    border-color: rgb(240 71 91 / 0.4);
+    color: var(--text);
+  }
+
+  /* It opens under its card or row, as wide as that is, so nothing on the page moves. */
+  form {
+    position: absolute;
+    z-index: 3;
+    top: 100%;
+    left: 0;
+    right: 0;
+    margin-top: 4px;
+    scroll-margin-bottom: 16px;
+    padding: 14px 16px;
+    background: var(--surface-3);
+    border-color: rgb(240 71 91 / 0.4);
+    font-size: 14px;
+    /* It quotes the game's name, which can be one long word. */
+    overflow-wrap: anywhere;
+  }
+</style>

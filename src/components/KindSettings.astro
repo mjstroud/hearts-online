@@ -58,14 +58,14 @@ const e = kind === 'euchre' ? (Astro.props.rules as EuchreRules) : null;
           <label class="field">
             <span>Tiles each</span>
             <select class="input" name="tiles">
-              <option value="auto" selected={d.tiles === 'auto'}>7 for two players, 5 for more</option>
-              {[5, 6, 7].map((n) => (
+              <option value="auto" selected={d.tiles === 'auto' || d.tiles === 7}>7</option>
+              {[6, 5].map((n) => (
                 <option value={n} selected={d.tiles === n}>
                   {n}
                 </option>
               ))}
             </select>
-            <small class="hint">Five players get 5 at most. Four with 7 have the whole set.</small>
+            <small class="hint">Five players get 5 at most. Four with 7 have the whole set, so nobody draws.</small>
           </label>
         </div>
         <label class="toggle">

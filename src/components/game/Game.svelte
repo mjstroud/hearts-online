@@ -5,10 +5,10 @@
   import type { ChatMessage } from '../../lib/chat';
   import { CHAT_BESIDE, type ChatControls, type ChatShow, lastChatId, mergeChat, newestEach, routeChat, unreadCount } from '../../lib/chat-client';
   import { type ChatBack, chatBack } from '../../lib/chat-back';
-  import { type Card, cardLabel, isPenaltyCard } from '../../lib/engine/cards';
+  import { type Card, JACK_OF_DIAMONDS, QUEEN_OF_SPADES, cardLabel, isPenaltyCard, penaltyPoints } from '../../lib/engine/cards';
   import type { HandSummary } from '../../lib/engine/view';
   import type { MoveTiming, TimedMove } from '../../lib/latency.svelte';
-  import { SHOT_MS, endedLive, finalTrickHoldMs } from '../../lib/moments';
+  import { LEFT_MS, SHOT_MS, endedLive, finalTrickHoldMs } from '../../lib/moments';
   import { clipToLength } from '../../lib/names';
   import { postJson } from '../../lib/post-json';
   import type { TauntShow } from '../../lib/taunt-client';
@@ -237,7 +237,8 @@
   }
 
   // ----- The end of a hand
-  // Watched live: the final trick stays on the felt for a moment, then any Sun or Moon, then the result.
+  // Watched live: the final trick stays on the felt for a moment, then everyone's last cards if the hand ended
+  // early, then any Sun or Moon, then the result.
   // On a page load or reconnect it goes straight to the result, after a Sun or Moon this device hasn't
   // celebrated yet. A tap anywhere skips ahead. Both are remembered per device (in memory too, in case
   // storage is blocked), so each result opens once and each Sun or Moon plays once.
@@ -262,17 +263,19 @@
    * How far the hand end has got. `held` is the view from before the last card, when we watched it
    * land: after a game's last hand the server sends no table, so the felt stays up from that.
    */
-  let ending = $state.raw<{ hand: HandSummary; stage: 'trick' | 'shot'; held: GameView | null } | null>(null);
+  let ending = $state.raw<{ hand: HandSummary; stage: 'trick' | 'left' | 'shot'; held: GameView | null } | null>(null);
   let endingTimer: ReturnType<typeof setTimeout> | undefined;
   /** A hand ended while the tab was hidden; it plays as a page load when the tab is back. */
   let endedHidden = false;
 
-  // A Sun or Moon is rare, so its banner's code is fetched only when one is coming, during the final
-  // trick's pause. If it can't load (say, an old tab after a deploy), the hand end skips to the result.
-  type CelebrationModule = typeof import('./HandEndCelebration.svelte');
-  let celebration: Promise<CelebrationModule> | undefined;
-  const loadCelebration = () => (celebration ??= import('./HandEndCelebration.svelte'));
-  let Celebration = $state.raw<CelebrationModule['default'] | null>(null);
+  // A Sun or Moon is rare, and so is a hand that ends early, so the code for each is fetched only when one is
+  // coming, during the final trick's pause. If it can't load (say, an old tab after a deploy), the hand end goes on without it.
+  let Celebration = $state.raw<(typeof import('./HandEndCelebration.svelte'))['default'] | null>(null);
+  let celebration: Promise<unknown> | undefined;
+  const loadCelebration = () => (celebration ??= import('./HandEndCelebration.svelte').then((m) => (Celebration = m.default)));
+  let LastCards = $state.raw<(typeof import('./LastCards.svelte'))['default'] | null>(null);
+  let lastCards: Promise<unknown> | undefined;
+  const loadLastCards = () => (lastCards ??= import('./LastCards.svelte').then((m) => (LastCards = m.default)));
 
   // Restaurant mode's check is fetched once the table is a restaurant, so it's ready by the hand's end.
   $effect(() => {
@@ -290,41 +293,68 @@
     resultWaiting = false;
     const shot = hand.number > seen(seenKey, seenInMemory) && (hand.sun ?? hand.moon) !== null && hand.number > seen(shotKey, shotInMemory);
     if (shot) loadCelebration().catch(() => {});
-    ending = { hand, stage: 'trick', held: before };
+    const { left } = hand;
+    const t = before?.table;
+    let held = before;
+    if (left && before && t) {
+      loadLastCards().catch(() => {});
+      // The table stays on this hand until the result, with the cards you had left still in front of you and
+      // the plaques counting the trick that ended it.
+      const { plays, winner } = hand.finalTrick!;
+      const cards = plays.map((p) => p.card);
+      const [queen, jack] = [cards.includes(QUEEN_OF_SPADES), cards.includes(JACK_OF_DIAMONDS)];
+      const won = penaltyPoints(cards) - (jack && hand.jackScored ? 10 : 0);
+      const table = {
+        ...t,
+        myHand: left[t.mySeat ?? -1] ?? [],
+        legal: [],
+        turn: null,
+        handSizes: left.map((cards) => cards.length),
+        pointsTaken: t.pointsTaken.map((p, seat) => (seat === winner ? p + won : p)),
+        queenTakenBy: queen ? winner : t.queenTakenBy,
+        jackTakenBy: jack ? winner : t.jackTakenBy,
+      };
+      held = { ...before, version: view.version, toAct: [], yourTurn: false, moveClock: null, premove: null, table };
+    }
+    ending = { hand, stage: 'trick', held };
+    const next = shot ? showShot : endHand;
     if (before && hand.finalTrick) {
       // Long enough for each of the final trick's messages (auto-finished, the Queen, the Jack) to show.
       const who = { names: view.players.map((p) => p.name), me: view.me.seat, jack: view.settings.jackOfDiamonds };
       const hold = finalTrickHoldMs(before.table, hand.finalTrick, hand, who);
-      endingTimer = setTimeout(() => (shot ? showShot() : endHand()), hold);
-    }
-    else if (shot) showShot();
-    else endHand();
+      endingTimer = setTimeout(left ? () => play('left', loadLastCards(), LEFT_MS, next) : next, hold);
+    } else next();
   }
 
-  function showShot() {
+  /** Show a stage of the hand end for `ms` once its code is here, then go on to `next`. */
+  function play(stage: 'left' | 'shot', code: Promise<unknown>, ms: number, next: () => void) {
     const current = ending;
     if (!current) return;
-    // A download that stalls (a phone between networks) mustn't hold the hand end up: go on without the banner.
-    const giveUp = setTimeout(() => ending === current && endHand(), 3000);
-    loadCelebration().then(
-      (module) => {
-        clearTimeout(giveUp);
-        // Skipped, or another hand ended, while it loaded.
-        if (ending !== current) return;
-        Celebration = module.default;
-        ending = { ...current, stage: 'shot' };
+    const skip = () => {
+      clearTimeout(giveUp);
+      // Skipped, or another hand ended, while it loaded.
+      if (ending !== current) return;
+      // A new object, so this stage can't still turn up if its code comes later.
+      ending = { ...current };
+      next();
+    };
+    // A download that stalls (a phone between networks) mustn't hold the hand end up: go on without it.
+    const giveUp = setTimeout(skip, 3000);
+    code.then(() => {
+      clearTimeout(giveUp);
+      if (ending !== current) return;
+      ending = { ...current, stage };
+      if (stage === 'shot') {
         shotInMemory = current.hand.number;
         remember(shotKey, shotInMemory);
-        // Reduced motion gets a still banner, so it needn't stay as long.
-        // SHOT_MS is shared with the server, whose cats wait for the result before they react.
-        endingTimer = setTimeout(endHand, prefersReducedMotion.current ? 1500 : SHOT_MS);
-      },
-      () => {
-        clearTimeout(giveUp);
-        if (ending === current) endHand();
-      },
-    );
+      }
+      endingTimer = setTimeout(next, ms);
+    }, skip);
   }
+
+  // Reduced motion gets a still banner, so it needn't stay as long.
+  // SHOT_MS and LEFT_MS are shared with the server, whose cats wait for the result before they react.
+  const showShot = () => play('shot', loadCelebration(), prefersReducedMotion.current ? 1500 : SHOT_MS, endHand);
 
   /** The last step (or a skip straight to it): the result, unless this device has already seen it. */
   function endHand() {
@@ -375,8 +405,9 @@
     endHand();
   }
 
-  // After a game's last hand, the felt (and its final trick) stays up until the hand end has played.
-  const tableView = $derived(view.status === 'active' && view.table ? view : ending?.held?.table ? ending.held : null);
+  // After a hand that ended early, or a game's last, the felt (and its final trick) stays up until the hand end has played.
+  const held = $derived(ending?.held?.table ? ending.held : null);
+  const tableView = $derived((ending?.hand.left && held) || (view.status === 'active' && view.table ? view : held));
   const shooter = $derived(ending?.stage === 'shot' ? (ending.hand.sun ?? ending.hand.moon) : null);
 
   function closeResult() {
@@ -889,7 +920,11 @@
     {tauntShown}
     chat={chatControls}
     {chatFeed}
-  />
+  >
+    {#snippet over()}
+      {#if ending?.stage === 'left' && LastCards}<LastCards hand={ending.hand} players={view.players} me={view.me.seat} />{/if}
+    {/snippet}
+  </Table>
 {:else}
   <FinalResults {view} {act} {busy} onShowResult={() => (resultOpen = true)} chat={chatControls} />
 {/if}

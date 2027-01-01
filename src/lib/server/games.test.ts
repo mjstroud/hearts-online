@@ -7,6 +7,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-test-'));
 process.env.DATABASE_PATH = path.join(dir, 'test.db');
 const { sql } = await import('./db');
+const { DELETE } = await import('../../pages/api/games/[id]/index');
 const { createGame, createPlaytest, endGame, getGameView, joinGame, loadGame, performAction, resumeBots, updateSettings } = await import('./games');
 const { normalizeSettings } = await import('../engine/rules');
 const { seatsToAct } = await import('../engine/game');
@@ -148,5 +149,24 @@ describe('move timer', () => {
     vi.advanceTimersByTime(60 * 60_000);
     expect(loadGame(id)!.version).toBe(version);
     expect(getGameView(id, alice)!.moveClock).toBeNull();
+  });
+});
+
+describe('DELETE /api/games/:id', () => {
+  const ask = async (id: string, userId: number) => {
+    const res = (await DELETE({ params: { id }, locals: { user: { id: userId } } } as never)) as Response;
+    return { status: res.status, ...(await res.json()) };
+  };
+
+  it('deletes the game for everyone, when its host asks and not otherwise', async () => {
+    const { id, alice, bob } = startTable(null);
+    const outsider = addUser();
+    expect(await ask(id, outsider)).toEqual({ status: 404, error: 'Game not found.' });
+    expect(await ask(id, bob)).toEqual({ status: 403, error: 'Only the game’s owner can delete it.' });
+    expect(loadGame(id)).not.toBeNull();
+    expect(await ask(id, alice)).toEqual({ status: 200, ok: true });
+    expect(loadGame(id)).toBeNull();
+    // Asked twice, like a game that never was.
+    expect(await ask(id, alice)).toEqual({ status: 404, error: 'Game not found.' });
   });
 });

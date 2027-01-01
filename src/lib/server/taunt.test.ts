@@ -208,25 +208,25 @@ describe('POST /api/games/:id/taunt', () => {
     expect(await send(id, guest, { taunt: 'laugh' })).toEqual(refused);
   });
 
-  it('allows one taunt per person every 15s, emotes and throws together', async () => {
+  it('allows one taunt per person every 5s, emotes and throws together', async () => {
     const { id, host, users } = table();
     expect((await send(id, host, { taunt: 'cool' })).status).toBe(200);
 
     const tooSoon = await send(id, host, { taunt: 'fish', to: users[1] });
     expect(tooSoon).toEqual({
       status: 429,
-      body: { error: 'Wait 15s for the next taunt.', retryAfterMs: TAUNT_COOLDOWN_MS },
-      retryAfter: '15',
+      body: { error: 'Wait 5s for the next taunt.', retryAfterMs: TAUNT_COOLDOWN_MS },
+      retryAfter: '5',
     });
     // Everyone else has their own.
     expect((await send(id, users[1], { taunt: 'sob' })).status).toBe(200);
 
-    vi.advanceTimersByTime(10_000);
+    vi.advanceTimersByTime(3_000);
     const later = await send(id, host, { taunt: 'cool' });
-    expect([later.status, later.body.retryAfterMs, later.retryAfter]).toEqual([429, 5_001, '6']);
+    expect([later.status, later.body.retryAfterMs, later.retryAfter]).toEqual([429, 2_001, '3']);
     expect(later.body.retryAfterMs).toBeLessThanOrEqual(TAUNT_COOLDOWN_MS);
 
-    vi.advanceTimersByTime(5_001); // the window's last millisecond still counts
+    vi.advanceTimersByTime(2_001); // the window's last millisecond still counts
     expect((await send(id, host, { taunt: 'fish', to: users[1] })).status).toBe(200);
   });
 

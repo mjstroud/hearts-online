@@ -72,7 +72,7 @@ export function hold<T extends { at: number }>(held: readonly T[], item: T): T[]
  * A taunt that already played stays played either way. `before` is the cooldown from before the tap.
  */
 export function sendOutcome({ ok, status, data }: PostResult, before: number, now: number): { until: number | null; forget: boolean; toast: string | null } {
-  // Counted from the answer, not the tap: the server's 15s began when the request reached it, so a
+  // Counted from the answer, not the tap: the server's cooldown began when the request reached it, so a
   // countdown from the tap would open the tray a moment early and the next tap would be refused.
   if (ok) return { until: typeof data.cooldownMs === 'number' ? now + data.cooldownMs : null, forget: false, toast: null };
   // Timed out: it may have landed (so the cooldown stays), and its echo may still come, so the id stays.

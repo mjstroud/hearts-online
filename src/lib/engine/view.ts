@@ -1,4 +1,4 @@
-import { type Card, JACK_OF_DIAMONDS, QUEEN_OF_SPADES, isHeart, isPenaltyCard, penaltyPoints } from './cards';
+import { type Card, JACK_OF_DIAMONDS, QUEEN_OF_SPADES, isHeart, isPenaltyCard, penaltyPoints, sortCards } from './cards';
 import type { GameState } from './game';
 import { type HandPhase, type Trick, legalPlays } from './hand';
 import { type GameSettings, PASS_COUNT, passLabel } from './rules';
@@ -75,10 +75,22 @@ export interface HandSummary {
   /** The first trick the server played out because nothing left could score, or null. */
   autoFrom: number | null;
   /**
+   * With autoFrom only: the cards everyone still held then, by seat, for the table to turn face up. The hand
+   * is over and its crib is above, so nothing here is a secret any more.
+   */
+  left?: Card[][];
+  /**
    * Display names by seat for this hand, filled in by the server only when they differ from who
    * sits there now (someone who played it was removed since).
    */
   names?: string[];
+}
+
+/** What each seat still held when the server took over: the cards it then played out, lowest first in each suit. */
+function cardsLeft(r: HandRecord): Card[][] {
+  const left = Array.from({ length: r.numPlayers }, (): Card[] => []);
+  for (const t of r.tricks.slice(r.autoFrom! - 1)) for (const p of t.plays) left[p.seat].push(p.card);
+  return left.map((cards) => sortCards(cards));
 }
 
 export function summarizeHand(r: HandRecord): HandSummary {
@@ -102,6 +114,7 @@ export function summarizeHand(r: HandRecord): HandSummary {
     sun: r.sun,
     finalTrick: last ? { leader: last.leader, plays: last.plays, winner: last.winner } : null,
     autoFrom: r.autoFrom ?? null,
+    ...(r.autoFrom && { left: cardsLeft(r) }),
   };
 }
 

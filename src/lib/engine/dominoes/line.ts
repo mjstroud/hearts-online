@@ -17,7 +17,7 @@ export const fits = (tile: Tile, pip: number): boolean => half(tile, 0) === pip 
 
 /** Tiles each at the start: what the host asked for, cut to what 28 can give. That may leave nothing to draw. */
 export function tilesEach(rules: DominoRules, players: number): number {
-  const asked = rules.tiles === 'auto' ? (players === 2 ? 7 : 5) : rules.tiles;
+  const asked = rules.tiles === 'auto' ? 7 : rules.tiles;
   return Math.min(asked, Math.floor(28 / players));
 }
 

@@ -216,14 +216,15 @@ function serverPlays(game: GameRecord, players: SeatedPlayer[]): (seat: number) 
 }
 
 /**
- * The one card a person on turn could play, when that's all they can do. A
- * follower's goes down at once, like a queued card (playQueued); a lead waits the cats' pause, so the
- * finished trick can be seen. Kept out of serverPlays on purpose: that would stop the move clock and
- * drop them from "waiting on" for the whole table, which says their hand is down to one choice.
+ * The one card a person on turn could play, when that's all they can do: it plays itself, unless the host
+ * has switched that off. It waits about as long as a person takes (FORCED_EXTRA_MS), because a card that's
+ * down the instant their turn comes says they had no choice, so they're out of that suit. Kept out of
+ * serverPlays for the same reason: that would stop the move clock and drop them from "waiting on" for the
+ * whole table.
  */
 function onlyPlay(game: GameRecord, players: SeatedPlayer[]): Card | null {
   const hand = game.state?.hand;
-  if (game.status !== 'active' || !hand || hand.phase !== 'playing' || hand.turn === null) return null;
+  if (!game.settings.autoPlay || game.status !== 'active' || !hand || hand.phase !== 'playing' || hand.turn === null) return null;
   if (game.mode === 'playtest' && game.dev.botMode === 'manual') return null;
   // The final trick, the cats and anyone a cat is sitting in for are serverPlays' business.
   if (isFinalTrick(hand) || !players[hand.turn] || players[hand.turn].isBot || game.state?.autopilot?.[hand.turn]) return null;
@@ -782,7 +783,7 @@ function publishRematchSource(rematchId: string) {
   }
 }
 
-/** "Sunday", then "Sunday rematch", then "Sunday rematch 2". Plain ASCII: deleting a game means typing its name. */
+/** "Sunday", then "Sunday rematch", then "Sunday rematch 2". */
 export function rematchName(name: string): string {
   const m = /^(.*\S) rematch(?: (\d+))?$/iu.exec(name);
   const suffix = m ? ` rematch ${Number(m[2] ?? 1) + 1}` : ' rematch';
@@ -919,7 +920,7 @@ function settle(game: GameRecord, result: ActionResult, players: SeatedPlayer[])
   }
 }
 
-/** Settle a move, then play any queued or forced cards it brought round. Every way a card is played comes through here. */
+/** Settle a move, then play any queued cards it brought round. Every way a card is played comes through here. */
 function applyResult(game: GameRecord, result: ActionResult | null, players: SeatedPlayer[]) {
   if (!result) return;
   settle(game, result, players);
@@ -928,35 +929,31 @@ function applyResult(game: GameRecord, result: ActionResult | null, players: Sea
 
 /**
  * The moment a seat's turn arrives, its queued card goes down, in the same update as the move
- * that brought the turn round (and the next seat's too, if that one is queued as well). A follower
- * with only one card to play counts as having queued it, so the table can't tell the two apart.
+ * that brought the turn round (and the next seat's too, if that one is queued as well). A forced card
+ * nobody queued waits for the computer players' timer instead (onlyPlay).
  * Never throws: the move that got here stands either way.
  */
 function playQueued(game: GameRecord, players: SeatedPlayer[]) {
   const state = game.state;
   const hand = state?.hand;
   const queued = premoves.get(game.id);
-  if (!state || !hand) return;
+  if (!state || !hand || !queued) return;
   try {
     while (game.status === 'active' && state.hand === hand && hand.phase === 'playing' && hand.turn !== null) {
       const seat = hand.turn;
       const player = players[seat];
       if (!player || player.isBot) break;
-      const forced = hand.current?.plays.length ? onlyPlay(game, players) : null;
-      const entry = queued?.get(player.userId);
-      queued?.delete(player.userId);
-      if (!forced) {
-        if (!entry || entry.hand !== hand.number || entry.trick !== hand.tricks.length + 1 || state.autopilot?.[seat]) break;
-        if (!legalPlays(hand, seat, game.settings).includes(entry.card)) break;
-      }
-      // A forced card was nobody's decision, so undo goes past it.
-      remember(game.id, snapshot(game, forced ? 'bot' : 'you'));
-      settle(game, gamePlay(state, seat, forced ?? entry!.card, game.settings), players);
+      const entry = queued.get(player.userId);
+      queued.delete(player.userId);
+      if (!entry || entry.hand !== hand.number || entry.trick !== hand.tricks.length + 1 || state.autopilot?.[seat]) break;
+      if (!legalPlays(hand, seat, game.settings).includes(entry.card)) break;
+      remember(game.id, snapshot(game, 'you'));
+      settle(game, gamePlay(state, seat, entry.card, game.settings), players);
     }
   } catch (err) {
     console.error(`Failed to play a queued card in game ${game.id}`, err);
   }
-  if (queued?.size === 0 && premoves.get(game.id) === queued) premoves.delete(game.id);
+  if (queued.size === 0 && premoves.get(game.id) === queued) premoves.delete(game.id);
 }
 
 /**
@@ -1103,7 +1100,7 @@ export function validSettings(input: unknown, kind: GameKind | null): input is P
     if (kind !== 'hearts' && !SHARED_SETTINGS.includes(key as keyof GameSettings)) return false;
     if (key === 'scoreLimit') return value === null || (Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 1_000_000);
     if (key === 'moveTimer') return value === null || MOVE_TIMER_OPTIONS.includes(value as number);
-    // Forced cards always play themselves now.
+    // The last trick always plays itself.
     if (key === 'autoPlayLast') return false;
     // Every other setting is a switch.
     return Object.hasOwn(DEFAULT_SETTINGS, key) && typeof DEFAULT_SETTINGS[key as keyof GameSettings] === 'boolean' && typeof value === 'boolean';
@@ -1571,11 +1568,15 @@ export function endGame(gameId: string, userId: number, mode: EndMode, forHand?:
   publish(gameId);
 }
 
-export function deleteGame(gameId: string, userId: number) {
+/** `tidying` is the Your games page, which may be hours old: a game dealt or reopened since then isn't deleted from there. */
+export function deleteGame(gameId: string, userId: number, { tidying = false } = {}) {
   transaction(() => {
     const game = loadGame(gameId);
     if (!game) return;
     if (game.ownerId !== userId) throw new GameError('Only the game’s owner can delete it.', 403);
+    if (tidying && game.mode === 'normal' && game.status === 'active') {
+      throw new GameError('That game is being played now, so it can only be deleted from its Settings page.', 409);
+    }
     sql('DELETE FROM games WHERE id = ?').run(gameId);
   });
   clearBotTimer(gameId);
@@ -1682,6 +1683,11 @@ const BOT_DELAYS: Record<DevSettings['speed'], [number, number, number]> = {
   slow: [2000, 3000, 9000],
 };
 const PACES = { move: 0, closed: 1, dealt: 2 } as const;
+/**
+ * Added to that pause for a person's forced card (onlyPlay), somewhere between the two, picked afresh each
+ * time: about as long as a person takes over an easy card, and not the same every time.
+ */
+export const FORCED_EXTRA_MS: readonly [number, number] = [600, 2600];
 
 /** Cancel any pending computer move or move-timer check, then plan the next one. */
 function rescheduleBots(gameId: string) {
@@ -1697,12 +1703,17 @@ export function scheduleBots(gameId: string, retryDelay?: number) {
     if (game.mode === 'playtest' && game.dev.botMode === 'manual') return;
     const players = getPlayers(gameId);
     let delay: number;
-    if (onTurn(game).some(serverPlays(game, players)) || onlyPlay(game, players)) {
+    const forced = onlyPlay(game, players) !== null;
+    if (forced || onTurn(game).some(serverPlays(game, players))) {
       // Linger a bit longer right after a trick closes so people can see it (the final trick waits the same).
       const hand = game.state?.hand;
       const closed = hand?.phase === 'playing' && hand.current?.plays.length === 0 && hand.tricks.length > 0;
       const pace = game.play ? engineFor(game.kind)!.pace(game.play) : closed ? 'closed' : 'move';
-      delay = retryDelay ?? BOT_DELAYS[game.mode === 'playtest' ? game.dev.speed : 'normal'][PACES[pace]];
+      const speed = game.mode === 'playtest' ? game.dev.speed : 'normal';
+      const [least, most] = FORCED_EXTRA_MS;
+      // Nobody at a playtest table to keep it from, so on fast it doesn't dawdle.
+      const extra = forced && speed !== 'fast' ? least + secureRng(most - least + 1) : 0;
+      delay = retryDelay ?? BOT_DELAYS[speed][PACES[pace]] + extra;
     } else {
       // Waiting on people: wake up when the move timer runs out (if there is one).
       const deadline = moveDeadline(game, players);
@@ -1759,7 +1770,7 @@ function botTurn(gameId: string): { changed: boolean; events: TableEvent[]; team
     let events: TableEvent[] = [];
     let changed = false;
 
-    // A forced lead, or a forced card left waiting by a restart or an undo.
+    // Somebody's only card.
     const forced = onlyPlay(game, players) !== null;
     const deadline = moveDeadline(game, players);
     if (!forced && deadline !== null && now() >= deadline) {

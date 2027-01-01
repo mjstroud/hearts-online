@@ -63,11 +63,11 @@ function against(state: DominoState, tile: Tile, other: Tile, rules: DominoRules
 describe('the deal', () => {
   it('gives the tiles each table asks for, cut to what the set can deal', () => {
     const each = (rules: Partial<DominoRules>) => [2, 3, 4, 5].map((n) => tilesEach(rulesWith(rules), n));
-    expect(each({})).toEqual([7, 5, 5, 5]);
-    expect(each({ draw: true })).toEqual([7, 5, 5, 5]);
+    // Four players with 7 have the whole set out, so nobody can draw.
+    expect(each({})).toEqual([7, 7, 7, 5]);
+    expect(each({ draw: true })).toEqual([7, 7, 7, 5]);
     expect(each({ tiles: 5 })).toEqual([5, 5, 5, 5]);
     expect(each({ tiles: 6 })).toEqual([6, 6, 6, 5]);
-    // Four players with 7 have the whole set out, so nobody can draw. The host asked for that.
     expect(each({ tiles: 7 })).toEqual([7, 7, 7, 5]);
   });
 
@@ -512,7 +512,8 @@ describe('hidden tiles', () => {
     let draws = 0;
     for (const spinner of SPINNERS) {
       for (const draw of [true, false]) {
-        const rules = rulesWith({ spinner, teams, draw });
+        // Drawing needs tiles left over at every table, so five each. Otherwise the usual deal.
+        const rules = rulesWith({ spinner, teams, draw, tiles: draw ? 5 : 'auto' });
         const rng = seeded(numPlayers * 31 + 7);
         const shuffling = seeded(99);
         const state = dominoes.newGame(numPlayers, rules, rng);
