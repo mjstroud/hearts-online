@@ -19,9 +19,14 @@ const toggles: { name: keyof GameSettings; title: string; body: string }[] = [
 ];
 const pace: { name: keyof GameSettings; title: string; body: string }[] = [
   {
+    name: 'autoPlay',
+    title: 'Play forced cards for you',
+    body: 'When there’s only one card you can play, it goes down on its own after a short pause, so it isn’t obvious you had no choice. Off, you play it yourself. The last trick always plays itself.',
+  },
+  {
     name: 'autoFinish',
     title: 'End hands early',
-    body: 'Once nobody can take any more points, as everyone can see from the cards played, the rest is played out at once.',
+    body: 'Once nobody can take any more points, as everyone can see from the cards played, everyone’s last cards are shown and the hand is over.',
   },
 ];
 ---
@@ -64,6 +69,7 @@ const pace: { name: keyof GameSettings; title: string; body: string }[] = [
   }
 </fieldset>
 <input type="hidden" name="paceForm" value="1" />
+<input type="hidden" name="forcedForm" value="1" />
 
 <fieldset class="stack rules" disabled={locked}>
   <legend class="label">House rules {locked && <span class="faint">· locked once cards are dealt</span>}</legend>

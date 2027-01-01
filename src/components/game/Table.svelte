@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
+  import { type Snippet, onMount, untrack } from 'svelte';
   import { prefersReducedMotion } from 'svelte/motion';
   import { type Card, QUEEN_OF_SPADES, SUIT_SYMBOL, cardLabel, isPenaltyCard, suitOf } from '../../lib/engine/cards';
   import { type Trick, followPlays, queueSuit, trickWinner } from '../../lib/engine/hand';
@@ -85,6 +85,8 @@
     chat?: ChatControls;
     /** Chat previews to draw on their senders' avatars, newest last. */
     chatFeed?: ChatShow[];
+    /** Drawn over the table: everyone's last cards, when a hand ends early. */
+    over?: Snippet;
   }
   let {
     view,
@@ -103,6 +105,7 @@
     tauntShown,
     chat,
     chatFeed = [],
+    over,
   }: Props = $props();
 
   // Birthday mode (birthday.ts): its confetti and banner load only at a table where someone has a birthday.
@@ -206,8 +209,11 @@
   function clickCard(card: Card) {
     if (busy) return;
     if (onlyCard) {
-      // It's going down anyway; on your turn a tap just saves the wait.
-      if (myTurn && card === onlyCard) play(card);
+      // It's going down anyway: a tap saves the wait, now or (queued) the moment your turn comes. So a card that's
+      // down at once doesn't say its player had a choice, any more than one that takes a while says they didn't.
+      if (card !== onlyCard) return;
+      if (myTurn) play(card);
+      else if (view.premove !== card) queueCard(card);
       return;
     }
     if (needPass) {
@@ -553,7 +559,7 @@
   });
 
   // Everyone holds the same number of cards, so one counter covers the whole table.
-  const tricksLeft = $derived(t.phase === 'playing' ? t.totalTricks - t.trickNumber + 1 : t.totalTricks);
+  const tricksLeft = $derived(finalHand?.left?.[0].length ?? (t.phase === 'playing' ? t.totalTricks - t.trickNumber + 1 : t.totalTricks));
 
   // You sit at the bottom, so "left" is screen-left.
   function passArrow(label: string): string {
@@ -580,9 +586,9 @@
   const qSuit = $derived(t.phase === 'playing' && me !== null ? queueSuit(t.current, t.trickNumber === 1, me, t.turn) : null);
   const canQueue = $derived(qSuit !== null && !myTurn && !onAutopilot && !lastAuto && !finalTrick);
   const queueable = $derived(canQueue && qSuit ? followPlays(t.myHand, qSuit, t.trickNumber === 1, view.settings) : []);
-  /** The one card you could play: the server plays it for you, so it's marked as queued with no way to cancel. */
+  /** The one card you could play: the server plays it for you (unless the host switched that off), so it's marked as queued with no way to cancel. */
   const onlyCard = $derived.by(() => {
-    if (manualBots || onAutopilot || lastAuto || finalTrick) return null;
+    if (!view.settings.autoPlay || manualBots || onAutopilot || lastAuto || finalTrick) return null;
     const choices = myTurn ? t.legal : queueable;
     return choices.length === 1 ? choices[0] : null;
   });
@@ -599,6 +605,8 @@
 
   const hint = $derived.by(() => {
     if (me === null) return 'You are watching this game.';
+    // The hand-end sequence is holding a hand that ended early.
+    if (finalHand?.left) return 'No points left, so the hand is over.';
     if (onAutopilot) {
       if (everyoneAway) return 'Everyone stepped away, so the table is paused until someone is back.';
       return 'You ran out of time, so a cat is playing for you until you’re back.';
@@ -614,7 +622,7 @@
     }
     // A tap on your last card still plays it, but there's no need.
     if (lastAuto) return iPlayed ? 'Last trick · the cards play themselves' : 'Last trick · your card plays itself';
-    if (onlyCard) return `${cardLabel(onlyCard)} is your only play, so it plays itself`;
+    if (onlyCard) return `${cardLabel(onlyCard)} ${view.premove === onlyCard ? 'plays when it’s your turn' : 'is your only play. Tap it, or it plays itself.'}`;
     if (myTurn) {
       if (leading) {
         if (t.trickNumber === 1) return `Lead the ${cardLabel(t.legal[0])} to open the hand.`;
@@ -854,7 +862,7 @@
         <Taunts
           feed={tauntFeed}
           {chatFeed}
-          trickKey={`${t.handNumber}.${t.trickNumber}.${t.current?.plays.length ?? 0}`}
+          trickKey={`${t.handNumber}.${feltKey}.${settled}`}
           tray={trayFor}
           cooldownUntil={tauntCooldown}
           send={sendTaunt}
@@ -862,6 +870,8 @@
           shown={tauntShown}
         />
       {/if}
+
+      {@render over?.()}
 
       {#if inspected}
         {@const done = inspected.winner !== null}
@@ -894,7 +904,8 @@
         <p class="hint" class:mine={(myTurn || needPass || onAutopilot) && !lastAuto && !onlyCard} aria-live="polite">
           {#if queueHint}<span class="hint-nm">{nameOf(t.turn)}</span> is up. Tap a card to play it when it’s your turn.{:else}{hint}{/if}
         </p>
-        {#if onAutopilot}
+        <!-- Not while the end of a hand holds this table: a tap there skips ahead, and a disabled button would swallow it. -->
+        {#if onAutopilot && t !== finalBefore}
           <button class="btn btn-primary act" disabled={busy} onclick={() => act({ type: 'resume' })}>
             I’m back<span class="act-long">, give me my seat</span>
           </button>
@@ -929,7 +940,7 @@
               fresh={fresh(card)}
               jackScored={view.settings.jackOfDiamonds}
               onclick={needPass || myTurn || canQueue ? () => clickCard(card) : undefined}
-              disabled={busy || !(needPass || (onlyCard ? myTurn && card === onlyCard : canPick || card === queuedCard))}
+              disabled={busy || !(needPass || (onlyCard ? card === onlyCard && (myTurn || view.premove !== card) : canPick || card === queuedCard))}
             />
           </div>
         {/each}

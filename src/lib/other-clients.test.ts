@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dominoBoard, dominoLines, finishDominoes, predictDominoes, totalsAfter } from './dominoes-client';
+import { dominoBoard, dominoLines, finishDominoes, justScored, predictDominoes, totalsAfter } from './dominoes-client';
 import type { Rng } from './engine/cards';
 import { dominoes } from './engine/dominoes/engine';
 import { DEFAULT_DOMINO_RULES, type DominoRules, type DominoSummary } from './engine/dominoes/types';
@@ -139,6 +139,40 @@ describe('a domino table in the browser', () => {
     expect([...said]).toEqual(
       expect.arrayContaining(['You score #', 'P# scores #', 'P# scores #, double for #', 'You have one tile left', 'P# has one tile left', 'P# scores #, one tile left']),
     );
+  });
+
+  it('pops up the points a tile made, once, for whoever made them', () => {
+    let scores = 0;
+    playOut(D, 3, DEFAULT_DOMINO_RULES, 4, 1000, ({ seat, move, before, after }) => {
+      const [was, now] = [dominoBoard(before[0])!, dominoBoard(after[0])];
+      if (!now || now.handNumber !== was.handNumber) return;
+      const made = now.points[seat] - was.points[seat];
+      const popped = justScored(was, now);
+      expect(popped).toEqual(made ? { tile: (move as { tile: string }).tile, points: made } : null);
+      if (!popped) return;
+      scores++;
+      // The server's word on your own tile, and a tile taken back, are no news.
+      expect(justScored(now, now)).toBeNull();
+      expect(justScored(now, was)).toBeNull();
+      expect(justScored(null, now)).toBeNull();
+    });
+    expect(scores).toBeGreaterThan(3);
+  });
+
+  it('says a pass, and nothing when one is undone', () => {
+    const names = (s: number) => (s === 0 ? 'You' : `P${s}`);
+    let passes = 0;
+    playOut(D, 3, DEFAULT_DOMINO_RULES, 4, 1000, ({ move, before, after }) => {
+      const [was, now] = [dominoBoard(before[0])!, dominoBoard(after[0])];
+      if (!now || now.handNumber !== was.handNumber || (move as { type: string }).type !== 'pass') return;
+      passes++;
+      expect(dominoLines(was, now, names, 0)).toHaveLength(1);
+      // The tile before it is on top again, but it scored a while ago.
+      if (was.recent.at(-1)?.type !== 'play') return;
+      expect(justScored(now, was)).toBeNull();
+      expect(dominoLines(now, was, names, 0)).toEqual([]);
+    });
+    expect(passes).toBeGreaterThan(3);
   });
 
   it('packs a board and puts it back together', () => {

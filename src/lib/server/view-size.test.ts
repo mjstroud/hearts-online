@@ -9,7 +9,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-view-size-test-'));
 process.env.DATABASE_PATH = path.join(dir, 'test.db');
 const { sql } = await import('./db');
 const { createGame, getGameView, joinGame, loadGame, performAction } = await import('./games');
-const { normalizeSettings } = await import('../engine/rules');
+const { cardsPerPlayer, normalizeSettings } = await import('../engine/rules');
 const { seatsToAct } = await import('../engine/game');
 const { GAME_NAME_MAX } = await import('../names');
 
@@ -66,9 +66,12 @@ function largestUpdate(numPlayers: number) {
     if (i > 200) throw new Error('The first hand never finished.');
     step(id, users);
   }
-  // A season's running totals run to four digits.
+  // A season's running totals run to four digits. And a hand that ended early tells everyone the cards that were
+  // left, as long as it's the last hand: here from trick 2, sooner than one ever could.
   const state = loadGame(id)!.state!;
-  sql('UPDATE games SET state = ? WHERE id = ?').run(JSON.stringify({ ...state, scores: state.scores.map((s, seat) => s + 2000 + 111 * seat) }), id);
+  const lastHand = { ...state.lastHand!, autoFrom: 2 };
+  sql('UPDATE games SET state = ? WHERE id = ?').run(JSON.stringify({ ...state, lastHand, scores: state.scores.map((s, seat) => s + 2000 + 111 * seat) }), id);
+  expect(getGameView(id, users[0])!.lastHand!.left!.every((cards) => cards.length === cardsPerPlayer(numPlayers) - 1)).toBe(true);
 
   let largest = { bytes: 0, where: '' };
   const measure = () => {

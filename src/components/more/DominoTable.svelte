@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import { dominoBoard, dominoLines, wentBack, wouldScore } from '../../lib/dominoes-client';
+  import { dominoBoard, dominoLines, justScored, wentBack } from '../../lib/dominoes-client';
   import { layoutLine, spread } from '../../lib/domino-layout';
   import type { DominoRules, Place, Tile as TileId } from '../../lib/engine/dominoes/types';
   import { fly, scale } from '../../lib/motion';
@@ -24,9 +24,12 @@
   const myTurn = $derived(!ui.ended && !over && me !== null && b.turn === me && !view.players[me]?.autopilot);
   const moves = $derived(b.handNumber * 100 + b.line.length + (28 - b.boneyard) + (b.recent.at(-1)?.type === 'pass' ? 1 : 0));
 
-  // ----- What just happened, said over the felt; and whether the newest tile slides in.
+  // ----- What just happened, said over the felt; the points it made, popping up off the tile; and whether the newest tile slides in.
   const watcher = createWatcher();
   const sayer = createSayer();
+  const POP_MS = 2000;
+  let scored = $state.raw<{ tile: TileId; points: number } | null>(null);
+  let popTimer: ReturnType<typeof setTimeout> | undefined;
   let prev = untrack(() => b);
   let live = $state(false);
   $effect.pre(() => {
@@ -38,9 +41,17 @@
     untrack(() => {
       if (next === prev) return;
       const lines = live ? dominoLines(prev, next, nameOf, me) : [];
+      const points = live ? justScored(prev, next) : null;
+      if (points) {
+        scored = points;
+        clearTimeout(popTimer);
+        popTimer = setTimeout(() => (scored = null), POP_MS);
+      }
       // A new hand, or a move taken back: what was said isn't so any more.
-      if (prev.handNumber !== next.handNumber || wentBack(prev, next)) sayer.hush();
-      else if (ui.ended) sayer.finish(...lines);
+      if (prev.handNumber !== next.handNumber || wentBack(prev, next)) {
+        sayer.hush();
+        scored = null;
+      } else if (ui.ended) sayer.finish(...lines);
       else sayer.say(...lines);
       prev = next;
     });
@@ -51,6 +62,7 @@
     return () => {
       document.removeEventListener('visibilitychange', back);
       sayer.hush();
+      clearTimeout(popTimer);
     };
   });
 
@@ -70,16 +82,22 @@
   });
   const placesOf = (tile: TileId): Place[] => (myTurn ? (b.legal.find((l) => l.tile === tile)?.places ?? []) : []);
   const places = $derived(picked ? placesOf(picked) : []);
-  const pays = (tile: TileId, p: Place) => wouldScore(b, tile, p, rules);
-  /** The places to tap for the picked tile, each with what it would score. */
+  /** The places to tap for the picked tile. What each would score is for you to work out: the table says only once it's down. */
   const goals = $derived.by(() => {
     if (!picked || !layout || places.length < 2) return [];
     const spots = places.flatMap((place) => {
       const spot = layout.open.find((o) => o.on === place.on && o.exit === place.exit);
-      const points = pays(picked!, place);
-      return spot ? [{ x: spot.x, y: spot.y, place, points, wide: points ? 30 + 9 * String(points).length : 32 }] : [];
+      return spot ? [{ x: spot.x, y: spot.y, place, wide: 32 }] : [];
     });
     return spread(spots, width, height);
+  });
+  /** Where the points pop up: just over the tile that made them, or just under it at the top of the felt. */
+  const pop = $derived.by(() => {
+    const i = scored && layout ? b.line.findIndex((p) => p.tile === scored!.tile) : -1;
+    if (i < 0) return null;
+    const { x, y, turn } = layout!.tiles[i];
+    const clear = layout!.unit * (turn % 180 ? 0.5 : 1) + 24;
+    return { x: Math.min(Math.max(x, 48), width - 48), y: y - clear < 20 ? y + clear : y - clear };
   });
   const finePointer = typeof window !== 'undefined' && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
@@ -92,7 +110,11 @@
     const to = placesOf(tile);
     if (ui.busy || !to.length) return;
     if (to.length === 1 && (finePointer || picked === tile)) play(tile, to[0]);
-    else picked = picked === tile ? null : tile;
+    else {
+      picked = picked === tile ? null : tile;
+      // The last tile's points make way for the places to tap.
+      if (to.length > 1) scored = null;
+    }
   }
 
   const hint = $derived.by(() => {
@@ -129,17 +151,22 @@
         </div>
       {/each}
       {#each goals as g (`${g.place.on}.${g.place.exit}`)}
-        <!-- Only points get a number: a bare pip count would look like a score. -->
         <button
-          class="goal num"
+          class="goal"
           style={at(g)}
-          aria-label={`On the ${tileName(b.line[g.place.on].tile)}${g.points ? `, for ${g.points}` : ''}`}
+          aria-label={`On the ${tileName(b.line[g.place.on].tile)}`}
           disabled={ui.busy}
           onclick={() => play(picked!, g.place)}
         >
-          <span in:scale={{ start: 0.7, duration: 140 }}>{g.points ? `+${g.points}` : ''}</span>
+          <span in:scale={{ start: 0.7, duration: 140 }}></span>
         </button>
       {/each}
+      {#if scored && pop}
+        {#key scored}
+          <!-- The line of words says it to a screen reader. -->
+          <div class="scored num" style={`${at(pop)}; --ms: ${POP_MS}ms`} data-overlay="points" aria-hidden="true"><span>+{scored.points}</span></div>
+        {/key}
+      {/if}
     {/if}
     {#if !b.line.length}
       <div class="lead"><strong>{nameOf(b.leader)} {b.leader === me ? 'lead' : 'leads'}</strong><span>Any tile opens the hand</span></div>
@@ -164,26 +191,21 @@
 
 {#snippet action()}
   {#if picked && places.length === 1}
-    {@const points = pays(picked, places[0])}
-    <button class="btn btn-primary act" disabled={ui.busy} onclick={() => play(picked!, places[0])}>Play it{points ? ` for ${points}` : ''}</button>
+    <button class="btn btn-primary act" disabled={ui.busy} onclick={() => play(picked!, places[0])}>Play it</button>
   {/if}
 {/snippet}
 
 {#snippet hand()}
   <div class="hand tiles" style={`--per: ${perRow}; --all: ${Math.max(1, b.myHand.length)}`}>
     {#each b.myHand as tile (tile)}
-      {@const to = placesOf(tile)}
-      {@const can = to.length > 0}
-      <!-- With more than one place to go, each spot on the table says what it's worth. -->
-      {@const points = to.length === 1 ? pays(tile, to[0]) : 0}
+      {@const can = placesOf(tile).length > 0}
       <button
         class="mine"
         class:picked={picked === tile}
         class:dimmed={myTurn && !b.stuck && !can}
         class:fresh={b.drew.includes(tile)}
         aria-pressed={picked === tile}
-        aria-label={`${tileName(tile)}${points ? `, for ${points}` : ''}`}
-        title={points ? `Scores ${points}` : undefined}
+        aria-label={tileName(tile)}
         disabled={ui.busy || !can}
         onclick={() => tap(tile)}
         in:scale={{ start: 0.6, duration: live ? 200 : 0 }}
@@ -252,27 +274,66 @@
   }
 
   .goal span {
-    display: grid;
-    place-items: center;
-    min-width: 32px;
+    display: block;
+    width: 32px;
     height: 32px;
-    padding: 0 7px;
     border: 3px solid var(--gold);
     border-radius: 99px;
-    background: #1d1b19;
-    color: var(--gold);
-    font-size: 14px;
-    font-weight: 800;
-    box-shadow: 0 4px 14px rgb(0 0 0 / 0.45);
-  }
-
-  .goal span:empty {
     background: rgb(29 27 25 / 0.3);
+    box-shadow: 0 4px 14px rgb(0 0 0 / 0.45);
   }
 
   .goal:hover span {
     background: var(--gold);
+  }
+
+  /* Points just made. It pops, holds long enough to read, then floats off. */
+  .scored {
+    position: absolute;
+    z-index: 3;
+    left: 0;
+    top: 0;
+    pointer-events: none;
+  }
+
+  .scored span {
+    display: block;
+    padding: 3px 14px;
+    border-radius: 99px;
+    background: var(--gold);
     color: #1d1b19;
+    font-family: var(--font-display);
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1.25;
+    box-shadow: 0 6px 20px rgb(0 0 0 / 0.45);
+    animation: scored var(--ms) var(--ease) both;
+  }
+
+  @keyframes scored {
+    from {
+      opacity: 0;
+      transform: scale(0.4);
+    }
+    10% {
+      opacity: 1;
+      transform: scale(1.15);
+    }
+    18%,
+    80% {
+      opacity: 1;
+      transform: none;
+    }
+    to {
+      opacity: 0;
+      transform: translateY(-16px);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .scored span {
+      animation: none;
+    }
   }
 
   .lead {

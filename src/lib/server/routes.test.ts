@@ -54,6 +54,7 @@ const ROUTES: Record<string, Partial<Record<Method, { who: Who; body?: unknown }
   'auth/signup.ts': { POST: { who: 'anyone', body: { email: 'nobody@example.com' } } },
   'auth/verify.ts': { POST: { who: 'anyone', body: { code: '123456' } } },
   'games/index.ts': { POST: { who: 'self', body: { name: 'Mine' } } },
+  'games/[id]/index.ts': { DELETE: { who: 'member' } },
   'games/[id]/action.ts': { POST: { who: 'member', body: { type: 'shuffleSeats' } } },
   'games/[id]/chat.ts': { GET: { who: 'member' }, POST: { who: 'member', body: { text: 'hello' } } },
   'games/[id]/events.ts': { GET: { who: 'member' }, HEAD: { who: 'self' } },

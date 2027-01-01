@@ -34,8 +34,14 @@ export const TAUNTS: readonly Taunt[] = [
 export const EMOTES = TAUNTS.filter((t) => t.kind === 'emote');
 export const THROWS = TAUNTS.filter((t) => t.kind === 'throw');
 
-/** One cooldown per player, shared by emotes and throws. The server enforces it; the tray counts it down. */
-export const TAUNT_COOLDOWN_MS = 15_000;
+/** How long a taunt stays up at the table, flight and fade included, and the least a chat preview does. */
+export const TAUNT_SHOW_MS = 5000;
+
+/**
+ * One cooldown per player, shared by emotes and throws: your next can go out about as the last one leaves.
+ * The server enforces it; the tray counts it down.
+ */
+export const TAUNT_COOLDOWN_MS = 5000;
 
 export const tauntById = (id: unknown): Taunt | null => TAUNTS.find((t) => t.id === id) ?? null;
 

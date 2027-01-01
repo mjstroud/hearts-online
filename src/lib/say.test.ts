@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createSayer } from './say.svelte';
+import { createSayer, createWatcher } from './say.svelte';
 
 // Vitest doesn't compile runes. The timing is what's checked here, so a plain value will do.
 vi.stubGlobal('$state', { raw: (v: unknown) => v });
@@ -63,5 +63,34 @@ describe('the message over the felt', () => {
     expect(s.now).toBeNull();
     s.say(line('C'));
     expect(s.now?.name).toBe('C');
+  });
+});
+
+describe('whether this tab watched it happen', () => {
+  const page = { hidden: false };
+  beforeEach(() => {
+    vi.useFakeTimers();
+    page.hidden = false;
+    vi.stubGlobal('document', page);
+  });
+  afterEach(() => void vi.useRealTimers());
+
+  it('did if it came next, not on a page load, after a gap or while hidden', () => {
+    const w = createWatcher();
+    expect([w.saw(4), w.saw(5), w.saw(7), w.saw(8)]).toEqual([false, true, false, true]);
+    page.hidden = true;
+    expect(w.saw(9)).toBe(false);
+  });
+
+  it('is quiet just after the page comes back, but never about your own move', () => {
+    const w = createWatcher();
+    w.saw(4);
+    w.back();
+    expect(w.saw(5)).toBe(false);
+    // Your own tile, drawn before the server answers: the version hasn't moved.
+    expect(w.saw(5)).toBe(true);
+    expect(w.saw(6)).toBe(false);
+    vi.advanceTimersByTime(2500);
+    expect(w.saw(7)).toBe(true);
   });
 });

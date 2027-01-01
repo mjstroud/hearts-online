@@ -4,20 +4,22 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { ChatShow } from '../../lib/chat-client';
+  import { SIDEWAYS } from '../../lib/phones';
   import {
+    BUBBLE_R,
     COVER,
     EMOTE_PX,
     type Obstacle,
     type Rect,
     type Spot,
     THROW_PX,
-    THROW_STILL_MS,
     type TauntShow,
     beside,
+    covers,
     flightOf,
     lob,
   } from '../../lib/taunt-client';
-  import { EMOTES, THROWS, type Taunt, tauntById } from '../../lib/taunts';
+  import { EMOTES, TAUNT_SHOW_MS, THROWS, type Taunt, tauntById } from '../../lib/taunts';
   import TauntArt from './TauntArt.svelte';
 
   interface Props {
@@ -25,7 +27,7 @@
     feed: TauntShow[];
     /** Chat previews to draw on their senders' avatars, newest last. */
     chatFeed?: ChatShow[];
-    /** Changes with every card played to the trick, so a preview a card lands under makes way. */
+    /** Changes with every card played to the trick, so a bubble a card lands under makes way. */
     trickKey?: string;
     /** The tray: your own emotes (`to` null), or throws at someone, or closed. */
     tray: { to: number | null; name: string } | null;
@@ -38,9 +40,9 @@
   }
   let { feed, chatFeed = [], trickKey = '', tray, cooldownUntil, send, close, shown }: Props = $props();
 
-  // ----- What's on screen: a bubble by an avatar, or a throw (in the air, then stuck on its target). Each is
-  // placed once, when it starts, and taken away by a timer (reduced motion finishes animations at once, so
-  // never animationend).
+  // ----- What's on screen: a bubble by an avatar, or a throw (in the air, then stuck on its target). A timer
+  // takes each away (reduced motion finishes animations at once, so never animationend). A bubble moves, or
+  // goes early, if a card lands under it, and turning the phone clears them all.
   interface Item {
     key: number;
     taunt: Taunt;
@@ -48,16 +50,20 @@
     style: string;
     /** A throw's turn in the air (taunt-client's FLIGHTS); none for an emote. */
     move?: string;
+    /** Whose avatar an emote is beside. */
+    from: number;
   }
   let items = $state<Item[]>([]);
-  /** Where each throw sticks, so a chat preview keeps off it. Plain, not $state: place() reads it. */
-  const stuck = new Map<number, Rect>();
+  /** Where each emote sits and each throw will stick, so the next bubble keeps off it. Plain, not $state: place() reads it. */
+  const taken = new Map<number, Rect>();
   let layer: HTMLDivElement;
   let seen = 0;
   let keys = 0;
   const px = (n: number) => `${Math.round(n)}px`;
+  /** The rank corners nothing may cover: the trick's, and your hand's. */
+  const CORNERS = '.trick .played .index > *, .hand .pc .index > *, .hand .mine';
 
-  /** What a bubble should keep off, as things stand when it starts (sideways, the name, chips and hand lie over the table). */
+  /** What a bubble should keep off, as things stand when it's placed (sideways, the name, chips and hand lie over the table). */
   function obstacles(box: DOMRect, sender: number): Obstacle[] {
     const table = layer.closest('.layout') ?? document;
     const all = (selector: string, weight: number | ((e: Element) => number)) =>
@@ -68,12 +74,26 @@
       });
     const whose = (e: Element) => (e.closest<HTMLElement>('[data-user]')?.dataset.user === String(sender) ? COVER.own : COVER.plaque);
     return [
-      ...all('.trick .played .index > *, .hand .pc .index > *, .hand .mine', COVER.corner),
+      ...all(CORNERS, COVER.corner),
       ...all('.action-bar, .goal', COVER.button),
       ...all('.seat .plaque', whose),
       ...all('.msg, .counter, .statusbar .game-name, .statusbar .badge, .statusbar .chat-btn', COVER.message),
       ...all('.seat-tags .tag, .board .put', COVER.tag),
     ];
+  }
+
+  /** Another preview, emote or stuck throw already up: a new bubble goes elsewhere rather than on top of it. */
+  const OTHER = 30;
+
+  /** Those, but for `self`. A throw counts where it sticks, even while it's still in the air: it lands well within a bubble's time. */
+  function others(box: DOMRect, self?: HTMLElement): Obstacle[] {
+    const up = [...layer.querySelectorAll<HTMLElement>('.note')]
+      .filter((o) => o !== self && o.style.visibility === 'visible')
+      .map((o) => {
+        const q = o.getBoundingClientRect();
+        return { left: q.left - box.left, top: q.top - box.top, right: q.right - box.left, bottom: q.bottom - box.top };
+      });
+    return [...up, ...taken.values()].map((q) => ({ ...q, weight: OTHER }));
   }
 
   /**
@@ -91,6 +111,31 @@
     };
   }
 
+  const around = (x: number, y: number, r: number): Rect => ({ left: x - r, top: y - r, right: x + r, bottom: y + r });
+
+  /** Take a taunt off the table: its time is up, or there's nowhere left for it. */
+  function remove(key: number) {
+    items = items.filter((i) => i.key !== key);
+    taken.delete(key);
+  }
+
+  /** Someone's avatar, measured from the layer's corner: it covers the arena exactly, and the seats are its siblings. */
+  function spot(box: DOMRect, id: number | null): Spot | null {
+    const r = id === null ? null : layer.parentElement?.querySelector(`[data-user="${id}"] .seat-avatar`)?.getBoundingClientRect();
+    return r ? { x: r.left + r.width / 2 - box.left, y: r.top + r.height / 2 - box.top, size: r.width } : null;
+  }
+
+  /** The best place for an emote's bubble as things stand, and what it covers there. */
+  function bubble(box: DOMRect, from: Spot, sender: number) {
+    const b = beside(from, { width: box.width, height: box.height }, [...obstacles(box, sender), ...others(box)], room(box));
+    const origin = `${Math.round(50 - b.ux * 50)}% ${Math.round(50 - b.uy * 50)}%`;
+    return {
+      cost: b.cost,
+      at: around(b.x, b.y, BUBBLE_R),
+      style: `left:${px(b.x)};top:${px(b.y)};transform-origin:${origin};--ms:${TAUNT_SHOW_MS}ms`,
+    };
+  }
+
   // Your own taunt, just sent from the tray: it always shows (ground rule 1), even past the cap below.
   let mine: { taunt: string; to: number | null } | null = null;
 
@@ -100,31 +145,23 @@
     if (own) mine = null;
     // A few at once is plenty: any more would bury the table.
     if (!t || (items.length >= 6 && !own)) return;
-    // The layer covers the arena exactly, and the seats are its siblings.
     const box = layer.getBoundingClientRect();
-    const spot = (id: number | null): Spot | null => {
-      const r = id === null ? null : layer.parentElement?.querySelector(`[data-user="${id}"] .seat-avatar`)?.getBoundingClientRect();
-      return r ? { x: r.left + r.width / 2 - box.left, y: r.top + r.height / 2 - box.top, size: r.width } : null;
-    };
-    const from = spot(s.from);
-    const to = t.kind === 'throw' ? spot(s.to) : null;
+    const from = spot(box, s.from);
+    const to = t.kind === 'throw' ? spot(box, s.to) : null;
     // Someone who's just left the table has no avatar to start from or aim at.
     if (!from || (t.kind === 'throw' && !to)) return;
-    // Asked afresh each time (not svelte/motion, which would split into a chunk the game page then fetches).
-    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const key = ++keys;
     let item: Item;
-    let ms = still ? 1600 : 2200;
     if (to) {
       // A lob onto the target's avatar, where it sticks, then slides off. With reduced motion the same item
       // shows only its landed state (every animation off), for a moment.
       const f = flightOf(t.id);
       const l = lob(from, to, box.width, f.lift);
       const dir = to.x < from.x ? -1 : 1;
-      ms = still ? THROW_STILL_MS : f.fly + f.stick + f.off;
       item = {
         key,
         taunt: t,
+        from: s.from,
         cls: f.splat ? 't splat' : 't',
         move: f.move,
         style:
@@ -132,19 +169,15 @@
           `--s0:${l.launch};--s1:${l.peak.toFixed(2)};--k:${l.land.toFixed(2)};--spin:${dir * f.turns * 360}deg;--tilt:${dir * 16}deg;` +
           `--f:${f.fly}ms;--d:${f.fly + f.stick}ms;--o:${f.off}ms`,
       };
-      const r = to.size / 2;
-      stuck.set(key, { left: to.x - r, top: to.y - r, right: to.x + r, bottom: to.y + r });
+      taken.set(key, around(to.x, to.y, to.size / 2));
     } else {
       // An emote: a bubble beside the sender's avatar.
-      const b = beside(from, { width: box.width, height: box.height }, obstacles(box, s.from), room(box));
-      const origin = `${Math.round(50 - b.ux * 50)}% ${Math.round(50 - b.uy * 50)}%`;
-      item = { key, taunt: t, cls: 'b', style: `left:${px(b.x)};top:${px(b.y)};transform-origin:${origin}` };
+      const { at, style } = bubble(box, from, s.from);
+      taken.set(key, at);
+      item = { key, taunt: t, from: s.from, cls: 'b', style };
     }
     items.push(item);
-    setTimeout(() => {
-      items = items.filter((i) => i.key !== key);
-      stuck.delete(key);
-    }, ms);
+    setTimeout(() => remove(key), TAUNT_SHOW_MS);
     shown?.(s.from);
   }
 
@@ -172,8 +205,8 @@
   let seenChat = 0;
 
   function startNote(s: ChatShow) {
-    // Long enough to read a line or two.
-    const ms = Math.min(6000, 2500 + s.text.length * 40);
+    // As long as a taunt, and a little more to read two full lines.
+    const ms = Math.max(TAUNT_SHOW_MS, Math.min(7000, 3500 + s.text.length * 40));
     const key = ++keys;
     // Four at most: everyone else at a table of five.
     notes = [...notes.filter((n) => n.from !== s.from).slice(-3), { key, from: s.from, text: s.text, ms }];
@@ -191,50 +224,67 @@
     });
   });
 
-  /** Another preview, emote or stuck throw already up: a new one goes elsewhere rather than on top of it. */
-  const OTHER_NOTE = 30;
-
   /** Beside its sender's avatar, clear of rank corners. If every spot would cover one, it isn't shown: the count on the chat button still says there's a message. */
-  const place = (from: number) => (el: HTMLElement) => {
+  function place(el: HTMLElement, from: number): boolean {
     const box = layer.getBoundingClientRect();
-    const r = layer.parentElement?.querySelector(`[data-user="${from}"] .seat-avatar`)?.getBoundingClientRect();
+    const a = spot(box, from);
     // Its laid-out size: the box on screen is still scaled down by the animation's first frame. The width is
     // fixed at that, so moving it near an edge can't make it wrap onto more lines than were measured.
-    if (!r || !el.offsetWidth) return;
-    el.style.width = px(el.offsetWidth + 1);
+    if (!a || !el.offsetWidth) return false;
+    el.style.width ||= px(el.offsetWidth + 1);
     const half = { x: el.offsetWidth / 2, y: el.offsetHeight / 2 };
-    const a = { x: r.left + r.width / 2 - box.left, y: r.top + r.height / 2 - box.top, size: r.width };
-    const others = [...layer.querySelectorAll<HTMLElement>('.note, .b')]
-      .filter((o) => o !== el && o.style.visibility !== 'hidden' && (o.classList.contains('b') || o.style.visibility === 'visible'))
-      .map((o) => {
-        const q = o.getBoundingClientRect();
-        return { left: q.left - box.left, top: q.top - box.top, right: q.right - box.left, bottom: q.bottom - box.top, weight: OTHER_NOTE };
-      });
-    // A throw counts where it sticks, even while it's still in the air: it lands well within the preview's time.
-    for (const q of stuck.values()) others.push({ ...q, weight: OTHER_NOTE });
-    const b = beside(a, { width: box.width, height: box.height }, [...obstacles(box, from), ...others], room(box), half);
-    if (b.cost >= COVER.corner) return;
+    const b = beside(a, { width: box.width, height: box.height }, [...obstacles(box, from), ...others(box, el)], room(box), half);
+    if (b.cost >= COVER.corner) return false;
     el.style.left = px(b.x - half.x);
     el.style.top = px(b.y - half.y);
     el.style.transformOrigin = `${Math.round(50 - b.ux * 50)}% ${Math.round(50 - b.uy * 50)}%`;
     el.style.visibility = 'visible';
-  };
+    return true;
+  }
 
-  // A card played after a preview went up may land under it: once the card has slid in, any preview over a
-  // rank corner makes way (the count on the chat button still says there's a message).
+  // A card played after a bubble went up may land under it, or your hand close up under it: once the cards
+  // have moved, any bubble over a rank corner moves off it, or goes if there's nowhere clear (the count on the
+  // chat button still says there's a message).
   $effect(() => {
     void trickKey;
     const timer = setTimeout(() => {
-      if (!notes.length) return;
-      const corners = [...(layer.closest('.layout') ?? document).querySelectorAll('.trick .played .index > *')].map((c) => c.getBoundingClientRect());
-      const over = new Set<number>();
-      for (const el of layer.querySelectorAll<HTMLElement>('.note')) {
+      if (!notes.length && !items.length) return;
+      const corners = [...(layer.closest('.layout') ?? document).querySelectorAll(CORNERS)].map((c) => c.getBoundingClientRect());
+      const box = layer.getBoundingClientRect();
+      for (const el of layer.querySelectorAll<HTMLElement>('.note, .b')) {
         const q = el.getBoundingClientRect();
-        if (corners.some((c) => c.left < q.right && c.right > q.left && c.top < q.bottom && c.bottom > q.top)) over.add(Number(el.dataset.key));
+        const item = items.find((i) => i.key === Number(el.dataset.key));
+        const half = item ? null : { x: q.width / 2, y: q.height / 2 };
+        if (!corners.some((c) => covers(q.left + q.width / 2, q.top + q.height / 2, c, half))) continue;
+        if (!item) {
+          const note = notes.find((n) => n.key === Number(el.dataset.key));
+          if (note && !place(el, note.from)) notes = notes.filter((n) => n !== note);
+          continue;
+        }
+        taken.delete(item.key);
+        const from = spot(box, item.from);
+        const b = from && bubble(box, from, item.from);
+        if (!b || b.cost >= COVER.corner) {
+          remove(item.key);
+          continue;
+        }
+        taken.set(item.key, b.at);
+        item.style = b.style;
       }
-      if (over.size) notes = notes.filter((n) => !over.has(n.key));
     }, 450);
     return () => clearTimeout(timer);
+  });
+
+  // Turning a phone moves every avatar, and what's up would sit where they were.
+  $effect(() => {
+    const query = matchMedia(SIDEWAYS);
+    const clear = () => {
+      items = [];
+      notes = [];
+      taken.clear();
+    };
+    query.addEventListener('change', clear);
+    return () => query.removeEventListener('change', clear);
   });
 
   // ----- The tray. While the cooldown runs it counts down, once a second, only while it's open.
@@ -278,8 +328,8 @@
 <div class="taunts" bind:this={layer} aria-hidden="true">
   {#each items as it (it.key)}{#if it.move}<span class={it.cls} style={it.style} data-overlay="throw"
         ><span class="up"><span class="g {it.move}"><TauntArt taunt={it.taunt} px={THROW_PX} at="table" /></span></span></span
-      >{:else}<span class={it.cls} style={it.style} data-overlay="bubble"><TauntArt taunt={it.taunt} px={EMOTE_PX} at="table" /></span>{/if}{/each}
-  {#each notes as n (n.key)}<span class="note" data-key={n.key} data-overlay="chat-preview" style={`--ms: ${n.ms}ms`} {@attach place(n.from)}
+      >{:else}<span class={it.cls} data-key={it.key} style={it.style} data-overlay="bubble"><TauntArt taunt={it.taunt} px={EMOTE_PX} at="table" /></span>{/if}{/each}
+  {#each notes as n (n.key)}<span class="note" data-key={n.key} data-overlay="chat-preview" style={`--ms: ${n.ms}ms`} {@attach (el) => void place(el, n.from)}
       ><span>{n.text}</span></span
     >{/each}
 </div>
@@ -336,20 +386,21 @@
     border-radius: 50%;
     background: var(--card-face);
     box-shadow: var(--plaque-shadow);
-    animation: pop 2.2s var(--ease) both;
+    animation: pop var(--ms) var(--ease) both;
   }
 
+  /* In and out as quick as ever; the time in between is the hold. */
   @keyframes pop {
     from {
       opacity: 0;
       transform: scale(0.3);
     }
-    12% {
+    5% {
       opacity: 1;
       transform: scale(1.08);
     }
-    20%,
-    82% {
+    9%,
+    92% {
       opacity: 1;
       transform: none;
     }
