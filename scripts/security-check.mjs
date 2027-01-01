@@ -535,6 +535,15 @@ try {
     const hosted = await ask(account('ann'), { as: desk });
     ok('a host’s name is text on another player’s page', hosted.text.includes('hosts it') && !planted(hosted.text).length, planted(hosted.text));
     ok('and then has no say in it', (await move(ann, annId)).status === 403 && (await ask(`/games/${gameId}/settings`, { as: ann })).status === 302);
+    const there = () => look('SELECT id FROM games WHERE id = ?', gameId).length === 1;
+    const drop = (as) => ask('/games', { as, form: { intent: 'delete', id: gameId } });
+    ok('a player can’t delete the game from their games page', (await drop(ann)).status === 403 && there());
+    ok('nor by JSON', (await ask(`/api/games/${gameId}`, { as: ann, method: 'DELETE' })).status === 403 && there());
+    const outside = await drop(eve);
+    ok('an outsider is told what they’d be told about no game at all', outside.to === '/games?notice=missing' && outside.to === (await ask('/games', { as: eve, form: { intent: 'delete', id: 'nothing' } })).to && there());
+    ok('nor can another website do it for the host', (await ask('/games', { as: bob, form: { intent: 'delete', id: gameId }, headers: { origin: 'https://evil.example' } })).status === 403 && there());
+    ok('nor the host, from the games page, while it’s being played', (await drop(bob)).status === 409 && there());
+    ok('the settings page needs the box ticked', (await ask(`/games/${gameId}/settings`, { as: bob, form: { intent: 'delete' } })).status === 400 && there());
     ok('an admin can move it back', (await ask(`/api/admin/games/${gameId}/host`, { as: desk, json: { userId: annId } })).status === 200 && game() === annId);
     // An admin's own name can be anything too.
     await ask('/account', { as: desk, form: { intent: 'profile', displayName: XSS[0] } });

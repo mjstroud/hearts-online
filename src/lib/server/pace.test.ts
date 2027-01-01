@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Card } from '../engine/cards';
+import { type Card, sortCards } from '../engine/cards';
 import type { GameState } from '../engine/game';
 import { type HandState, isFinalTrick, legalPlays, playCard, startHand } from '../engine/hand';
 import type { GameAction, GameView } from '../types';
@@ -12,6 +12,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hearts-pace-test-'));
 process.env.DATABASE_PATH = path.join(dir, 'test.db');
 const { sql } = await import('./db');
 const {
+  FORCED_EXTRA_MS,
   UNDO_STEPS,
   createGame,
   createPlaytest,
@@ -598,9 +599,11 @@ describe('settings', () => {
 
   it('reads the pace switch from the settings form only when the form had it', () => {
     expect(settingsFromForm({ paceForm: '1', autoFinish: 'on' })).toEqual({ autoFinish: true });
-    // A settings page open since before the forced-cards switch went still sends it.
-    expect(settingsFromForm({ paceForm: '1', autoPlayLast: 'on' })).toEqual({ autoFinish: false });
     expect(settingsFromForm({ watchesForm: '1' })).not.toHaveProperty('autoFinish');
+    expect(settingsFromForm({ forcedForm: '1', autoPlay: 'on' })).toEqual({ autoPlay: true });
+    expect(settingsFromForm({ forcedForm: '1' })).toEqual({ autoPlay: false });
+    // A settings page open since before the forced-cards switch leaves it alone. An older one still sends the name it once had.
+    expect(settingsFromForm({ paceForm: '1', autoPlayLast: 'on' })).toEqual({ autoFinish: false });
   });
 });
 
@@ -650,6 +653,12 @@ describe('auto-finish', () => {
     expect(summary.autoFrom).toBe(7);
     expect(summary.tricksWon).toEqual([6, 0, 0, 0]);
     expect(summary.finalTrick!.plays.map((p) => p.card)).toEqual(TRICKS[5]);
+    // What everyone still held, sorted as a hand is: all twelve cards but the six they'd played.
+    expect(summary.left!.map((cards) => cards.length)).toEqual([6, 6, 6, 6]);
+    expect(summary.left!.map((cards) => cards.slice().sort())).toEqual(
+      AUTO.hands.map((cards, seat) => cards.split(' ').filter((card) => !TRICKS.some((t) => t[seat] === card)).sort()),
+    );
+    expect(summary.left![1]).toEqual(sortCards(summary.left![1]));
 
     const res = await getHands({ params: { id, number: '1' }, locals: { user: { id: owner } } } as never);
     const review = await res.json();
@@ -698,38 +707,67 @@ describe('a card that is the only one you can play', () => {
   const single = (h: HandState) => void (h.hands = SINGLE.map((cards) => cards.slice()));
   const people = ['person', 'person', 'person', 'person'] as const;
 
-  it('goes down for a follower in the same update as the card before it, like a queued one', () => {
+  /** The cats' pause for a card, plus the least and the most a forced one adds. */
+  const [SOONEST, LATEST] = FORCED_EXTRA_MS.map((ms) => 900 + ms);
+
+  it('waits about as long as a person would take, so the table can’t tell its player had no choice', () => {
     const { id, users } = table([...people], { moveTimer: 30 });
     deal(id, single);
-    const before = version(id);
     play(id, users[0], '2C');
+    expect(hand(id).turn).toBe(1);
+    // Its player knows. To everyone else it's any other turn: the clock runs and the table waits on them.
+    expect(myView(id, users[1])).toMatchObject({ yourTurn: false, table: { legal: ['8C'] } });
+    expect(myView(id, users[2]).moveClock).not.toBeNull();
+    expect(listGamesForUser(users[2]).find((g) => g.id === id)!.waitingOn).toHaveLength(1);
+    vi.advanceTimersByTime(SOONEST - 1);
+    expect(hand(id).current!.plays).toHaveLength(1);
+    vi.advanceTimersByTime(LATEST - SOONEST + 1);
     expect(hand(id).current!.plays.map((p) => p.card)).toEqual(['2C', '8C']);
-    expect(hand(id).turn).toBe(2);
-    expect(version(id)).toBe(before + 1);
+    expect(state(id).autopilot ?? []).not.toContain(true);
     // Seat 2 has a choice, so the table waits.
     vi.advanceTimersByTime(20_000);
     expect(hand(id).turn).toBe(2);
   });
 
-  it('waits the cats’ pause for a lead, with the clock and the waiting list as for any other turn', () => {
-    const { id, users } = table([...people], { moveTimer: 30 });
-    deal(id);
-    expect(myView(id, users[0])).toMatchObject({ yourTurn: false, table: { legal: ['2C'] } });
-    // Nobody else can tell it's forced.
-    expect(myView(id, users[1]).moveClock).not.toBeNull();
-    expect(listGamesForUser(users[1]).find((g) => g.id === id)!.waitingOn).toHaveLength(1);
-    vi.advanceTimersByTime(899);
-    expect(hand(id).current!.plays).toHaveLength(0);
-    vi.advanceTimersByTime(1);
-    expect(hand(id).current!.plays).toEqual([{ seat: 0, card: '2C' }]);
-    expect(state(id).autopilot ?? []).not.toContain(true);
+  it('doesn’t always wait the same', () => {
+    const waits = new Set<number>();
+    for (let i = 0; i < 8; i++) {
+      const { id } = table([...people]);
+      const start = Date.now();
+      deal(id);
+      while (!hand(id).current!.plays.length) vi.advanceTimersByTime(10);
+      waits.add(Date.now() - start);
+      expect(Date.now() - start).toBeGreaterThanOrEqual(SOONEST);
+      expect(Date.now() - start).toBeLessThanOrEqual(LATEST + 10);
+    }
+    expect(waits.size).toBeGreaterThan(2);
+  });
+
+  it('goes down sooner when its player taps it, or the moment their turn comes if they queued it', () => {
+    const { id, users } = table([...people]);
+    deal(id, single);
+    play(id, users[0], '2C');
+    play(id, users[1], '8C');
+    expect(hand(id).current!.plays.map((p) => p.card)).toEqual(['2C', '8C']);
+
+    const other = table([...people]);
+    deal(other.id, (h) => {
+      single(h);
+      // Seat 2 takes seat 3's J♣ for its 2♥: its only club, so it's forced while seat 1 is still to play.
+      h.hands[2] = h.hands[2].map((card) => (card === '2H' ? 'JC' : card));
+      h.hands[3] = h.hands[3].map((card) => (card === 'JC' ? '2H' : card));
+    });
+    play(other.id, other.users[0], '2C');
+    queue(other.id, other.users[2], 'JC');
+    play(other.id, other.users[1], '8C');
+    expect(hand(other.id).current!.plays.map((p) => p.card)).toEqual(['2C', '8C', 'JC']);
   });
 
   it('is never handed to a cat, even with the clock long run out', () => {
     const { id } = table([...people], { moveTimer: 30 });
     deal(id);
     writeState(id, { ...state(id), turnSince: Date.now() - 60_000 });
-    vi.advanceTimersByTime(900);
+    vi.advanceTimersByTime(LATEST);
     expect(hand(id).current!.plays).toHaveLength(1);
     expect(state(id).autopilot ?? []).not.toContain(true);
   });
@@ -742,17 +780,31 @@ describe('a card that is the only one you can play', () => {
       playCard(h, 0, '2C', normalizeSettings({}));
     });
     expect(hand(id).turn).toBe(1);
-    vi.advanceTimersByTime(900);
+    vi.advanceTimersByTime(LATEST);
     expect(hand(id).current!.plays.map((p) => p.card)).toEqual(['2C', '8C']);
   });
 
-  it('can’t be switched off, by a request or by what an older game has stored', () => {
+  it('can be switched off by the host mid-game, and on again: then it’s a turn like any other', () => {
+    const { id, host, users } = table([...people]);
+    deal(id);
+    expect(refusal(() => performAction(id, users[1], { type: 'settings', settings: { autoPlay: false } }))).toMatchObject({ status: 403 });
+    performAction(id, host, { type: 'settings', settings: { autoPlay: false } });
+    expect(myView(id, users[0])).toMatchObject({ yourTurn: true, table: { legal: ['2C'] }, settings: { autoPlay: false } });
+    vi.advanceTimersByTime(60_000);
+    expect(hand(id).current!.plays).toHaveLength(0);
+    performAction(id, host, { type: 'settings', settings: { autoPlay: true } });
+    vi.advanceTimersByTime(LATEST);
+    expect(hand(id).current!.plays).toHaveLength(1);
+  });
+
+  it('is on for a game from before the switch, whatever it has stored under the old name', () => {
     const { id, host } = table([...people]);
     expect(refusal(() => performAction(id, host, { type: 'settings', settings: { autoPlayLast: false } } as never))).toMatchObject({ status: 400 });
-    sql('UPDATE games SET settings = ? WHERE id = ?').run(JSON.stringify({ ...loadGame(id)!.settings, autoPlayLast: false }), id);
-    expect(myView(id, host).settings.autoPlayLast).toBe(true);
+    const { autoPlay: _, ...old } = loadGame(id)!.settings;
+    sql('UPDATE games SET settings = ? WHERE id = ?').run(JSON.stringify({ ...old, autoPlayLast: false }), id);
+    expect(myView(id, host).settings).toMatchObject({ autoPlay: true, autoPlayLast: true });
     deal(id);
-    vi.advanceTimersByTime(900);
+    vi.advanceTimersByTime(LATEST);
     expect(hand(id).current!.plays).toHaveLength(1);
   });
 
@@ -764,8 +816,8 @@ describe('a card that is the only one you can play', () => {
     vi.advanceTimersByTime(60_000);
     expect(hand(id).current!.plays).toHaveLength(0);
     performAction(id, owner, { type: 'dev:bots', botMode: 'auto' });
-    vi.advanceTimersByTime(900);
-    expect(hand(id).current!.plays).toHaveLength(1);
+    vi.advanceTimersByTime(LATEST);
+    expect(hand(id).current!.plays[0]).toEqual({ seat: 0, card: '2C' });
   });
 
   it('comes off the undo history along with the move that brought the turn round', () => {
@@ -775,6 +827,8 @@ describe('a card that is the only one you can play', () => {
     const custom = { hands: [0, 1, 2, 3].map((s) => SINGLE[(s + 1) % 4].join(' ')), crib: CRIB.join(' ') };
     performAction(id, owner, { type: 'dev:deal', preset: 'custom', custom, passOffset: 0 });
     performAction(id, owner, { type: 'dev:ai', scope: 'move' });
+    // Only until it's down: after a short wait, the two cats behind it could finish the trick by LATEST.
+    for (let ms = 0; ms < LATEST && hand(id).current!.plays.length < 2; ms += 10) vi.advanceTimersByTime(10);
     expect(hand(id).current!.plays.map((p) => p.card)).toEqual(['2C', '8C']);
     performAction(id, owner, { type: 'dev:undo' });
     expect(hand(id).current!.plays).toHaveLength(0);

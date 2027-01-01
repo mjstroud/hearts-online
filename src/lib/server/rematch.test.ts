@@ -448,6 +448,23 @@ describe('rematch', () => {
     expect(state(id).rematchId).toBeUndefined();
   });
 
+  it('is never deleted by a Your games page from before it was played on', () => {
+    const { id, host } = startTable({ scoreLimit: 1 });
+    playOut(id);
+    extend(id, host, { scoreLimit: null });
+    const playing = 'That game is being played now, so it can only be deleted from its Settings page.';
+    expect(refusal(() => deleteGame(id, host, { tidying: true }))).toEqual({ status: 409, message: playing });
+    expect(loadGame(id)!.status).toBe('active');
+    // Its Settings page asks for a box to be ticked, and means it.
+    deleteGame(id, host);
+    expect(loadGame(id)).toBeNull();
+
+    const done = startTable({ scoreLimit: 1 });
+    playOut(done.id);
+    deleteGame(done.id, done.host, { tidying: true });
+    expect(loadGame(done.id)).toBeNull();
+  });
+
   it('is only for the host of a finished game', () => {
     const { id, users, host } = startTable({ scoreLimit: 1 });
     const unfinished = { status: 400, message: 'Only a finished game can have a rematch.' };

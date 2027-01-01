@@ -9,7 +9,8 @@ const lines = (some: Partial<DominoRules>, seated: number) => houseRules('domino
 describe('house rules in words', () => {
   it('says how many tiles everyone really gets, and what happens when nothing fits', () => {
     expect(lines({}, 1)).toContain('7 each with 2 players');
-    expect(lines({}, 4)).toContain('5 each with 4 players');
+    expect(lines({}, 4)).toContain('7 each with 4 players');
+    expect(lines({}, 5)).toContain('5 each with 5 players');
     expect(lines({ tiles: 7 }, 5)).toContain('5 each with 5 players');
     expect(lines({ tiles: 7, draw: true }, 3)).toContain('You draw until you can play');
     // Four with seven each have all 28.

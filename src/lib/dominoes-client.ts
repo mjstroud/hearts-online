@@ -18,10 +18,6 @@ export function dominoBoard({ board }: GameView): DominoBoard | null {
 
 const samePlace = (a: Place, b: Pick<Place, 'on' | 'exit'>) => a.on === b.on && a.exit === b.exit;
 
-/** What playing `tile` there would score. */
-export const wouldScore = (board: DominoBoard, tile: Tile, place: Place, rules: DominoRules): number =>
-  withTile(board.line, board.turn, tile, place, rules).points;
-
 /** The board with one more tile down, whoever plays it. */
 function laid(board: DominoBoard, seat: number, tile: Tile, place: Place, rules: DominoRules): DominoBoard {
   const { line, total, points } = withTile(board.line, seat, tile, place, rules);
@@ -104,12 +100,26 @@ export function finishDominoes(before: GameView, round: NonNullable<GameView['ro
 /** Whether a move was taken back: refused, lost on the way, or undone in a playtest. */
 export const wentBack = (prev: DominoBoard, next: DominoBoard) => next.line.length < prev.line.length || next.boneyard > prev.boneyard;
 
+/** What was done between two boards in a row, if anything: the server's word on your own tile is no news. */
+function newAct(prev: DominoBoard | null, next: DominoBoard): DominoAct | null {
+  const act = next.recent.at(-1);
+  if (!act || !prev || prev.handNumber !== next.handNumber || wentBack(prev, next)) return null;
+  // With nothing put down or drawn, only a pass is news. Anything else is an old move, back on top after an undo.
+  const still = prev.line.length === next.line.length && prev.boneyard === next.boneyard;
+  if (still && (act.type !== 'pass' || JSON.stringify(prev.recent.at(-1)) === JSON.stringify(act))) return null;
+  return act;
+}
+
+/** The tile that just scored and what it made, for the points that pop up off it. */
+export function justScored(prev: DominoBoard | null, next: DominoBoard): { tile: Tile; points: number } | null {
+  const act = newAct(prev, next);
+  return act?.type === 'play' && act.points ? { tile: act.tile, points: act.points } : null;
+}
+
 /** What to say about what just happened, from two boards in a row. Newest last. */
 export function dominoLines(prev: DominoBoard | null, next: DominoBoard, nameOf: (seat: number) => string, me: number | null): Line[] {
-  const act = next.recent.at(-1);
-  if (!act || !prev || prev.handNumber !== next.handNumber || wentBack(prev, next)) return [];
-  const before = prev.recent.at(-1);
-  if (before && JSON.stringify(before) === JSON.stringify(act) && prev.line.length === next.line.length && prev.boneyard === next.boneyard) return [];
+  const act = newAct(prev, next);
+  if (!act) return [];
   const you = act.seat === me;
   const name = nameOf(act.seat);
   if (act.type === 'play') {

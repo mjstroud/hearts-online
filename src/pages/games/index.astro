@@ -1,8 +1,11 @@
 ---
+import DeleteGame from '../../components/DeleteGame.astro';
 import Layout from '../../layouts/Layout.astro';
+import { kindName, resultWords, sortGames } from '../../lib/games-list';
 import { codeFresh, hasPassword } from '../../lib/server/auth';
 import { LATER_COOKIE, emailOf, ownHandle } from '../../lib/server/email';
-import { listGamesForUser } from '../../lib/server/games';
+import { deleteGame, isMember, listGamesForUser, toGameError } from '../../lib/server/games';
+import { readForm } from '../../lib/server/http';
 import { KINDS, placesOf } from '../../lib/kinds';
 import { emailOn } from '../../lib/server/mail';
 import type { GameListItem } from '../../lib/types';
@@ -10,6 +13,25 @@ import { SITE_NAME, timeAgo } from '../../lib/ui';
 import { hasUsername } from '../../lib/usernames';
 
 const user = Astro.locals.user!;
+
+let error = '';
+if (Astro.request.method === 'POST') {
+  const form = await readForm(Astro.request);
+  if (form.intent === 'delete') {
+    // Somebody else's game gets the same answer as one that isn't there.
+    if (!isMember(form.id ?? '', user.id)) return Astro.redirect('/games?notice=missing', 303);
+    try {
+      deleteGame(form.id, user.id, { tidying: true });
+      // Back to the same part of the page, for anyone clearing out a few.
+      const from = ['finished', 'playtests'].includes(form.from) ? form.from : '';
+      return Astro.redirect(`/games?notice=gone${from && form.older ? `&older=${from}` : ''}${from && `#${from}`}`, 303);
+    } catch (err) {
+      const e = toGameError(err);
+      error = e.message;
+      Astro.response.status = e.status;
+    }
+  }
+}
 const games = listGamesForUser(user.id);
 const address = emailOf(user.id);
 const locked = hasPassword(user.id);
@@ -19,6 +41,7 @@ const notices: Record<string, string> = {
   removed: 'You were removed from that game.',
   deleted: 'That game was deleted by its owner.',
   left: 'You left the game.',
+  gone: 'That game is deleted.',
   missing: 'We couldn’t find that game.',
   'password-reset': `Your new password is saved, and you’re signed in.${address ? ` Codes for signing in go to ${address}. If that isn’t yours, change it on your Account page.` : ''}`,
   // Named, because two people may share a mailbox, and gone once it isn't true any more.
@@ -31,19 +54,25 @@ const which = Astro.url.searchParams.get('notice') ?? '';
 /** The one of these that ends with a link to the password box. */
 const choose = fresh && which === (locked ? 'code' : 'welcome');
 /** Good news, so not in red. */
-const good = ['code', 'welcome', 'password-reset'].includes(which);
+const good = ['code', 'welcome', 'password-reset', 'gone'].includes(which);
 /** Only here, never on the way to a table, and "Not now" puts it away for a month. Nobody has to. */
 const askForEmail = emailOn() && !address && !Astro.cookies.has(LATER_COOKIE);
 const notice = notices[Astro.url.searchParams.get('notice') ?? ''];
 
-const real = games.filter((g) => g.mode === 'normal');
-const groups: { title: string; items: GameListItem[] }[] = [
-  { title: 'Your move', items: real.filter((g) => g.status === 'active' && g.yourTurn) },
-  { title: 'In progress', items: real.filter((g) => g.status === 'active' && !g.yourTurn) },
-  { title: 'Waiting rooms', items: real.filter((g) => g.status === 'lobby') },
-  { title: 'Finished', items: real.filter((g) => g.status === 'finished') },
-  { title: '⚗ Playtest tables', items: games.filter((g) => g.mode === 'playtest') },
-].filter((g) => g.items.length);
+const list = sortGames(games);
+/** The games going on: big cards. `mixed` when the section holds more than one game, so each card names its own. */
+const going: { title: string; items: GameListItem[]; mixed?: boolean }[] = [
+  ...(list.turn.length ? [{ title: 'Your move', items: list.turn, mixed: true }] : []),
+  ...list.kinds,
+];
+/** The rest pile up, so they're a line each: the latest few, then the others behind a tap. */
+const FEW = 4;
+const rest = [
+  { id: 'finished', title: 'Finished', items: list.finished },
+  { id: 'playtests', title: '⚗ Playtest tables', items: list.playtests },
+].filter((section) => section.items.length);
+const older = Astro.url.searchParams.get('older');
+const hands = (n: number) => `${n} hand${n === 1 ? '' : 's'}`;
 ---
 
 <Layout title="Your games">
@@ -63,8 +92,9 @@ const groups: { title: string; items: GameListItem[] }[] = [
       </div>
     </div>
 
+    {error && <p class="alert" role="alert" style="margin-bottom: 20px">{error}</p>}
     {
-      notice && (
+      notice && !error && (
         <p class:list={['alert', { ok: good }]} style="margin-bottom: 20px">
           {notice} {choose && <a href="/account#password">choose {locked ? 'a new password' : 'a password'}</a>}
         </p>
@@ -156,7 +186,7 @@ const groups: { title: string; items: GameListItem[] }[] = [
         </div>
       ) : (
         <div class="stack" style="--gap: 36px">
-          {groups.map((group) => (
+          {going.map((group) => (
             <section class="stack" style="--gap: 12px">
               <h2 class="eyebrow">{group.title}</h2>
               <div class="grid">
@@ -166,12 +196,11 @@ const groups: { title: string; items: GameListItem[] }[] = [
                   const places = placesOf(g.players.map((p) => p.score), info.wins, !!g.teams);
                   const sorted = g.players.map((p, i) => ({ ...p, place: places[i] })).sort((a, b) => a.place - b.place);
                   return (
-                    <a class:list={['panel', 'game', { turn: g.yourTurn && g.status === 'active' && g.mode === 'normal' }]} href={`/games/${g.id}`}>
+                    <article class:list={['panel', 'game', { turn: g.yourTurn }]}>
                       <div class="spread">
-                        <h3>{g.name}</h3>
-                        {g.mode === 'playtest' ? <span class="badge sky">Playtest</span> : g.status === 'active' && g.yourTurn && <span class="badge heart pulse">Your turn</span>}
+                        <h3><a href={`/games/${g.id}`}>{g.name}</a></h3>
+                        {g.yourTurn && <span class="badge heart pulse">Your turn</span>}
                         {g.status === 'lobby' && <span class="badge gold">{g.players.length}/{info.max} seated</span>}
-                        {g.status === 'finished' && <span class="badge">Final</span>}
                       </div>
                       {g.status === 'lobby' ? (
                         <p class="muted small">
@@ -194,27 +223,58 @@ const groups: { title: string; items: GameListItem[] }[] = [
                           ))}
                         </ol>
                       )}
-                      <div class="meta faint">
-                        {g.kind && <span>{info.name}</span>}
-                        {g.status !== 'lobby' && (
-                          <span class="num">
-                            {g.handsPlayed} hand{g.handsPlayed === 1 ? '' : 's'}
-                          </span>
-                        )}
-                        {g.status === 'active' && !g.yourTurn && g.waitingOn.length > 0 && (
-                          <span>Waiting on {g.waitingOn.slice(0, 2).join(', ')}{g.waitingOn.length > 2 ? '…' : ''}</span>
-                        )}
-                        <span>{timeAgo(g.updatedAt)}</span>
+                      <div class="foot">
+                        <div class="meta faint">
+                          {group.mixed && <span>{kindName(g)}</span>}
+                          {g.status === 'active' && <span class="num">{hands(g.handsPlayed)}</span>}
+                          {g.status === 'active' && !g.yourTurn && g.waitingOn.length > 0 && (
+                            <span>Waiting on {g.waitingOn.slice(0, 2).join(', ')}{g.waitingOn.length > 2 ? '…' : ''}</span>
+                          )}
+                          <span>{timeAgo(g.updatedAt)}</span>
+                        </div>
+                        {g.status === 'lobby' && g.isOwner && <DeleteGame game={g} />}
                       </div>
-                    </a>
+                    </article>
                   );
                 })}
               </div>
             </section>
           ))}
+          {rest.map(({ id, title, items }) => {
+            const line = (g: GameListItem, i: number) => (
+              <li class="panel line">
+                <div>
+                  <h3><a href={`/games/${g.id}`}>{g.name}</a></h3>
+                  <div class="meta faint">
+                    <span>{kindName(g)}</span>
+                    {g.status === 'finished' && <span class="result">{resultWords(g)}</span>}
+                    <span class="num">{hands(g.handsPlayed)}</span>
+                    <span>{timeAgo(g.updatedAt)}</span>
+                  </div>
+                </div>
+                {g.isOwner && <DeleteGame game={g} from={id} older={i >= FEW} />}
+              </li>
+            );
+            return (
+              <section class="stack rest" style="--gap: 12px" id={id}>
+                <h2 class="eyebrow">{title}</h2>
+                <ul class="lines">{items.slice(0, FEW).map(line)}</ul>
+                {items.length > FEW && (
+                  <details class="older" open={older === id}>
+                    <summary>{items.length - FEW} older</summary>
+                    <ul class="lines">{items.slice(FEW).map((g, i) => line(g, i + FEW))}</ul>
+                  </details>
+                )}
+              </section>
+            );
+          })}
         </div>
       )
     }
+    {/* Delete's question opens under its game, which can be off the bottom of the screen. */}
+    <script is:inline>
+      document.addEventListener('toggle', (e) => e.target.matches('.del[open]') && e.target.querySelector('form').scrollIntoView({ block: 'nearest' }), true);
+    </script>
   </div>
 </Layout>
 
@@ -239,6 +299,7 @@ const groups: { title: string; items: GameListItem[] }[] = [
   }
 
   .game {
+    position: relative;
     min-width: 0;
     /* Game and player names: wrap a long word instead of spilling out of the card. */
     overflow-wrap: anywhere;
@@ -246,15 +307,103 @@ const groups: { title: string; items: GameListItem[] }[] = [
     flex-direction: column;
     gap: 14px;
     padding: 18px 20px;
-    text-decoration: none;
     transition:
       transform 0.2s var(--ease),
       border-color 0.2s;
   }
 
   .game:hover {
+    /* Lifted, it's a layer of its own, so it goes over its neighbours' Delete buttons (1) for its own question to show. */
+    z-index: 2;
     transform: translateY(-2px);
     border-color: var(--border-strong);
+  }
+
+  /* The game's name is the link, and it covers the whole card or line. */
+  h3 a {
+    text-decoration: none;
+  }
+
+  h3 a::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: var(--radius-lg);
+  }
+
+  h3 a:focus-visible {
+    outline: none;
+  }
+
+  h3 a:focus-visible::after {
+    outline: 2px solid var(--gold);
+    outline-offset: 2px;
+  }
+
+  .foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: auto;
+  }
+
+  /* Clear of the site's header when a delete comes back to it. */
+  .rest {
+    scroll-margin-top: 84px;
+  }
+
+  .lines {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .line {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px 10px 16px;
+    overflow-wrap: anywhere;
+    box-shadow: none;
+    transition: border-color 0.2s;
+  }
+
+  .line:hover {
+    border-color: var(--border-strong);
+  }
+
+  .line > div {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .line h3 {
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .line .meta {
+    gap: 2px 12px;
+  }
+
+  .result {
+    color: var(--muted);
+  }
+
+  .older summary {
+    width: fit-content;
+    padding: 8px 4px;
+    font-size: 14px;
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .older .lines {
+    margin-top: 8px;
   }
 
   .game.turn {
@@ -306,7 +455,6 @@ const groups: { title: string; items: GameListItem[] }[] = [
     display: flex;
     gap: 14px;
     font-size: 12.5px;
-    margin-top: auto;
     flex-wrap: wrap;
   }
 
@@ -325,7 +473,9 @@ const groups: { title: string; items: GameListItem[] }[] = [
 
   /* Pulse an opacity ring (composited) instead of animating box-shadow (repaints every frame). Three pulses,
      then the plain badge, which still says Your turn. */
+  /* Above the card's link, so a tap goes through to it. */
   .pulse {
+    pointer-events: none;
     position: relative;
     z-index: 0;
   }

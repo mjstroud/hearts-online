@@ -6,7 +6,7 @@ import type { Card, Rng } from '../engine/cards';
 import type { GameState } from '../engine/game';
 import { startHand } from '../engine/hand';
 import type { TableEvent } from '../engine/table-events';
-import { MIN_SHOW_MS, SHOT_MS, STAGGER_MS } from '../moments';
+import { LEFT_MS, MIN_SHOW_MS, SHOT_MS, STAGGER_MS } from '../moments';
 import { TAUNTS, type TauntEvent, tauntById } from '../taunts';
 import type { CatPersonality } from './cats';
 
@@ -641,8 +641,8 @@ describe('the moves that set it off', () => {
     expect(loadGame(id)!.state!.lastHand).toMatchObject({ moon: 0, autoFrom: 7 });
     expect(asked).toEqual([8, 3, 2]);
     // The final trick's four cards land one after another, then its two messages (played out, the
-    // J♦) take their turns, then the Moon banner, then a second's margin.
-    const wait = 3 * STAGGER_MS + 2 * MIN_SHOW_MS + SHOT_MS + 1_000;
+    // J♦) take their turns, then everyone's last cards, then the Moon banner, then a second's margin.
+    const wait = 3 * STAGGER_MS + 2 * MIN_SHOW_MS + LEFT_MS + SHOT_MS + 1_000;
     vi.advanceTimersByTime(wait - 1);
     expect(tab.taunts()).toEqual([]);
     vi.advanceTimersByTime(1);

@@ -4,7 +4,7 @@
  * imports this in the browser (types aside), so it loads with the layer, not on every game page.
  */
 
-import type { TauntEvent } from './taunts';
+import { TAUNT_SHOW_MS, type TauntEvent } from './taunts';
 
 /** A taunt for the table to draw: what came over the live stream (or was just sent), numbered as it arrived. */
 export interface TauntShow extends TauntEvent {
@@ -78,6 +78,12 @@ function meets(x: number, y: number, o: Obstacle, half: Half | null): boolean {
   return w > graze && h > graze;
 }
 
+/** Whether a bubble centred here covers any of a rank corner (a round one, or a rectangle of this half-size). */
+export const covers = (x: number, y: number, corner: Rect, half: Half | null): boolean => {
+  const { left, top, right, bottom } = corner;
+  return meets(x, y, { left, top, right, bottom, weight: COVER.corner }, half);
+};
+
 /**
  * Beside an avatar, just clear of it: of sixteen spots around it, the one that covers the least, leaning
  * towards the middle of the table, and always whole inside `bounds` (the table, unless told otherwise).
@@ -134,6 +140,7 @@ export function beside(
  * `move` names its turn in the air (TauntLayer's keyframes), `turns` how many whole turns it spins (whole,
  * so it lands the right way up), `lift` how high it lobs against a full throw, and `splat` whether it
  * squashes as it lands. A throw with no entry flies like the tomato.
+ * Each sticks for whatever its flight and slide leave of TAUNT_SHOW_MS, so they're all up as long as an emote.
  */
 export interface Flight {
   fly: number;
@@ -145,23 +152,24 @@ export interface Flight {
   splat: boolean;
 }
 
+const OFF = 350;
+const stick = (fly: number) => TAUNT_SHOW_MS - fly - OFF;
+
 export const FLIGHTS = {
   // End over end.
-  tomato: { fly: 850, stick: 1100, off: 350, move: 'tumble', turns: 2, lift: 1, splat: true },
+  tomato: { fly: 850, stick: stick(850), off: OFF, move: 'tumble', turns: 2, lift: 1, splat: true },
   // Floats on a lower, slower lob with a gentle sway, and lands softly, tilted.
-  rose: { fly: 1000, stick: 1100, off: 350, move: 'sway', turns: 0, lift: 0.6, splat: false },
+  rose: { fly: 1000, stick: stick(1000), off: OFF, move: 'sway', turns: 0, lift: 0.6, splat: false },
   // Flips over and back, wiggling.
-  fish: { fly: 800, stick: 1100, off: 350, move: 'flop', turns: 0, lift: 1, splat: true },
+  fish: { fly: 800, stick: stick(800), off: OFF, move: 'flop', turns: 0, lift: 1, splat: true },
   // Spins flat like a frisbee, then turns to face its target.
-  pie: { fly: 900, stick: 1100, off: 350, move: 'frisbee', turns: 2, lift: 1, splat: true },
+  pie: { fly: 900, stick: stick(900), off: OFF, move: 'frisbee', turns: 2, lift: 1, splat: true },
 } satisfies Record<string, Flight>;
 
 export const flightOf = (id: string): Flight => (FLIGHTS as Record<string, Flight | undefined>)[id] ?? FLIGHTS.tomato;
 
 /** The latest any throw lands after it starts, so a cat that's hit can answer after the impact (chatter.ts). */
 export const THROW_LANDS_MS = Math.max(...Object.values(FLIGHTS).map((f) => f.fly));
-/** How long a throw shows with reduced motion: already landed, and still. */
-export const THROW_STILL_MS = 1600;
 /** When /dev/phones checks the table with throws up: every one has landed and finished squashing (TauntLayer's
  *  0.3s), and still sticks a while. A function, so the taunts' layer can leave it out. */
 export const throwsStuckMs = () => THROW_LANDS_MS + 350;

@@ -64,7 +64,9 @@ export function createWatcher() {
   let quietUntil = 0;
   return {
     saw(version: number): boolean {
-      const live = seen !== null && version - seen <= 1 && !document.hidden && Date.now() >= quietUntil;
+      // The same version again is your own move, drawn before the server answers: never catching up.
+      const step = seen === null ? Infinity : version - seen;
+      const live = !document.hidden && (step < 1 || (step === 1 && Date.now() >= quietUntil));
       seen = version;
       return live;
     },

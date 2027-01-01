@@ -140,7 +140,7 @@ describe('the answer to a send', () => {
     });
   });
 
-  it('gives the 15s back on any other refusal, since the server counted nothing, and forgets the id', () => {
+  it('gives the cooldown back on any other refusal, since the server counted nothing, and forgets the id', () => {
     const res = { ok: false, status: 409, data: { error: 'The game isn’t being played.' } };
     expect(sendOutcome(res, before, now)).toEqual({ until: before, forget: true, toast: 'The game isn’t being played.' });
     expect(sendOutcome({ ok: false, status: 502, data: {} }, 42_000, now)).toEqual({ until: 42_000, forget: true, toast: 'Something went wrong.' });

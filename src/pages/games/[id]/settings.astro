@@ -52,9 +52,9 @@ if (Astro.request.method === 'POST') {
       endGame(game.id, user.id, 'now', Number(form.hand));
       return Astro.redirect(`/games/${game.id}`, 303);
     } else if (form.intent === 'delete') {
-      if (form.confirmName !== game.name) throw new GameError('Type the game’s exact name to delete it.');
+      if (form.confirm !== 'on') throw new GameError('Tick the box to confirm deleting the game.');
       deleteGame(game.id, user.id);
-      return Astro.redirect('/games', 303);
+      return Astro.redirect('/games?notice=gone', 303);
     } else if (form.intent === 'host') {
       if (form.confirm !== 'on') throw new GameError('Tick the box to confirm handing over the game.');
       makeHost(game.id, user.id, Number(form.userId));
@@ -277,12 +277,11 @@ const nextHosts = possibleHosts(game.id);
           <strong>Delete this game</strong>
           <p class="muted small">Permanently removes the game, its score sheet and its stats for every player. This can’t be undone.</p>
         </div>
-        <label class="field">
-          <span>Type <em>{game.name}</em> to confirm</span>
-          <input class="input" name="confirmName" autocomplete="off" />
+        <label class="row small" style="--gap: 8px">
+          <input type="checkbox" name="confirm" required /> Yes, delete “{game.name}”{!!play?.handsPlayed && ` and its ${play.handsPlayed} finished hand${play.handsPlayed === 1 ? '' : 's'}`} for everyone
         </label>
         <div>
-          <button class="btn btn-danger" type="submit">Delete game forever</button>
+          <button class="btn btn-danger" type="submit">Yes, delete it</button>
         </div>
       </form>
     </section>
@@ -290,6 +289,16 @@ const nextHosts = possibleHosts(game.id);
 </Layout>
 
 <style>
+  /* A tick box stays beside its words, even when they take two lines or the game's name is one long word. */
+  label.row {
+    flex-wrap: nowrap;
+    overflow-wrap: anywhere;
+  }
+
+  label.row input {
+    flex: none;
+  }
+
   .ending,
   .people,
   .danger {
@@ -334,10 +343,5 @@ const nextHosts = possibleHosts(game.id);
 
   .small {
     font-size: 14px;
-  }
-
-  em {
-    font-style: normal;
-    color: var(--text);
   }
 </style>

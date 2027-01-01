@@ -15,7 +15,7 @@ export interface DominoRules {
   spinner: 'first' | 'every' | 'none';
   /** Stuck: just pass, as the family plays, or draw until you can play (true). */
   draw: boolean;
-  /** Tiles each at the start, or `auto`: 7 for two players, 5 for more. Fewer if 28 tiles don't stretch to it. */
+  /** Tiles each at the start, or `auto`, the usual deal: 7. Fewer if 28 tiles don't stretch to it, so 5 for five players. */
   tiles: 'auto' | 5 | 6 | 7;
   /** The hand's winner scores the pips left in everyone else's hands. */
   leftovers: boolean;

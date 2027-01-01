@@ -7,7 +7,7 @@ import { devToolsEnabled } from '../../lib/server/env';
 import { getPlayers, loadGame } from '../../lib/server/games';
 import { openKinds } from '../../lib/server/new-game';
 import { throwsStuckMs } from '../../lib/taunt-client';
-import { EMOTES, THROWS } from '../../lib/taunts';
+import { EMOTES, TAUNT_SHOW_MS, THROWS } from '../../lib/taunts';
 
 /**
  * Dev only: one of your games at every phone size in CLAUDE.md's phone rule, upright and sideways, with
@@ -61,6 +61,7 @@ const taunts =
           data-sideways={SIDEWAYS}
           data-taunts={taunts ? JSON.stringify(taunts) : undefined}
           data-stuck-ms={throwsStuckMs()}
+          data-show-ms={TAUNT_SHOW_MS}
         >
           <div class="row" style="--gap: 8px">
             <button class="btn btn-primary btn-sm" type="button" data-all>
@@ -312,6 +313,7 @@ const taunts =
     // while they show, so a bubble or a stuck throw over a rank corner is found (phone-check's data-overlay).
     const plan = root.dataset.taunts ? (JSON.parse(root.dataset.taunts) as { throws: CatTaunt[]; emotes: CatTaunt[] }) : null;
     const stuckMs = Number(root.dataset.stuckMs);
+    const showMs = Number(root.dataset.showMs);
     const up = (overlay: string) => frame.contentDocument?.querySelectorAll(`[data-overlay="${overlay}"]`).length ?? 0;
     const until = async (done: () => boolean, ms: number) => {
       for (const end = Date.now() + ms; !done(); await wait(50)) if (Date.now() > end) return false;
@@ -341,7 +343,7 @@ const taunts =
     const checkWith = async (s: Size, list: CatTaunt[], overlay: 'throw' | 'bubble'): Promise<Finding[]> => {
       if (!list.length) return [{ level: 'skip', text: 'No cats at this table to send them.' }];
       // The last round's have to go first: the table draws six taunts at most.
-      await until(() => !up('throw') && !up('bubble'), 4000);
+      await until(() => !up('throw') && !up('bubble'), showMs + 1000);
       const refusals = await sendAll(list);
       if (refusals.length) return refusals.map((text): Finding => ({ level: 'skip', text: `The taunts weren’t sent: ${text}` }));
       const showed = await until(() => up(overlay) >= list.length, 4000);
@@ -350,6 +352,9 @@ const taunts =
       // Throws landed and done squashing, bubbles done popping. With reduced motion they're still from the start.
       const still = frame.contentWindow?.matchMedia('(prefers-reduced-motion: reduce)').matches;
       await wait(still ? 100 : overlay === 'throw' ? stuckMs : 500);
+      // A busy computer animates late, and a throw still in the air passes over cards it never sticks to.
+      const flying = () => (frame.contentDocument?.getAnimations() ?? []).some((a) => /-(fly|squash)$/.test((a as CSSAnimation).animationName ?? '') && a.playState !== 'finished');
+      if (overlay === 'throw') await until(() => !flying(), 2000);
       const findings = checkFrame(frame, s.sideways, sidewaysQuery);
       if (!showed) findings.unshift({ level: 'note', text: `Only ${up(overlay)} of ${list.length} showed.` });
       return findings;
